@@ -621,6 +621,7 @@ fn build() -> Vec<BlockInfo> {
                     | Kind::Farmland
                     | Kind::NetherWart
                     | Kind::Fire
+                    | Kind::Sapling
             );
             BlockInfo {
                 slipperiness,

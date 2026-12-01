@@ -549,6 +549,7 @@ impl Session {
                 let delta = mining::break_delta(state, self.held(), self.dig_context());
                 let progress = d.progress + delta;
                 self.player.swing();
+                self.events.push(SessionEvent::BlockHit { pos, face, state });
                 if self.ticks & 3 == 0 {
                     let g = voxel_game::block_info::info(state).sound;
                     self.events.push(SessionEvent::Sound {

@@ -5,7 +5,10 @@
 //!
 //! Format de région `FCRG` v1 : en-tête `b"FCRG"`, `u32` version, puis 1024 entrées
 //! `(offset u32, longueur u32, crc32 u32)` (index = (x & 31) + (z & 31) * 32), puis les données :
-//! `lz4_flex::compress_prepend_size(Chunk::encode())`.
+//! `lz4_flex::compress_prepend_size(Chunk::encode())` (entrée v1), ou entrée v2 avec entités :
+//! `b"FCE2"`, `u32` longueur du bloc chunk v1, bloc chunk v1, puis
+//! `lz4_flex::compress_prepend_size(JSON voxel_game::entity::ChunkEntities)`. Une entrée v1 commence
+//! par la taille décompressée (< 8 Mio), jamais par `FCE2` : les anciennes sauvegardes restent lisibles.
 use crate::ServerError;
 use parking_lot_free::Mutex;
 use rustc_hash::FxHashMap;
@@ -332,6 +335,46 @@ impl RegionFile {
     }
 }
 
+const ENTRY_V2_MAGIC: &[u8; 4] = b"FCE2";
+
+/// Sépare une entrée de région en (bloc chunk, entités JSON éventuelles).
+fn split_entry(blob: &[u8]) -> Result<(&[u8], Option<Vec<u8>>), StorageError> {
+    if blob.len() < 8 || &blob[..4] != ENTRY_V2_MAGIC {
+        return Ok((blob, None));
+    }
+    let n = u32::from_le_bytes(blob[4..8].try_into().unwrap()) as usize;
+    if n > blob.len() - 8 {
+        return Err(StorageError::Corrupt("entrée v2 tronquée".into()));
+    }
+    let (chunk, rest) = blob[8..].split_at(n);
+    if rest.len() < 4 {
+        return Ok((chunk, None));
+    }
+    let declared = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+    if declared > MAX_CHUNK_BYTES {
+        return Err(StorageError::Corrupt(format!("entités : taille déclarée {declared}")));
+    }
+    let ents = lz4_flex::decompress_size_prepended(rest).map_err(|e| StorageError::Corrupt(format!("entités lz4 : {e}")))?;
+    Ok((chunk, Some(ents)))
+}
+
+/// Encode une entrée de région (v1 sans entités, v2 avec).
+fn encode_entry(c: &Chunk, entities: Option<&[u8]>) -> Vec<u8> {
+    let chunk = encode_chunk(c);
+    match entities {
+        None => chunk,
+        Some(e) => {
+            let ents = lz4_flex::compress_prepend_size(e);
+            let mut out = Vec::with_capacity(8 + chunk.len() + ents.len());
+            out.extend_from_slice(ENTRY_V2_MAGIC);
+            out.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+            out.extend_from_slice(&chunk);
+            out.extend_from_slice(&ents);
+            out
+        }
+    }
+}
+
 fn decode_chunk(pos: ChunkPos, blob: &[u8]) -> Result<Chunk, StorageError> {
     if blob.len() < 4 {
         return Err(StorageError::Corrupt("chunk tronqué".into()));
@@ -354,14 +397,21 @@ pub fn encode_chunk(c: &Chunk) -> Vec<u8> {
 /// Magasin de régions d'une dimension (accès concurrent : générateurs + écrivain).
 pub struct RegionStore {
     dir: PathBuf,
-    /// Chunks en attente d'écriture (consultés en priorité par les lectures).
-    pending: Mutex<FxHashMap<ChunkPos, Arc<Chunk>>>,
+    /// Chunks en attente d'écriture (consultés en priorité par les lectures), avec leurs entités.
+    pending: Mutex<FxHashMap<ChunkPos, (Arc<Chunk>, Option<Arc<Vec<u8>>>)>>,
+    /// Entités lues avec un chunk, en attente de réclamation par le serveur (`take_entities`).
+    loaded_entities: Mutex<FxHashMap<ChunkPos, Vec<u8>>>,
     file_lock: Mutex<()>,
 }
 
 impl RegionStore {
     pub fn new(dim_dir: PathBuf) -> Self {
-        Self { dir: dim_dir.join("region"), pending: Mutex::new(FxHashMap::default()), file_lock: Mutex::new(()) }
+        Self {
+            dir: dim_dir.join("region"),
+            pending: Mutex::new(FxHashMap::default()),
+            loaded_entities: Mutex::new(FxHashMap::default()),
+            file_lock: Mutex::new(()),
+        }
     }
     fn region_path(&self, pos: ChunkPos) -> PathBuf {
         let (rx, rz) = pos.region();
@@ -369,38 +419,66 @@ impl RegionStore {
     }
     /// Charge un chunk sauvegardé. `Err(Corrupt)` : l'appelant régénère et journalise.
     pub fn load(&self, pos: ChunkPos) -> Result<Option<Chunk>, StorageError> {
-        if let Some(c) = self.pending.lock().get(&pos) {
+        if let Some((c, ents)) = self.pending.lock().get(&pos) {
             let mut c = (**c).clone();
             c.dirty = false;
+            self.set_loaded_entities(pos, ents.as_ref().map(|e| (**e).clone()));
             return Ok(Some(c));
         }
         let _g = self.file_lock.lock();
         match RegionFile::read_entry(&self.region_path(pos), region_index(pos))? {
             None => Ok(None),
-            Some(blob) => decode_chunk(pos, &blob).map(Some),
+            Some(blob) => {
+                let (chunk, ents) = split_entry(&blob)?;
+                let c = decode_chunk(pos, chunk)?;
+                self.set_loaded_entities(pos, ents);
+                Ok(Some(c))
+            }
         }
     }
+    fn set_loaded_entities(&self, pos: ChunkPos, ents: Option<Vec<u8>>) {
+        let mut m = self.loaded_entities.lock();
+        match ents {
+            Some(e) => {
+                m.insert(pos, e);
+            }
+            None => {
+                m.remove(&pos);
+            }
+        }
+    }
+    /// Entités (JSON) lues avec le chunk `pos` lors de son dernier chargement.
+    pub fn take_entities(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+        self.loaded_entities.lock().remove(&pos)
+    }
     pub fn queue(&self, chunk: Arc<Chunk>) {
-        self.pending.lock().insert(chunk.pos, chunk);
+        let mut p = self.pending.lock();
+        let ents = p.get(&chunk.pos).and_then(|(_, e)| e.clone());
+        p.insert(chunk.pos, (chunk, ents));
+    }
+    /// Met en attente un chunk avec ses entités (`None` : aucune entité).
+    pub fn queue_with_entities(&self, chunk: Arc<Chunk>, entities: Option<Vec<u8>>) {
+        self.pending.lock().insert(chunk.pos, (chunk, entities.map(Arc::new)));
     }
     pub fn has_pending(&self) -> bool {
         !self.pending.lock().is_empty()
     }
     /// Écrit tous les chunks en attente (regroupés par région, écriture atomique).
     pub fn flush(&self) -> Result<usize, StorageError> {
-        let batch: Vec<Arc<Chunk>> = self.pending.lock().values().cloned().collect();
+        let batch: Vec<(Arc<Chunk>, Option<Arc<Vec<u8>>>)> = self.pending.lock().values().cloned().collect();
         if batch.is_empty() {
             return Ok(0);
         }
-        let mut by_region: FxHashMap<(i32, i32), Vec<Arc<Chunk>>> = FxHashMap::default();
+        let mut by_region: FxHashMap<(i32, i32), Vec<(Arc<Chunk>, Option<Arc<Vec<u8>>>)>> = FxHashMap::default();
         for c in &batch {
-            by_region.entry(c.pos.region()).or_default().push(c.clone());
+            by_region.entry(c.0.pos.region()).or_default().push(c.clone());
         }
         let mut written = 0;
         let mut first_err = None;
         for (_, chunks) in by_region {
-            let path = self.region_path(chunks[0].pos);
-            let encoded: Vec<(usize, Vec<u8>)> = chunks.iter().map(|c| (region_index(c.pos), encode_chunk(c))).collect();
+            let path = self.region_path(chunks[0].0.pos);
+            let encoded: Vec<(usize, Vec<u8>)> =
+                chunks.iter().map(|(c, e)| (region_index(c.pos), encode_entry(c, e.as_ref().map(|v| v.as_slice())))).collect();
             let _g = self.file_lock.lock();
             let mut region = match fs::read(&path) {
                 Ok(d) => RegionFile::parse(&d).unwrap_or_else(|e| {
@@ -419,8 +497,8 @@ impl RegionStore {
                 Ok(()) => {
                     written += chunks.len();
                     let mut p = self.pending.lock();
-                    for c in &chunks {
-                        if p.get(&c.pos).map(|x| Arc::ptr_eq(x, c)).unwrap_or(false) {
+                    for (c, _) in &chunks {
+                        if p.get(&c.pos).map(|x| Arc::ptr_eq(&x.0, c)).unwrap_or(false) {
                             p.remove(&c.pos);
                         }
                     }
@@ -621,6 +699,94 @@ mod tests {
         write_player(&d, "Alex", &save).unwrap();
         assert_eq!(read_player(&d, "alex").unwrap().unwrap().food, 7);
         assert!(write_player(&d, "../x", &save).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn region_entry_v2_entities_and_v1_compat() {
+        let d = tmpdir("entities");
+        let store = RegionStore::new(d.clone());
+        let json = br#"{"version":1,"entities":[]}"#.to_vec();
+        store.queue_with_entities(Arc::new(Chunk::new(ChunkPos::new(1, 2))), Some(json.clone()));
+        store.queue(Arc::new(Chunk::new(ChunkPos::new(3, 2))));
+        // Lecture depuis la file d'attente : entités disponibles.
+        assert!(store.load(ChunkPos::new(1, 2)).unwrap().is_some());
+        assert_eq!(store.take_entities(ChunkPos::new(1, 2)), Some(json.clone()));
+        store.flush().unwrap();
+        let store2 = RegionStore::new(d.clone());
+        assert!(store2.load(ChunkPos::new(1, 2)).unwrap().is_some());
+        assert_eq!(store2.take_entities(ChunkPos::new(1, 2)), Some(json));
+        // Entrée v1 (sans entités, format des sauvegardes existantes) : lisible, aucune entité.
+        assert!(store2.load(ChunkPos::new(3, 2)).unwrap().is_some());
+        assert_eq!(store2.take_entities(ChunkPos::new(3, 2)), None);
+        // Entrée v2 tronquée ou entités corrompues : erreur, pas de panique.
+        let mut bad = ENTRY_V2_MAGIC.to_vec();
+        bad.extend_from_slice(&1000u32.to_le_bytes());
+        assert!(split_entry(&bad).is_err());
+        let mut bad2 = encode_entry(&Chunk::new(ChunkPos::new(0, 0)), Some(b"{}"));
+        let n = bad2.len();
+        bad2[n - 2] ^= 0xFF;
+        bad2.truncate(n - 1);
+        let _ = split_entry(&bad2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn server_persists_mobs_and_items_across_restart() {
+        use crate::{Server, ServerOptions, WorldSettings};
+        use voxel_game::entity::EntityData;
+        use voxel_game::mob::MobKind;
+        let d = tmpdir("mobs");
+        let settings = WorldSettings { seed: Some(4242), game_mode: GameMode::Creative, ..Default::default() };
+        let opts = || ServerOptions { view_distance: 4, ..Default::default() };
+        let wait_spawn_chunk = |srv: &mut Server| -> glam::DVec3 {
+            for _ in 0..2000 {
+                srv.tick_once();
+                let sp = srv.meta.spawn_pos();
+                if srv.level(voxel_core::Dimension::Overworld).map(|l| l.chunks.contains_key(&sp.chunk())).unwrap_or(false) {
+                    return glam::DVec3::new(sp.x as f64 + 0.5, sp.y as f64 + 1.0, sp.z as f64 + 0.5);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("chunk d'apparition non chargé");
+        };
+        let mut srv = Server::open(&d, &settings, opts()).unwrap();
+        let link = srv.connect_local("Keeper", 4).unwrap();
+        let pos = wait_spawn_chunk(&mut srv);
+        let level = srv.level_mut(voxel_core::Dimension::Overworld).unwrap();
+        let mut m = voxel_game::mob::Mob::new(MobKind::Sheep);
+        m.color = 11;
+        m.custom_name = Some("Persist".into());
+        voxel_game::mob::spawn_with(level, m, pos, 0.0);
+        // Délai de ramassage long : le joueur ne le ramasse pas avant l'arrêt.
+        level.entities.spawn_item(pos, glam::DVec3::ZERO, voxel_core::ItemStack::of("emerald", 5), 30000);
+        for _ in 0..5 {
+            srv.tick_once();
+        }
+        // Le client reçoit le mob par son nom de type.
+        let mut seen = false;
+        while let Ok(msg) = link.rx.try_recv() {
+            if let voxel_net::S2C::SpawnEntity(sp) = msg {
+                seen |= matches!(&sp.kind, voxel_net::EntityKind::Typed { type_name } if type_name == "sheep");
+            }
+        }
+        assert!(seen, "SpawnEntity(sheep) diffusé");
+        drop(link);
+        srv.shutdown();
+        drop(srv);
+        let mut srv = Server::open(&d, &settings, opts()).unwrap();
+        let _link = srv.connect_local("Keeper", 4).unwrap();
+        wait_spawn_chunk(&mut srv);
+        let level = srv.level(voxel_core::Dimension::Overworld).unwrap();
+        let sheep = level.entities.map.values().find_map(|e| match &e.data {
+            EntityData::Mob(m) if m.custom_name.as_deref() == Some("Persist") => Some(m.color),
+            _ => None,
+        });
+        assert_eq!(sheep, Some(11), "mouton nommé rechargé avec sa couleur");
+        let emerald = registry().item_by_name("emerald").unwrap().id;
+        assert!(level.entities.map.values().any(|e| matches!(&e.data, EntityData::Item { stack, .. } if stack.item == emerald && stack.count == 5)));
+        srv.shutdown();
+        drop(srv);
         let _ = fs::remove_dir_all(&d);
     }
 }

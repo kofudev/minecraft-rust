@@ -364,6 +364,10 @@ pub enum S2C {
     Difficulty {
         difficulty: Difficulty,
     },
+    /// Réserve d'air du joueur local (0..300 ticks), pour les bulles du HUD (protocole v2).
+    Air {
+        air: i16,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

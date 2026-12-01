@@ -19,6 +19,9 @@ use voxel_world::LightWorld;
 /// Drapeau : notifier les voisins (mises à jour de forme, blocs détachés...).
 pub const UPDATE_NEIGHBORS: u8 = 1;
 
+/// Borne de la file de ticks programmés (fluides/redstone) : au-delà, les nouveaux ticks sont ignorés.
+pub const MAX_SCHEDULED: usize = 1_000_000;
+
 /// Message à diffuser aux joueurs qui voient `chunk`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Broadcast {
@@ -86,6 +89,14 @@ pub struct Level {
     pub xp_drops: Vec<(DVec3, u32)>,
     /// Positions des joueurs présents (mise à jour par le serveur avant `tick`).
     pub player_positions: Vec<(EntityId, DVec3)>,
+    /// État redstone (torches grillées, évènements de pistons...).
+    pub redstone: crate::redstone::RedstoneState,
+    /// Joueurs vus par l'IA des mobs (rempli par le serveur avant `tick`).
+    pub players: Vec<crate::mob::PlayerInfo>,
+    /// Effets à appliquer aux joueurs après le tick (`mob::apply_player_effects`).
+    pub player_effects: Vec<crate::mob::PlayerEffect>,
+    /// État des mobs (apparition, budget de navigation).
+    pub mobs: crate::spawn::MobWorldState,
 }
 
 impl Level {
@@ -110,6 +121,10 @@ impl Level {
             depth: 0,
             xp_drops: Vec::new(),
             player_positions: Vec::new(),
+            redstone: Default::default(),
+            players: Vec::new(),
+            player_effects: Vec::new(),
+            mobs: crate::spawn::MobWorldState::default(),
         }
     }
 
@@ -145,6 +160,9 @@ impl Level {
         if flags & UPDATE_NEIGHBORS != 0 {
             self.update_neighbors(pos, state);
         }
+        // Fluides (onBlockAdded) et redstone (onBlockAdded / onReplaced / observateurs).
+        crate::fluid::on_block_set(self, pos, old, state);
+        crate::redstone::on_block_set(self, pos, old, state);
         true
     }
 
@@ -300,8 +318,16 @@ impl Level {
 
     // ---------------------------------------------------------------- ticks programmés
 
+    /// Nombre de ticks programmés en attente.
+    pub fn pending_ticks(&self) -> usize {
+        self.scheduled_set.len()
+    }
+
     pub fn schedule_tick(&mut self, pos: BlockPos, delay: u32) {
         let block = registry().block_id_of(self.get(pos));
+        if self.scheduled_set.len() >= MAX_SCHEDULED {
+            return;
+        }
         if self.scheduled_set.insert((pos, block)) {
             self.sched_seq += 1;
             self.scheduled.insert((self.time + delay.max(1) as u64, self.sched_seq), (pos, block));
@@ -348,7 +374,7 @@ impl Level {
                         let r = self.rng.next_u32();
                         let p = cp.block((r & 15) as i32, sy as i32 * 16 + ((r >> 8) & 15) as i32, ((r >> 4) & 15) as i32);
                         let s = self.get(p);
-                        if info(s).random_ticks {
+                        if info(s).random_ticks || crate::fluid::random_ticks(s) {
                             blocks::random_tick(self, p, s);
                         }
                     }
@@ -375,6 +401,8 @@ impl Level {
                 self.set_block(p, ns, 0);
             }
         }
+        crate::spawn::tick(self, ticking);
+        crate::redstone::tick(self);
         crate::entity::tick_entities(self);
     }
 
@@ -423,6 +451,8 @@ pub fn default_block_entity(state: BlockStateId) -> Option<BlockEntity> {
         "chest" => container(ContainerKind::Chest, 27),
         "trapped_chest" => container(ContainerKind::TrappedChest, 27),
         "barrel" => container(ContainerKind::Barrel, 27),
+        "dispenser" => container(ContainerKind::Dispenser, 9),
+        "dropper" => container(ContainerKind::Dropper, 9),
         "furnace" => Some(crate::smelting::new_furnace(FurnaceKind::Furnace)),
         "smoker" => Some(crate::smelting::new_furnace(FurnaceKind::Smoker)),
         "blast_furnace" => Some(crate::smelting::new_furnace(FurnaceKind::BlastFurnace)),

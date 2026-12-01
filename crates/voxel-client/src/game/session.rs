@@ -45,6 +45,8 @@ pub enum SessionEvent {
     SignEditor(BlockPos),
     Respawned,
     Explosion(DVec3, f32),
+    /// Particules de frappe pendant le minage local (`ParticleManager.addBlockHitEffects` vanilla).
+    BlockHit { pos: BlockPos, face: voxel_core::Direction, state: voxel_core::BlockStateId },
 }
 
 #[derive(Clone, Debug, Default)]

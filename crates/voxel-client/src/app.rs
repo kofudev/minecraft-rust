@@ -868,7 +868,31 @@ impl Client {
                     self.screens.clear();
                     self.open_screen(Box::new(screens::ingame::SignScreen::new(pos)));
                 }
-                SessionEvent::Particles { .. } => {}
+                SessionEvent::Particles { kind, pos, spread, speed, count } => {
+                    use crate::render::ParticleKind as RK;
+                    use voxel_net::ParticleKind as NK;
+                    match kind {
+                        // Casse de bloc : 4x4x4 particules texturées (`addBlockDestroyEffects`).
+                        NK::Block(state) => self.renderer.spawn_block_break(voxel_core::BlockPos::from_vec(pos), state),
+                        other => {
+                            let rk = match other {
+                                NK::Smoke | NK::Poof => Some(RK::Smoke),
+                                NK::LargeSmoke | NK::Explosion => Some(RK::LargeSmoke),
+                                NK::Splash | NK::DripWater => Some(RK::Splash),
+                                NK::Bubble => Some(RK::Bubble),
+                                NK::Crit | NK::Enchant => Some(RK::Crit),
+                                NK::Flame | NK::Lava | NK::DripLava => Some(RK::Flame),
+                                NK::Heart | NK::HappyVillager => Some(RK::Heart),
+                                _ => None,
+                            };
+                            // Types sans sprite dédié dans ce moteur de particules : ignorés (pas d'effet simulé).
+                            if let Some(rk) = rk {
+                                self.renderer.spawn_particles(rk, pos, spread, speed, count as u32);
+                            }
+                        }
+                    }
+                }
+                SessionEvent::BlockHit { pos, face, state } => self.renderer.spawn_block_hit(pos, face, state),
                 SessionEvent::Explosion(pos, _) => {
                     self.audio.play_at("entity.generic.explode", pos, 4.0, 1.0, voxel_net::SoundCategory::Blocks, listener, yaw)
                 }

@@ -466,7 +466,9 @@ pub fn update_shape(
 }
 
 /// `neighborChanged` : programme les ticks (chute, feuilles, feu...).
-pub fn neighbor_changed(level: &mut Level, pos: BlockPos, state: BlockStateId, _from: BlockPos) {
+pub fn neighbor_changed(level: &mut Level, pos: BlockPos, state: BlockStateId, from: BlockPos) {
+    crate::fluid::neighbor_changed(level, pos, state);
+    crate::redstone::neighbor_changed(level, pos, state, from);
     match info(state).kind {
         Kind::Falling => level.schedule_tick(pos, 2),
         Kind::Leaves => level.schedule_tick(pos, 1),
@@ -1006,6 +1008,9 @@ fn ctx_free(state: BlockStateId) -> bool {
 
 /// Tick programmé (`Block.tick`).
 pub fn scheduled_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) {
+    if crate::fluid::scheduled_tick(level, pos, state) || crate::redstone::scheduled_tick(level, pos, state) {
+        return;
+    }
     match info(state).kind {
         Kind::Falling => {
             if pos.y > 0 && ctx_free(level.get(pos.down())) {
@@ -1100,6 +1105,9 @@ pub fn sky_darken(day_time: u64, raining: bool) -> u8 {
 
 /// Tick aléatoire (`randomTick`).
 pub fn random_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) {
+    if crate::fluid::random_tick(level, pos, state) || crate::growth::random_tick(level, pos, state) {
+        return;
+    }
     let r = registry();
     match info(state).kind {
         Kind::SnowyDirt => {

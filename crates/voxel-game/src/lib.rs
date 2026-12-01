@@ -4,10 +4,14 @@
 //! mouvement du joueur local (mêmes constantes que le serveur, qui valide). `items`
 //! fournit le temps de minage (`break_progress_per_tick`) pour l'animation de casse.
 
+pub mod ai;
 pub mod block_info;
 pub mod blocks;
 pub mod crafting;
 pub mod entity;
+pub mod fluid;
+pub mod growth;
+pub mod explosion;
 pub mod inventory;
 pub mod items;
 pub mod level;
@@ -15,7 +19,10 @@ pub mod loot;
 pub mod mob;
 pub mod physics;
 pub mod player;
+pub mod redstone;
+pub mod projectile;
 pub mod rng;
 pub mod smelting;
+pub mod spawn;
 
 pub use level::{Broadcast, GameRules, Level};
