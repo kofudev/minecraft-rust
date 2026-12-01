@@ -1,14 +1,14 @@
 //! Connexions : liens mémoire (solo) et TCP (LAN / dédié), handshake, limites.
 use crate::storage::valid_username;
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender, TrySendError};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use voxel_core::registry;
-use voxel_net::{read_frame, write_frame, FrameError, C2S, PROTOCOL_VERSION, S2C};
+use voxel_net::{read_frame, read_frame_limited, write_frame, FrameError, C2S, MAX_C2S_FRAME_SIZE, PROTOCOL_VERSION, S2C};
 
 /// Délai sans aucun message avant déconnexion (keepalive vanilla : 30 s).
 pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -146,12 +146,52 @@ impl Drop for Listener {
     }
 }
 
+/// Nombre maximal de connexions TCP simultanées (threads lecteurs), handshake compris.
+const MAX_CONNECTIONS: usize = 64;
+static OPEN_CONNECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Décrémente le compteur de connexions à la fin du thread lecteur.
+struct ConnSlot;
+impl Drop for ConnSlot {
+    fn drop(&mut self) {
+        OPEN_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Lecteur avec échéance globale (anti-slowloris : le Hello doit arriver en entier avant l'échéance).
+struct DeadlineReader<'a> {
+    stream: &'a mut TcpStream,
+    deadline: Instant,
+}
+impl Read for DeadlineReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "délai du handshake dépassé"));
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
+}
+
 fn accept_loop(l: TcpListener, logins: Sender<PendingLogin>, stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::Relaxed) {
         match l.accept() {
-            Ok((stream, addr)) => {
+            Ok((mut stream, addr)) => {
+                if OPEN_CONNECTIONS.fetch_add(1, Ordering::Relaxed) >= MAX_CONNECTIONS {
+                    OPEN_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                    refuse(&mut stream, "Trop de connexions simultanées");
+                    continue;
+                }
                 let tx = logins.clone();
-                let _ = std::thread::Builder::new().name(format!("conn-{addr}")).spawn(move || handle_connection(stream, addr, tx));
+                let spawned = std::thread::Builder::new().name(format!("conn-{addr}")).spawn(move || {
+                    let _slot = ConnSlot;
+                    handle_connection(stream, addr, tx)
+                });
+                if spawned.is_err() {
+                    OPEN_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(25)),
             Err(e) => {
@@ -175,7 +215,7 @@ fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<Pen
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-    let hello = match read_frame::<C2S, _>(&mut stream) {
+    let hello = match read_frame_limited::<C2S, _>(&mut DeadlineReader { stream: &mut stream, deadline: Instant::now() + HELLO_TIMEOUT }, MAX_C2S_FRAME_SIZE) {
         Ok(m) => m,
         Err(FrameError::TooLarge(n)) => return refuse(&mut stream, &format!("Trame trop grande ({n} octets)")),
         Err(e) => return refuse(&mut stream, &format!("Handshake invalide : {e}")),
@@ -199,7 +239,7 @@ fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<Pen
     let mut window_start = Instant::now();
     let mut count = 0u32;
     loop {
-        let msg = match read_frame::<C2S, _>(&mut stream) {
+        let msg = match read_frame_limited::<C2S, _>(&mut stream, MAX_C2S_FRAME_SIZE) {
             Ok(m) => m,
             Err(e) => {
                 let r = match e {

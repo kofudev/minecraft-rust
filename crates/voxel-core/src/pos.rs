@@ -25,7 +25,13 @@ impl BlockPos {
     }
     #[inline]
     pub const fn offset(self, dx: i32, dy: i32, dz: i32) -> Self {
-        Self::new(self.x + dx, self.y + dy, self.z + dz)
+        // Arithmétique enveloppante : une position hostile (i32::MAX) ne doit jamais faire paniquer.
+        Self::new(self.x.wrapping_add(dx), self.y.wrapping_add(dy), self.z.wrapping_add(dz))
+    }
+    /// Position plausible venant du réseau (bordure du monde vanilla ±30 000 000, y raisonnable).
+    #[inline]
+    pub const fn is_sane(self) -> bool {
+        self.x > -30_000_000 && self.x < 30_000_000 && self.z > -30_000_000 && self.z < 30_000_000 && self.y > -1024 && self.y < 1024
     }
     #[inline]
     pub fn relative(self, dir: Direction) -> Self {
@@ -35,7 +41,7 @@ impl BlockPos {
     #[inline]
     pub fn relative_n(self, dir: Direction, n: i32) -> Self {
         let (dx, dy, dz) = dir.offset();
-        self.offset(dx * n, dy * n, dz * n)
+        self.offset(dx.wrapping_mul(n), dy.wrapping_mul(n), dz.wrapping_mul(n))
     }
     #[inline]
     pub const fn up(self) -> Self {

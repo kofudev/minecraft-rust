@@ -138,6 +138,8 @@ pub struct PlayerState {
     last_damage: f32,
     pub using: Option<Using>,
     pub teleport_pending: Option<u32>,
+    /// Crédit de messages `Move` : +1 par tick serveur (plafond 5), -1 par `Move` (anti-accélération par rafale).
+    pub move_credit: f32,
     next_teleport: u32,
     /// Dernière position au sol validée (anti-vol).
     last_ground: DVec3,
@@ -258,6 +260,7 @@ impl PlayerState {
             last_damage: 0.0,
             using: None,
             teleport_pending: None,
+            move_credit: 5.0,
             next_teleport: 1,
             last_ground: body.pos,
             floating_ticks: 0,
@@ -407,6 +410,14 @@ impl PlayerState {
             return;
         }
         let old = self.body.pos;
+        // Un client légitime envoie un `Move` par tick : au-delà du crédit (rafale > 5 ticks), refus.
+        self.move_credit -= 1.0;
+        if self.move_credit < 0.0 && self.mode != GameMode::Spectator {
+            self.move_credit = 0.0;
+            log::warn!("{} envoie trop de mouvements", self.name);
+            self.teleport(old);
+            return;
+        }
         let delta = pos - old;
         if !level.is_loaded(BlockPos::from_vec(pos)) {
             self.teleport(old);
@@ -703,6 +714,7 @@ impl PlayerState {
         let c = DVec3::new(cursor.x.clamp(0.0, 1.0) as f64, cursor.y.clamp(0.0, 1.0) as f64, cursor.z.clamp(0.0, 1.0) as f64);
         let ok = match stack.name() {
             "water_bucket" | "lava_bucket" => self.place_fluid(level, pos, face, hand, &stack),
+            "bone_meal" => self.use_bone_meal(level, pos, hand),
             "flint_and_steel" => self.ignite(level, pos, face),
             n if n.ends_with("_hoe") => self.till(level, pos, face),
             _ => self.place_block(level, pos, face, c, hand, &stack, blockers),
@@ -798,6 +810,9 @@ impl PlayerState {
             if water && level.dimension == Dimension::Nether {
                 level.play_sound(target.center(), "block.fire.extinguish", SoundCategory::Blocks, 0.5, 2.6, None);
             } else {
+                if !r.is_air(ts) && !r.has_flag(ts, voxel_core::registry::flags::FLUID) {
+                    level.destroy_block(target, true, None);
+                }
                 let fluid = r.default_state(if water { "water" } else { "lava" });
                 level.set_block(target, fluid, UPDATE_NEIGHBORS);
             }
@@ -806,6 +821,19 @@ impl PlayerState {
         level.play_sound(pos.center(), snd, SoundCategory::Blocks, 1.0, 1.0, None);
         if !self.creative() {
             *self.inv.hand_mut(hand) = ItemStack::of("bucket", 1);
+            self.send_hand(hand);
+        }
+        true
+    }
+
+    /// Poudre d'os (`BoneMealItem.onItemUse`) : croissance via `growth::bone_meal`.
+    fn use_bone_meal(&mut self, level: &mut Level, pos: BlockPos, hand: Hand) -> bool {
+        let state = level.get(pos);
+        if !crate::growth::bone_meal(level, pos, state) {
+            return false;
+        }
+        if !self.creative() {
+            self.inv.hand_mut(hand).shrink(1);
             self.send_hand(hand);
         }
         true
@@ -885,10 +913,13 @@ impl PlayerState {
         });
         let Some(h) = hit else { return };
         let Some(f) = physics::fluid_at(level, h.pos) else { return };
-        if !f.source || registry().prop(h.state, "level").is_none() {
+        if !f.source {
             return;
         }
-        level.set_block(h.pos, AIR, UPDATE_NEIGHBORS);
+        // Source d'eau/lave ou bloc immergé (`IBucketPickupHandler`).
+        if crate::fluid::pickup_fluid(level, h.pos).is_none() {
+            return;
+        }
         let (item, snd) =
             if f.kind == FluidKind::Water { ("water_bucket", "item.bucket.fill") } else { ("lava_bucket", "item.bucket.fill_lava") };
         level.play_sound(h.pos.center(), snd, SoundCategory::Blocks, 1.0, 1.0, None);
@@ -1057,8 +1088,21 @@ impl PlayerState {
             return;
         }
         if let Some(t) = &mut st.tag {
+            // Bornes sûres en UTF-8 (pas de `truncate` au milieu d'un caractère) et champs validés.
             if let Some(n) = &mut t.display_name {
-                n.truncate(64);
+                *n = n.chars().filter(|c| !c.is_control()).take(64).collect();
+            }
+            if let Some(p) = &mut t.potion {
+                *p = p.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.')).take(64).collect();
+            }
+            t.repair_cost = t.repair_cost.min(1 << 16);
+            let reg = voxel_core::registry();
+            for list in [&mut t.enchantments, &mut t.stored_enchantments] {
+                list.retain(|e| reg.enchantment(e.id).is_some());
+                list.truncate(32);
+                for e in list.iter_mut() {
+                    e.level = e.level.clamp(1, 10);
+                }
             }
             t.enchantments.truncate(16);
             t.stored_enchantments.truncate(16);
@@ -1457,6 +1501,7 @@ impl PlayerState {
     /// Tick serveur du joueur (faim, régénération, noyade, lave, vide, casse, fenêtre).
     pub fn tick(&mut self, level: &mut Level) {
         self.ticks += 1;
+        self.move_credit = (self.move_credit + 1.0).min(5.0);
         self.attack_ticks = self.attack_ticks.saturating_add(1);
         if self.hurt_resistant > 0 {
             self.hurt_resistant -= 1;
@@ -1779,6 +1824,20 @@ mod tests {
     }
 
     #[test]
+    fn move_burst_is_rate_limited() {
+        // Rafale de `Move` sans tick serveur (audit sécurité H5) : au-delà du crédit de 5, correction.
+        let mut l = level();
+        let mut p = player(GameMode::Creative);
+        let start = p.body.pos;
+        for i in 1..=5 {
+            p.handle_move(&mut l, start + DVec3::new(0.2 * i as f64, 0.0, 0.0), 0.0, 0.0, true);
+            assert!(p.teleport_pending.is_none(), "mouvement {i} légitime accepté");
+        }
+        p.handle_move(&mut l, start + DVec3::new(1.2, 0.0, 0.0), 0.0, 0.0, true);
+        assert!(p.teleport_pending.is_some(), "6e mouvement sans tick refusé");
+    }
+
+    #[test]
     fn fall_damage_and_food() {
         let mut l = level();
         let mut p = player(GameMode::Survival);
@@ -1787,6 +1846,7 @@ mod tests {
         p.body.pos.y = y;
         while y > 64.0 {
             y = (y - 0.9f64).max(64.0);
+            p.move_credit = 1.0; // un tick serveur s'écoule entre deux `Move`
             p.handle_move(&mut l, DVec3::new(0.5, y, 0.5), 0.0, 0.0, y <= 64.0);
         }
         assert!((p.health - 13.0).abs() < 1e-3, "chute de 10 blocs = 7 dégâts : {}", p.health);

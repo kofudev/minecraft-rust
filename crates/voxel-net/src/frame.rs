@@ -5,6 +5,8 @@ use thiserror::Error;
 
 /// Taille maximale d'une trame (charge utile décompressée comprise).
 pub const MAX_FRAME_SIZE: usize = 4 * 1024 * 1024;
+/// Taille maximale d'une trame client -> serveur (aucun message C2S légitime n'en approche).
+pub const MAX_C2S_FRAME_SIZE: usize = 64 * 1024;
 /// Seuil au-delà duquel la charge est compressée.
 pub const COMPRESS_THRESHOLD: usize = 512;
 
@@ -35,6 +37,11 @@ pub fn encode_frame<T: Serialize>(msg: &T) -> Result<Vec<u8>, FrameError> {
 
 /// Décode le corps d'une trame (après l'en-tête de longueur).
 pub fn decode_frame<T: DeserializeOwned>(body: &[u8]) -> Result<T, FrameError> {
+    decode_frame_limited(body, MAX_FRAME_SIZE)
+}
+
+/// Comme `decode_frame`, avec une taille décompressée maximale `max`.
+pub fn decode_frame_limited<T: DeserializeOwned>(body: &[u8], max: usize) -> Result<T, FrameError> {
     if body.is_empty() {
         return Err(FrameError::Invalid("trame vide".into()));
     }
@@ -47,7 +54,7 @@ pub fn decode_frame<T: DeserializeOwned>(body: &[u8]) -> Result<T, FrameError> {
                 return Err(FrameError::Invalid("en-tête lz4".into()));
             }
             let declared = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
-            if declared > MAX_FRAME_SIZE {
+            if declared > max {
                 return Err(FrameError::TooLarge(declared));
             }
             std::borrow::Cow::Owned(lz4_flex::decompress_size_prepended(data).map_err(|e| FrameError::Invalid(e.to_string()))?)
@@ -58,7 +65,7 @@ pub fn decode_frame<T: DeserializeOwned>(body: &[u8]) -> Result<T, FrameError> {
     use bincode::Options;
     opts.with_fixint_encoding()
         .allow_trailing_bytes()
-        .with_limit(MAX_FRAME_SIZE as u64)
+        .with_limit(max as u64)
         .deserialize(&payload)
         .map_err(|e| FrameError::Invalid(e.to_string()))
 }
@@ -72,15 +79,20 @@ pub fn write_frame<T: Serialize, W: Write>(w: &mut W, msg: &T) -> Result<(), Fra
 
 /// Lit une trame complète (bloquant) et la décode.
 pub fn read_frame<T: DeserializeOwned, R: Read>(r: &mut R) -> Result<T, FrameError> {
+    read_frame_limited(r, MAX_FRAME_SIZE)
+}
+
+/// Lit une trame dont la taille (compressée et décompressée) est bornée par `max`.
+pub fn read_frame_limited<T: DeserializeOwned, R: Read>(r: &mut R, max: usize) -> Result<T, FrameError> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len)?;
     let len = u32::from_le_bytes(len) as usize;
-    if len == 0 || len > MAX_FRAME_SIZE {
+    if len == 0 || len > max {
         return Err(FrameError::TooLarge(len));
     }
     let mut body = vec![0u8; len];
     r.read_exact(&mut body)?;
-    decode_frame(&body)
+    decode_frame_limited(&body, max)
 }
 
 #[cfg(test)]
@@ -103,6 +115,17 @@ mod tests {
         let b = S2C::BlockUpdate { pos: BlockPos::new(-5, 3, 9), state: 1 };
         let back: S2C = read_frame(&mut &encode_frame(&b).unwrap()[..]).unwrap();
         assert_eq!(back, b);
+    }
+
+    #[test]
+    fn c2s_limit_rejects_compressible_bomb() {
+        // Audit H3 : 4 Mo de texte très compressible tiennent dans une petite trame LZ4 ; refusés côté C2S.
+        let bomb = C2S::Chat { text: "\u{1}".repeat(4 * 1024 * 1024 - 64) };
+        let f = encode_frame(&bomb).unwrap();
+        assert!(f.len() < MAX_C2S_FRAME_SIZE, "la trame compressée est petite");
+        assert!(read_frame_limited::<C2S, _>(&mut &f[..], MAX_C2S_FRAME_SIZE).is_err());
+        let ok = encode_frame(&C2S::Chat { text: "bonjour".into() }).unwrap();
+        assert!(read_frame_limited::<C2S, _>(&mut &ok[..], MAX_C2S_FRAME_SIZE).is_ok());
     }
 
     #[test]

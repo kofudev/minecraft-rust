@@ -276,6 +276,8 @@ pub fn load_pack(root: &Path) -> Result<RawPack, ImportError> {
         return Err(ImportError::Missing(root.display().to_string()));
     }
     let mut budget = MAX_WALK;
+    // 32 Mpx (128 Mio RGBA) : un pack vanilla 1.16.5 en utilise une petite fraction.
+    let mut pixel_budget: u64 = 32 << 20;
     let mut pack = RawPack::default();
     for (rel, path) in walk(&base.join("textures"), &mut budget) {
         if let Some(name) = rel.strip_suffix(".png.mcmeta") {
@@ -283,8 +285,20 @@ pub fn load_pack(root: &Path) -> Result<RawPack, ImportError> {
                 pack.mcmeta.insert(name.to_string(), s);
             }
         } else if let Some(name) = rel.strip_suffix(".png") {
+            if pixel_budget == 0 {
+                log::warn!("import : budget total de pixels épuisé, texture {rel} ignorée");
+                continue;
+            }
             match read_bounded(&path, MAX_PNG).as_deref().and_then(decode_png) {
                 Some(img) => {
+                    // Budget cumulé (audit M2) : borne la mémoire totale même avec beaucoup de grandes images.
+                    let px = img.width() as u64 * img.height() as u64;
+                    if px > pixel_budget {
+                        log::warn!("import : texture {rel} dépasse le budget total de pixels, ignorée");
+                        pixel_budget = 0;
+                        continue;
+                    }
+                    pixel_budget -= px;
                     pack.textures.insert(name.to_string(), img);
                 }
                 None => log::warn!("import : texture {rel} illisible, ignorée"),

@@ -90,6 +90,8 @@ pub(crate) struct World {
     /// Chunks à garder chargés (rayon de chargement des joueurs).
     keep: FxHashSet<ChunkPos>,
     wanted_dirty: bool,
+    /// Chunks dont la version persistée contient des entités (à réécrire même vides).
+    ent_chunks: FxHashSet<ChunkPos>,
 }
 
 /// Mesures de durée de tick.
@@ -195,7 +197,7 @@ impl Server {
             level.time = meta.world_age;
             level.day_time = meta.day_time;
             level.raining = meta.raining;
-            worlds.insert(dim, World { level, cache: FxHashMap::default(), keep: FxHashSet::default(), wanted_dirty: true });
+            worlds.insert(dim, World { level, cache: FxHashMap::default(), keep: FxHashSet::default(), wanted_dirty: true, ent_chunks: FxHashSet::default() });
         }
         if !meta.spawn_set {
             let sp = gens[&Dimension::Overworld].find_spawn();
@@ -343,6 +345,9 @@ impl Server {
                 .collect();
             let w = self.worlds.get_mut(&dim).unwrap();
             w.level.player_positions = positions;
+            w.level.players =
+                self.sessions.iter().filter(|s| s.p.dimension == dim).map(|s| voxel_game::mob::PlayerInfo::of(&s.p)).collect();
+            w.level.mobs.world_spawn = self.meta.spawn_pos();
             w.level.tick(&ticking);
         }
         // Joueurs.
@@ -350,6 +355,7 @@ impl Server {
             let Some(w) = self.worlds.get_mut(&s.p.dimension) else { continue };
             s.p.tick(&mut w.level);
             s.p.pickup(&mut w.level);
+            voxel_game::mob::apply_player_effects(&mut w.level, &mut s.p);
         }
         self.tick_sleep();
         self.broadcast();
@@ -375,10 +381,11 @@ impl Server {
 
     fn login(&mut self, pl: PendingLogin) {
         let PendingLogin { username, view_distance, conn } = pl;
-        // Même nom déjà connecté : l'ancienne session est expulsée (vanilla).
-        if let Some(old) = self.sessions.iter_mut().find(|s| s.p.name.eq_ignore_ascii_case(&username)) {
-            old.kick = Some("Vous vous êtes connecté depuis un autre endroit".into());
-            self.remove_kicked();
+        // Même nom déjà connecté : sans authentification (LAN), on REFUSE la nouvelle connexion plutôt
+        // que d'expulser l'ancienne (sinon n'importe qui peut éjecter un joueur en usurpant son nom).
+        if self.sessions.iter().any(|s| s.p.name.eq_ignore_ascii_case(&username)) {
+            let _ = conn.send(S2C::Disconnect { reason: "Un joueur portant ce nom est déjà connecté".into() });
+            return;
         }
         if self.sessions.len() >= self.opts.max_players {
             let _ = conn.send(S2C::Disconnect { reason: "Le serveur est plein".into() });
@@ -543,6 +550,9 @@ impl Server {
                     C2S::Move { pos, yaw, pitch, on_ground } => s.p.handle_move(level, pos, yaw, pitch, on_ground),
                     C2S::TeleportAck { id } => s.p.teleport_ack(id),
                     C2S::PlayerState { sneaking, sprinting, flying } => s.p.handle_player_state(sneaking, sprinting, flying),
+                    C2S::Dig { pos, .. } | C2S::UseItemOn { pos, .. } | C2S::PickBlock { pos } | C2S::UpdateSign { pos, .. } if !pos.is_sane() => {
+                        log::warn!("{} : position hors limites ignorée", s.p.name);
+                    }
                     C2S::Dig { action, pos, face } => s.p.handle_dig(level, action, pos, face),
                     C2S::UseItemOn { pos, face, cursor, hand, inside: _ } => {
                         let boxes: Vec<voxel_core::Aabb> = blockers.iter().filter(|(d, _)| *d == dim).map(|(_, b)| *b).collect();
@@ -555,7 +565,9 @@ impl Server {
                         level.broadcast(ChunkPos::from_world(s.p.body.pos), Some(s.p.id), S2C::EntityEvent { id: s.p.id, event });
                     }
                     C2S::AttackEntity { id } => crate::combat::attack(level, &mut s.p, id),
-                    C2S::InteractEntity { .. } => {}
+                    C2S::InteractEntity { id, .. } => {
+                        voxel_game::mob::interact(level, &mut s.p, id);
+                    }
                     C2S::SelectHotbar { slot } => s.p.handle_select(slot),
                     C2S::SwapHands => s.p.handle_swap_hands(),
                     C2S::DropHeld { whole_stack } => s.p.handle_drop_held(level, whole_stack),
@@ -565,7 +577,8 @@ impl Server {
                     C2S::WindowButton { .. } => {}
                     C2S::UpdateSign { pos, lines } => update_sign(level, &s.p, pos, lines),
                     C2S::Chat { text } => {
-                        let t: String = text.chars().filter(|c| !c.is_control()).take(256).collect();
+                        // Borne AVANT le filtrage : le coût reste O(1 Kio) quel que soit le texte reçu.
+                        let t: String = text.chars().take(1024).filter(|c| !c.is_control() && *c != '§').take(256).collect();
                         let t = t.trim().to_string();
                         if t.starts_with('/') {
                             commands.push((i, t));
@@ -716,8 +729,17 @@ impl Server {
         while let Ok(r) = self.pool.results.try_recv() {
             let Some(w) = self.worlds.get_mut(&r.dim) else { continue };
             if w.keep.contains(&r.chunk.pos) && !w.level.chunks.contains_key(&r.chunk.pos) {
+                let pos = r.chunk.pos;
                 let secs = w.level.insert_chunk(r.chunk);
                 w.level.light_dirty.extend(secs);
+                // Entités persistées, ou groupes d'animaux à la génération (`performWorldGenSpawning`).
+                if let Some(data) = self.stores[&r.dim].take_entities(pos) {
+                    if voxel_game::entity::load_chunk_entities(&mut w.level, &data) > 0 {
+                        w.ent_chunks.insert(pos);
+                    }
+                } else if !r.from_disk {
+                    voxel_game::spawn::populate_chunk(&mut w.level, pos);
+                }
             }
             n += 1;
             if n >= 64 || Instant::now() > deadline {
@@ -762,15 +784,19 @@ impl Server {
             for dim in dims {
                 let w = self.worlds.get_mut(&dim).unwrap();
                 let gone: Vec<ChunkPos> = w.level.chunks.keys().filter(|p| !w.keep.contains(p)).copied().collect();
+                let gone_set: FxHashSet<ChunkPos> = gone.iter().copied().collect();
+                let mut ents = voxel_game::entity::save_chunk_entities(&w.level, &gone_set);
                 for p in gone {
                     if let Some(mut c) = w.level.chunks.remove(&p) {
-                        if c.dirty {
+                        let e = ents.remove(&p);
+                        if c.dirty || e.is_some() || w.ent_chunks.contains(&p) {
                             c.dirty = false;
-                            self.stores[&dim].queue(Arc::from(c));
+                            self.stores[&dim].queue_with_entities(Arc::from(c), e);
                         }
                     }
                     w.cache.remove(&p);
-                    // Entités du chunk : non persistées (objets au sol perdus au déchargement).
+                    w.ent_chunks.remove(&p);
+                    // Entités du chunk : sauvegardées avec lui ci-dessus, retirées du monde.
                     let ids: Vec<EntityId> = w.level.entities.map.iter().filter(|(_, e)| e.chunk() == p).map(|(id, _)| *id).collect();
                     for id in ids {
                         w.level.entities.remove(id);
@@ -856,6 +882,7 @@ impl Server {
 
     /// Apparition / mouvement / disparition des entités et des autres joueurs.
     fn track_entities(&mut self, dim: Dimension) {
+        let tick = self.tick;
         let w = self.worlds.get_mut(&dim).unwrap();
         let level = &mut w.level;
         let removed: Vec<EntityId> = std::mem::take(&mut level.entities.removed);
@@ -897,15 +924,18 @@ impl Server {
             // Entités du niveau.
             let mut visible = FxHashSet::default();
             for (id, e) in &level.entities.map {
-                let range = match e.data {
-                    voxel_game::entity::EntityData::Mob(_) => 80.0,
-                    _ => 64.0,
-                };
-                if s.sent.contains(&e.chunk()) && e.pos.distance_squared(me) <= range * range {
+                let range = e.tracking_range();
+                let d2 = e.pos.distance_squared(me);
+                if s.sent.contains(&e.chunk()) && d2 <= range * range {
                     visible.insert(*id);
                     if s.tracked.insert(*id) {
                         s.p.out.push(S2C::SpawnEntity(e.spawn_packet()));
-                    } else if e.moved {
+                        let eq = e.equipment();
+                        if !eq.is_empty() {
+                            s.p.out.push(S2C::EntityEquipment { id: *id, slots: eq });
+                        }
+                    } else if (e.moved && d2 <= 32.0 * 32.0) || (e.move_ticks > 0 && tick.is_multiple_of(3)) {
+                        // Proches : chaque tick ; au-delà de 32 blocs : tous les 3 ticks.
                         s.p.out.push(S2C::EntityMove {
                             id: *id,
                             pos: e.pos,
@@ -958,6 +988,7 @@ impl Server {
         }
         for e in level.entities.map.values_mut() {
             e.moved = false;
+            e.move_ticks = e.move_ticks.saturating_sub(1);
         }
     }
 
@@ -1002,10 +1033,18 @@ impl Server {
         }
         let mut n = 0;
         for (dim, w) in self.worlds.iter_mut() {
+            let all: FxHashSet<ChunkPos> = w.level.chunks.keys().copied().collect();
+            let mut ents = voxel_game::entity::save_chunk_entities(&w.level, &all);
             for c in w.level.chunks.values_mut() {
-                if c.dirty {
+                let e = ents.remove(&c.pos);
+                if c.dirty || e.is_some() || w.ent_chunks.contains(&c.pos) {
                     c.dirty = false;
-                    self.stores[dim].queue(Arc::new((**c).clone()));
+                    if e.is_some() {
+                        w.ent_chunks.insert(c.pos);
+                    } else {
+                        w.ent_chunks.remove(&c.pos);
+                    }
+                    self.stores[dim].queue_with_entities(Arc::new((**c).clone()), e);
                     n += 1;
                 }
             }
