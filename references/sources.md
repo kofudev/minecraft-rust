@@ -1,0 +1,36 @@
+# Catalogue de sources
+Les métadonnées officielles résolvent les bons téléchargements ; pas de récupération automatique de JAR. Les docs génériques doivent être sélectionnées à la version correcte. Les liens non testés individuellement sont des points de départ, pas des dépendances garanties.
+
+- [mojang-manifest](https://piston-meta.mojang.com/mc/game/version_manifest_v2.json) — Résoudre 1.16.5 et vérifier SHA1 de son JSON, puis client/serveur/index ; ne pas exécuter ni redistribuer.
+- [mojang-assets](https://resources.download.minecraft.net/) — Objets par hash depuis index ; cache légitime/local et droits requis.
+- [mojang-eula](https://www.minecraft.net/en-us/eula) — Vérifier conditions avant import, distribution ou publication.
+- [mojang-usage](https://www.minecraft.net/en-us/usage-guidelines) — Marque, ressources, usage public.
+- [minecraft-data](https://github.com/PrismarineJS/minecraft-data) — Cloner en lecture seule, épingler commit, résoudre data/dataPaths.json pc 1.16.5, vérifier licences.
+- [data-paths](https://github.com/PrismarineJS/minecraft-data/blob/master/data/dataPaths.json) — Version partagée par catégorie; ne pas utiliser latest au runtime.
+- [mcmeta](https://github.com/misode/mcmeta) — Chercher tag/branche 1.16.5, vérifier contenu et droits.
+- [leafish](https://github.com/Lea-fish/Leafish) — Étudier client Rust, vérifier support 754 et licences au commit choisi.
+- [mcasset](https://mcasset.cloud/1.16.5/) — Exploration assets, pas une permission de redistribution.
+- [minecraft-wiki](https://minecraft.wiki/) — Consulter historique versionné des mécaniques, pas dernière version par défaut.
+- [game-files](https://minecraft.wiki/w/Minecraft_Wiki:Projects/wiki.vg_merge/Game_files) — Format du manifeste et cache.
+- [protocol](https://minecraft.wiki/w/Java_Edition_protocol) — Point de départ ; chercher révision 754, ne pas lire moderne comme 1.16.5.
+- [bevy](https://bevy.org/learn/quick-start/getting-started/) — Choisir version stable compatible puis épingler.
+- [bevy-code](https://github.com/bevyengine/bevy) — Exemples au tag correspondant.
+- [bevy-api](https://docs.rs/bevy/) — Sélectionner version Cargo.lock.
+- [wgpu](https://docs.rs/wgpu/) — Version liée à Bevy.
+- [block-mesh](https://docs.rs/block-mesh/) — Meshing CPU voxel, compatibilité à vérifier.
+- [noise](https://docs.rs/noise/) — Noise déterministe, choisir version.
+- [tokio](https://tokio.rs/) — Serveur async, framing borné.
+- [serde](https://serde.rs/) — Sérialisation.
+- [fastnbt](https://docs.rs/fastnbt/) — NBT optionnel.
+- [fastanvil](https://docs.rs/fastanvil/) — Anvil optionnel, vérifier 1.16.5.
+- [ghast-protocol](https://docs.rs/ghast-protocol/) — P2 : étudier 754 et licences/versions avant adoption.
+- [ghast-world](https://docs.rs/ghast-world/) — P2 : étudier décodage chunks 754.
+- [rust](https://doc.rust-lang.org/book/) — Rust.
+- [cargo](https://doc.rust-lang.org/cargo/) — Workspace et builds reproductibles.
+- [claude-agents](https://code.claude.com/docs/en/sub-agents) — Configuration des agents.
+- [claude-teams](https://code.claude.com/docs/en/agent-teams) — Équipes expérimentales.
+- [claude-mcp](https://code.claude.com/docs/en/mcp) — MCP.
+- [context7](https://context7.com/docs/installation) — MCP docs.
+- [deepwiki](https://docs.devin.ai/work-with-devin/deepwiki-mcp) — MCP recherche dépôts.
+- [github-mcp](https://github.com/github/github-mcp-server) — GitHub optionnel.
+- [figma-mcp](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/) — Design optionnel.

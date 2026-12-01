@@ -1,0 +1,17 @@
+[package]
+name = "voxel-assets"
+description = "Ressources : textures originales générées, import local 1.16.5, atlas, modèles de blocs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+voxel-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+zip.workspace = true
+sha1.workspace = true
+thiserror.workspace = true
+rustc-hash.workspace = true
+log.workspace = true

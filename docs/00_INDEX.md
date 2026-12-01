@@ -1,0 +1,3 @@
+# Index de lecture ciblée
+01_SCOPE : périmètre et priorités ; 02_ARCHITECTURE : crates, données et contrats ; 03_ORCHESTRATION : agents et gates ; 04_WORLD_RENDER : monde, meshing, physique ; 05_ASSETS : ressources/import ; 06_GAMEPLAY : interactions et survie ; 07_NETWORK_SAVE : réseau et sauvegardes ; 08_UI_AUDIO : parcours joueur ; 09_QA_PERF : validation ; 10_STAGE : organisation et démo ; 11_PARITY : matrice de fidélité ; 12_DEPENDENCIES : choix techniques ; 13_SECURITY : sécurité ; 14_RELEASE : livraison.
+`../references/sources.md` et `sources.json` : répertoire de liens. `.project/backlog.csv` : backlog trié et dépendances. `../MCP.md` : installation optionnelle. `../tools/` : utilitaires de préparation.

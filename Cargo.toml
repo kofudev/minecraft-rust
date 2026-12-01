@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/voxel-core",
+    "crates/voxel-world",
+    "crates/voxel-game",
+    "crates/voxel-net",
+    "crates/voxel-server",
+    "crates/voxel-assets",
+    "crates/voxel-client",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.80"
+
+[workspace.dependencies]
+voxel-core = { path = "crates/voxel-core" }
+voxel-world = { path = "crates/voxel-world" }
+voxel-game = { path = "crates/voxel-game" }
+voxel-net = { path = "crates/voxel-net" }
+voxel-server = { path = "crates/voxel-server" }
+voxel-assets = { path = "crates/voxel-assets" }
+
+serde = { version = "1.0.228", features = ["derive", "rc"] }
+serde_json = "1.0"
+thiserror = "2.0"
+log = "0.4"
+env_logger = "0.11"
+glam = { version = "0.30.10", features = ["serde", "bytemuck"] }
+bytemuck = { version = "1.25", features = ["derive"] }
+bincode = "1.3.3"
+lz4_flex = "0.11.7"
+crossbeam-channel = "0.5.17"
+parking_lot = "0.12"
+rayon = "1.10.0"
+rustc-hash = "2.1"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
+sha1 = "0.10"
+flate2 = "1.1"
+wgpu = "24.0.5"
+winit = "0.30.13"
+pollster = "0.4.0"
+rodio = { version = "0.20.1", default-features = false, features = ["vorbis", "wav"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+debug = 1

@@ -1,0 +1,4 @@
+Ouvre le dossier extrait dans Claude Code. Lance /build-game.
+Si la commande est indisponible, colle MASTER_PROMPT.md dans Claude Code.
+Pour reprendre : /resume-game.
+MCP facultatifs : voir MCP.md.

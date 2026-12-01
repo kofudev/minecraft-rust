@@ -1,0 +1,13 @@
+[package]
+name = "voxel-core"
+description = "Types partagés : coordonnées, registry 1.16.5, chunks, items, collisions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+glam.workspace = true
+rustc-hash.workspace = true

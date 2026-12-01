@@ -1,0 +1,14 @@
+[package]
+name = "voxel-game"
+description = "Simulation autoritaire : monde, joueurs, physique, inventaire, craft, entités"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+voxel-core.workspace = true
+voxel-world.workspace = true
+serde.workspace = true
+rustc-hash.workspace = true
+log.workspace = true
+glam.workspace = true

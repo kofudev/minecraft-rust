@@ -1,0 +1,58 @@
+id,priority,gate,agent,depends_on,task,acceptance,status
+T001,P0,G0,architect,,Préflight OS Rust GPU Git,Versions et cargo check,not-started
+T002,P0,G0,reference-researcher,,Audit références et licences,Sources.lock rempli,not-started
+T003,P0,G0,architect,T001,Contrats core + workspace,cargo check workspace,not-started
+T004,P0,G0,asset-data-engineer,T002,Fallback original + registry minimal,Lancement sans assets Mojang,not-started
+T005,P0,G1,worldgen,T003,Chunks et coordonnées,Tests négatifs et frontières,not-started
+T006,P0,G1,worldgen,T005,Génération seed et spawn safe,Hash stable et spawn sûr,not-started
+T007,P0,G1,voxel-renderer,T004 T005,Mesh sections et atlas,Tests faces et image réelle,not-started
+T008,P0,G1,voxel-renderer,T007,Streaming et remesh voisins,Traversée chunks sans trou,not-started
+T009,P0,G1,physics-player,T005,Déplacements FPS et collisions,"Tests chute, saut, mur",not-started
+T010,P0,G1,physics-player,T009,Raycast et sélection,Tests DDA,not-started
+T011,P0,G1,gameplay-survival,T010,Casse et placement autoritaires,Bloc révisé et visible,not-started
+T012,P0,G1,ui-designer,T003,Menu et création monde,Parcours réellement jouable,not-started
+T013,P0,G1,persistence,T005 T011,Save/load chunk et seed,Restart retrouve modifications,not-started
+T014,P0,G2,inventory-crafting,T003,Inventaire et hotbar,Stacks et slots testés,not-started
+T015,P0,G2,inventory-crafting,T014,Craft bois et outils,Transactions atomiques,not-started
+T016,P0,G2,ui-designer,T014 T015,HUD inventaire et crafting,Interaction écran réelle,not-started
+T017,P0,G2,gameplay-survival,T011 T014,Modes survie et créatif,Tests droits et interactions,not-started
+T018,P0,G2,gameplay-survival,T017,"Santé, dégâts, respawn",Scénario mort puis reprise,not-started
+T019,P0,G2,ui-designer,T012,"Options, pause et persistance",Réglages appliqués/rechargés,not-started
+T020,P0,G3,network-server,T003 T011,Protocole et handshake,Mismatch refusé,not-started
+T021,P0,G3,network-server,T020,Serveur headless et snapshots,Deux clients synchronisés,not-started
+T022,P0,G3,network-server,T021,Deltas chunks et validation,"Pose A visible B, refus hors portée",not-started
+T023,P0,G3,network-server,T022 T014,Inventaire et reconnect,Pas de duplication et reconnexion,not-started
+T024,P0,G3,ui-designer,T021,Menu multijoueur LAN,Join/leave réels,not-started
+T025,P0,G3,persistence,T013 T023,Persistance joueurs et serveur,Restart serveur,not-started
+T026,P0,G3,security-reviewer,T020 T022,Tests sécurité réseau,Frames invalides et cadence,not-started
+T027,P1,G4,asset-data-engineer,T004,Import local et registry 1.16.5,Rapport version et fallback,not-started
+T028,P1,G4,asset-data-engineer,T027,Modèles variants/multipart,Tests parent cycle/rotation,not-started
+T029,P1,G4,voxel-renderer,T028,Cutout et translucence,Tests matériaux,not-started
+T030,P1,G4,worldgen,T006,"Biomes, minerais et caves",Seed stable et échantillons,not-started
+T031,P1,G4,lighting-fluids,T008,Skylight et block light,Propagation/retrait interchunk,not-started
+T032,P1,G4,lighting-fluids,T031,Eau et lave,Propagation et queue bornée,not-started
+T033,P1,G4,gameplay-survival,T018,"Faim, outils et nourriture",Tests durabilité et nourriture,not-started
+T034,P1,G4,inventory-crafting,T015,Coffre et four,Fuel et reload,not-started
+T035,P1,G4,entities-ai,T018,"Animaux, spawn et drops",AI et spawn cap,not-started
+T036,P1,G4,entities-ai,T035,Hostiles et combat,Combat synchronisé,not-started
+T037,P1,G4,audio-effects,T011,Audio et particules,Events réels et fallback,not-started
+T038,P1,G4,gameplay-survival,T028,"Torches, portes, slabs, escaliers",États et collisions,not-started
+T039,P1,G4,network-server,T023,Chat et drops synchronisés,Deux clients,not-started
+T040,P1,G4,performance-engineer,T008 T021,Profilage CPU GPU et tick,Bench documenté,not-started
+T041,P1,G5,dimensions,T030 T021,Nether et portail,Transfert et terrain distinct,not-started
+T042,P1,G5,dimensions,T041 T036,Biomes/mobs Nether,Tests dimension,not-started
+T043,P2,G5,dimensions,T041,End et dragon,Démo réelle,not-started
+T044,P2,G5,gameplay-survival,T038,Redstone et pistons,Propagation et état,not-started
+T045,P2,G5,gameplay-survival,T044,Rails et minecart,Déplacement validé,not-started
+T046,P2,G5,gameplay-survival,T033,"Potions, enchantements, XP",Effets et persistance,not-started
+T047,P2,G5,entities-ai,T036,Villageois et commerce,Transactions,not-started
+T048,P2,G5,gameplay-survival,T032,"Pêche, breeding et météo",Tests systèmes,not-started
+T049,P2,G5,worldgen,T030,Structures et génération fidèle,Comparaison fixtures,not-started
+T050,P2,G5,persistence,T025 T027,Compatibilité Anvil/NBT,Roundtrip avec fixtures légitimes,not-started
+T051,P2,G5,network-server,T021 T027,Protocole vanilla 754,Interop authentifiée réelle,not-started
+T052,P2,G5,gameplay-survival,T046,Avancements,Critères et UI,not-started
+T053,P0,G6,qa-verifier,T013 T015 T018 T019 T025 T026,QA end-to-end indépendant,fmt clippy test build et smoke,not-started
+T054,P0,G6,fidelity-reviewer,T053,Matrice de parité,Preuves par feature,not-started
+T055,P0,G6,security-reviewer,T053,Audit final assets et réseau,Rapport sans secrets ni assets propriétaires,not-started
+T056,P0,G6,release-engineer,T053 T055,CI et packaging original-only,Build et dossier propre,not-started
+T057,P0,G6,release-engineer,T056,README et soutenance,Démo reproductible,not-started

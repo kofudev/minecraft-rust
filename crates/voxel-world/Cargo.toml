@@ -1,0 +1,11 @@
+[package]
+name = "voxel-world"
+description = "Génération procédurale (Overworld/Nether/End) et moteur de lumière"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+voxel-core.workspace = true
+rustc-hash.workspace = true
+log.workspace = true

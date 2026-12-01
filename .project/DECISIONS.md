@@ -1,0 +1,38 @@
+# ADR — décisions d'architecture
+
+## ADR-001 (2026-12-01) Moteur : rendu natif wgpu 24 + winit 0.30, pas Bevy
+- Contexte : 4 cœurs, builds parallèles de plusieurs agents, fidélité visuelle vanilla (pas de PBR), GUI vanilla.
+- Décision : moteur maison sur `wgpu` 24.0.5 (Vulkan/DX12/Metal/GL) + `winit` 0.30.13. Pas de Bevy.
+- Raisons : compilation 2-3x plus rapide, API stable connue, contrôle total du pipeline (lightmap, fog,
+  AO, couches opaque/cutout/translucide comme vanilla), GUI dessinée en sprites aux coordonnées vanilla.
+- Alternatives : Bevy 0.1x (ECS/UI pratiques mais compile lourde, API mouvante, UI non pixel-perfect) ;
+  miniquad (léger mais limité). Réversible : le rendu est isolé dans `voxel-client`.
+- Impact : simulation sans ECS générique (structures Rust simples, comme le code vanilla orienté objet).
+
+## ADR-002 Registry = IDs vanilla 1.16.5 (minecraft-data, MIT)
+- Données `blocks/items/recipes/biomes/...` embarquées (voir `crates/voxel-core/data/mc1165/PROVENANCE.md`).
+- Les BlockStateId sont la palette globale vanilla (17112 états) → ouverture future vers le protocole 754.
+- Limite : loot de minecraft-data approximatif → corrigé à la main côté gameplay quand nécessaire.
+
+## ADR-003 Protocole interne + serveur autoritaire
+- TCP, trames `u32 longueur + drapeaux + bincode (LZ4 si > 512 o)`, taille max 4 Mio, threads std + crossbeam
+  (pas de Tokio : simple, auditable, suffisant pour un LAN de quelques joueurs).
+- Solo = serveur intégré dans un thread, mêmes messages via canaux mémoire (aucun contournement d'autorité).
+- Mouvement : le client simule (même code `voxel-game::physics`) et envoie sa position ; le serveur valide
+  (vitesse, collisions, distance) et corrige par téléportation — modèle vanilla.
+- Lumière calculée par le serveur et transmise (chunks + mises à jour de sections).
+- Pas d'authentification (LAN) ; ne pas exposer sur Internet. Protocole 754 = P2 séparé.
+
+## ADR-004 Ressources : disposition « resource pack vanilla »
+- Le code client utilise les noms et coordonnées UV vanilla (`gui/widgets`, `gui/icons`, `block/stone`...).
+- Pack par défaut : textures/sons **originaux générés procéduralement** respectant ces dispositions.
+- Import local optionnel d'un JAR 1.16.5 légitime de l'utilisateur vers `.local-assets/` (jamais commité ni
+  redistribué) → fidélité visuelle maximale sans changer le code.
+- Pas de téléchargement automatique du JAR (règle du pack + droits non confirmés ; hôtes Mojang bloqués ici).
+
+## ADR-005 Sauvegardes : format interne versionné
+- `level.json` (seed, temps, règles, version), régions 32x32 chunks `r.X.Z.fcr` (index + chunks LZ4),
+  `players/<nom>.json`, écriture atomique temp+rename. Anvil/NBT = P2 (DataVersion 2586).
+
+## ADR-006 Nom et identité
+- Nom « Ferrocube », logo original. Aucune marque Mojang dans l'UI.

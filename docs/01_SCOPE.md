@@ -1,0 +1,8 @@
+# Scope et définition du succès
+P0 : desktop Windows, Linux si possible (macOS best effort), jeu en vue première personne, menu et réglages, solo avec serveur intégré ou boucle autoritaire locale, monde procédural seedé, streaming chunks, textures pixel art, soleil/nuit simple, déplacement/collisions, casser/poser, hotbar/inventaire, craft de base, créatif, survie élémentaire, sauvegarde/reprise, serveur dédié et deux clients LAN. Démo sans assets téléchargés.
+P1 : modèle de blocs JSON, atlas et transparence, arbres/minerais/caves, biomes 1.16.5, lumière voxel, eau/lave simples, faim et santé, dégâts, outils, furnace, coffres, mobs passifs/hostiles, combat, sons, portes/escaliers, armure, chat, synchronisation d'inventaire et drops. Nether jouable, portail et contenu distinct en priorité si temps.
+P2 : End, dragon, structures complètes, redstone, pistons, rails, pêche, enchantements, potions, villageois, commerce, météo, avancées, dimensions précises, génération identique vanilla, format Anvil complet, compatibilité protocole 754 et authentication officielle. Chaque système est évalué individuellement ; pas de faux support total.
+
+Version de référence : 1.16.5, Nether Update. Pas de deepslate, cuivre, améthyste, chèvres, axolotls, warden, hauteur -64..319, ni mécanismes 1.17+. Piglins, hoglins, striders, netherite et biomes du Nether sont dans la cible. Reproduire les comportements à partir de références documentées et tests, pas à partir d'une version moderne supposée équivalente.
+
+L'objectif P0 est un jeu autonome qui tourne, pas une copie de tout Minecraft. Un import des ressources ne remplace pas l'implémentation des comportements. La compatibilité vanilla, les mêmes seeds et la parité complète sont trois objectifs distincts.

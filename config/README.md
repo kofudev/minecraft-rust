@@ -1,0 +1,1 @@
+Ces fichiers sont des exemples non actifs. Fusionner seulement les serveurs souhaités avec `.mcp.json` à la racine, ou utiliser les commandes MCP.md. Fusionner l'option Agent Teams avec les settings existants. Ne pas mettre de tokens en dur. Les configurations ne sont pas activées automatiquement afin de ne pas provoquer de connexion ou consommer des quotas sans choix explicite.

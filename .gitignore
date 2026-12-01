@@ -1,0 +1,17 @@
+/target/
+/.local-assets/
+/.reference-cache/
+/.claude/settings.local.json
+/.env
+/.env.*
+!/.env.example
+/saves/
+/dist/
+*.jar
+*.class
+/target/
+/target-*/
+**/*.rs.bk
+/saves/
+/run/
+/screenshots-local/

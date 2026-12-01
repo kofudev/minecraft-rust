@@ -1,0 +1,205 @@
+{
+  "target": "1.16.5",
+  "protocol": 754,
+  "sources": [
+    {
+      "id": "mojang-manifest",
+      "url": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+      "kind": "official metadata",
+      "use": "Résoudre 1.16.5 et vérifier SHA1 de son JSON, puis client/serveur/index ; ne pas exécuter ni redistribuer."
+    },
+    {
+      "id": "mojang-assets",
+      "url": "https://resources.download.minecraft.net/",
+      "kind": "official CDN",
+      "use": "Objets par hash depuis index ; cache légitime/local et droits requis."
+    },
+    {
+      "id": "mojang-eula",
+      "url": "https://www.minecraft.net/en-us/eula",
+      "kind": "legal",
+      "use": "Vérifier conditions avant import, distribution ou publication."
+    },
+    {
+      "id": "mojang-usage",
+      "url": "https://www.minecraft.net/en-us/usage-guidelines",
+      "kind": "legal",
+      "use": "Marque, ressources, usage public."
+    },
+    {
+      "id": "minecraft-data",
+      "url": "https://github.com/PrismarineJS/minecraft-data",
+      "kind": "repository",
+      "use": "Cloner en lecture seule, épingler commit, résoudre data/dataPaths.json pc 1.16.5, vérifier licences."
+    },
+    {
+      "id": "data-paths",
+      "url": "https://github.com/PrismarineJS/minecraft-data/blob/master/data/dataPaths.json",
+      "kind": "mapping",
+      "use": "Version partagée par catégorie; ne pas utiliser latest au runtime."
+    },
+    {
+      "id": "mcmeta",
+      "url": "https://github.com/misode/mcmeta",
+      "kind": "repository",
+      "use": "Chercher tag/branche 1.16.5, vérifier contenu et droits."
+    },
+    {
+      "id": "leafish",
+      "url": "https://github.com/Lea-fish/Leafish",
+      "kind": "repository",
+      "use": "Étudier client Rust, vérifier support 754 et licences au commit choisi."
+    },
+    {
+      "id": "mcasset",
+      "url": "https://mcasset.cloud/1.16.5/",
+      "kind": "reference",
+      "use": "Exploration assets, pas une permission de redistribution."
+    },
+    {
+      "id": "minecraft-wiki",
+      "url": "https://minecraft.wiki/",
+      "kind": "reference",
+      "use": "Consulter historique versionné des mécaniques, pas dernière version par défaut."
+    },
+    {
+      "id": "game-files",
+      "url": "https://minecraft.wiki/w/Minecraft_Wiki:Projects/wiki.vg_merge/Game_files",
+      "kind": "reference",
+      "use": "Format du manifeste et cache."
+    },
+    {
+      "id": "protocol",
+      "url": "https://minecraft.wiki/w/Java_Edition_protocol",
+      "kind": "reference",
+      "use": "Point de départ ; chercher révision 754, ne pas lire moderne comme 1.16.5."
+    },
+    {
+      "id": "bevy",
+      "url": "https://bevy.org/learn/quick-start/getting-started/",
+      "kind": "docs",
+      "use": "Choisir version stable compatible puis épingler."
+    },
+    {
+      "id": "bevy-code",
+      "url": "https://github.com/bevyengine/bevy",
+      "kind": "repository",
+      "use": "Exemples au tag correspondant."
+    },
+    {
+      "id": "bevy-api",
+      "url": "https://docs.rs/bevy/",
+      "kind": "docs",
+      "use": "Sélectionner version Cargo.lock."
+    },
+    {
+      "id": "wgpu",
+      "url": "https://docs.rs/wgpu/",
+      "kind": "docs",
+      "use": "Version liée à Bevy."
+    },
+    {
+      "id": "block-mesh",
+      "url": "https://docs.rs/block-mesh/",
+      "kind": "docs",
+      "use": "Meshing CPU voxel, compatibilité à vérifier."
+    },
+    {
+      "id": "noise",
+      "url": "https://docs.rs/noise/",
+      "kind": "docs",
+      "use": "Noise déterministe, choisir version."
+    },
+    {
+      "id": "tokio",
+      "url": "https://tokio.rs/",
+      "kind": "docs",
+      "use": "Serveur async, framing borné."
+    },
+    {
+      "id": "serde",
+      "url": "https://serde.rs/",
+      "kind": "docs",
+      "use": "Sérialisation."
+    },
+    {
+      "id": "fastnbt",
+      "url": "https://docs.rs/fastnbt/",
+      "kind": "docs",
+      "use": "NBT optionnel."
+    },
+    {
+      "id": "fastanvil",
+      "url": "https://docs.rs/fastanvil/",
+      "kind": "docs",
+      "use": "Anvil optionnel, vérifier 1.16.5."
+    },
+    {
+      "id": "ghast-protocol",
+      "url": "https://docs.rs/ghast-protocol/",
+      "kind": "research",
+      "use": "P2 : étudier 754 et licences/versions avant adoption."
+    },
+    {
+      "id": "ghast-world",
+      "url": "https://docs.rs/ghast-world/",
+      "kind": "research",
+      "use": "P2 : étudier décodage chunks 754."
+    },
+    {
+      "id": "rust",
+      "url": "https://doc.rust-lang.org/book/",
+      "kind": "docs",
+      "use": "Rust."
+    },
+    {
+      "id": "cargo",
+      "url": "https://doc.rust-lang.org/cargo/",
+      "kind": "docs",
+      "use": "Workspace et builds reproductibles."
+    },
+    {
+      "id": "claude-agents",
+      "url": "https://code.claude.com/docs/en/sub-agents",
+      "kind": "docs",
+      "use": "Configuration des agents."
+    },
+    {
+      "id": "claude-teams",
+      "url": "https://code.claude.com/docs/en/agent-teams",
+      "kind": "docs",
+      "use": "Équipes expérimentales."
+    },
+    {
+      "id": "claude-mcp",
+      "url": "https://code.claude.com/docs/en/mcp",
+      "kind": "docs",
+      "use": "MCP."
+    },
+    {
+      "id": "context7",
+      "url": "https://context7.com/docs/installation",
+      "kind": "docs",
+      "use": "MCP docs."
+    },
+    {
+      "id": "deepwiki",
+      "url": "https://docs.devin.ai/work-with-devin/deepwiki-mcp",
+      "kind": "docs",
+      "use": "MCP recherche dépôts."
+    },
+    {
+      "id": "github-mcp",
+      "url": "https://github.com/github/github-mcp-server",
+      "kind": "docs",
+      "use": "GitHub optionnel."
+    },
+    {
+      "id": "figma-mcp",
+      "url": "https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/",
+      "kind": "docs",
+      "use": "Design optionnel."
+    }
+  ],
+  "note": "Liens de référence et points de départ, pas une garantie de disponibilité. Vérifier commit et licence avant réutilisation."
+}
