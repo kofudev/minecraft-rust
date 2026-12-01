@@ -6,23 +6,23 @@ T004,P0,G0,asset-data-engineer,T002,Fallback original + registry minimal,Lanceme
 T005,P0,G1,worldgen,T003,Chunks et coordonnées,Tests négatifs et frontières,verified
 T006,P0,G1,worldgen,T005,Génération seed et spawn safe,Hash stable et spawn sûr,verified
 T007,P0,G1,voxel-renderer,T004 T005,Mesh sections et atlas,Tests faces et image réelle,in-progress
-T008,P0,G1,voxel-renderer,T007,Streaming et remesh voisins,Traversée chunks sans trou,not-started
+T008,P0,G1,voxel-renderer,T007,Streaming et remesh voisins,Traversée chunks sans trou,verified
 T009,P0,G1,physics-player,T005,Déplacements FPS et collisions,"Tests chute, saut, mur",verified
-T010,P0,G1,physics-player,T009,Raycast et sélection,Tests DDA,implemented-unverified
+T010,P0,G1,physics-player,T009,Raycast et sélection,Tests DDA,verified
 T011,P0,G1,gameplay-survival,T010,Casse et placement autoritaires,Bloc révisé et visible,verified
-T012,P0,G1,ui-designer,T003,Menu et création monde,Parcours réellement jouable,in-progress
+T012,P0,G1,ui-designer,T003,Menu et création monde,Parcours réellement jouable,verified
 T013,P0,G1,persistence,T005 T011,Save/load chunk et seed,Restart retrouve modifications,verified
 T014,P0,G2,inventory-crafting,T003,Inventaire et hotbar,Stacks et slots testés,verified
 T015,P0,G2,inventory-crafting,T014,Craft bois et outils,Transactions atomiques,verified
-T016,P0,G2,ui-designer,T014 T015,HUD inventaire et crafting,Interaction écran réelle,not-started
-T017,P0,G2,gameplay-survival,T011 T014,Modes survie et créatif,Tests droits et interactions,implemented-unverified
-T018,P0,G2,gameplay-survival,T017,"Santé, dégâts, respawn",Scénario mort puis reprise,implemented-unverified
-T019,P0,G2,ui-designer,T012,"Options, pause et persistance",Réglages appliqués/rechargés,not-started
+T016,P0,G2,ui-designer,T014 T015,HUD inventaire et crafting,Interaction écran réelle,verified
+T017,P0,G2,gameplay-survival,T011 T014,Modes survie et créatif,Tests droits et interactions,verified
+T018,P0,G2,gameplay-survival,T017,"Santé, dégâts, respawn",Scénario mort puis reprise,verified
+T019,P0,G2,ui-designer,T012,"Options, pause et persistance",Réglages appliqués/rechargés,verified
 T020,P0,G3,network-server,T003 T011,Protocole et handshake,Mismatch refusé,verified
 T021,P0,G3,network-server,T020,Serveur headless et snapshots,Deux clients synchronisés,verified
 T022,P0,G3,network-server,T021,Deltas chunks et validation,"Pose A visible B, refus hors portée",verified
 T023,P0,G3,network-server,T022 T014,Inventaire et reconnect,Pas de duplication et reconnexion,verified
-T024,P0,G3,ui-designer,T021,Menu multijoueur LAN,Join/leave réels,not-started
+T024,P0,G3,ui-designer,T021,Menu multijoueur LAN,Join/leave réels,verified
 T025,P0,G3,persistence,T013 T023,Persistance joueurs et serveur,Restart serveur,verified
 T026,P0,G3,security-reviewer,T020 T022,Tests sécurité réseau,Frames invalides et cadence,not-started
 T027,P1,G4,asset-data-engineer,T004,Import local et registry 1.16.5,Rapport version et fallback,implemented-unverified
@@ -35,9 +35,9 @@ T033,P1,G4,gameplay-survival,T018,"Faim, outils et nourriture",Tests durabilité
 T034,P1,G4,inventory-crafting,T015,Coffre et four,Fuel et reload,implemented-unverified
 T035,P1,G4,entities-ai,T018,"Animaux, spawn et drops",AI et spawn cap,in-progress
 T036,P1,G4,entities-ai,T035,Hostiles et combat,Combat synchronisé,in-progress
-T037,P1,G4,audio-effects,T011,Audio et particules,Events réels et fallback,not-started
+T037,P1,G4,audio-effects,T011,Audio et particules,Events réels et fallback,implemented-unverified
 T038,P1,G4,gameplay-survival,T028,"Torches, portes, slabs, escaliers",États et collisions,implemented-unverified
-T039,P1,G4,network-server,T023,Chat et drops synchronisés,Deux clients,not-started
+T039,P1,G4,network-server,T023,Chat et drops synchronisés,Deux clients,implemented-unverified
 T040,P1,G4,performance-engineer,T008 T021,Profilage CPU GPU et tick,Bench documenté,not-started
 T041,P1,G5,dimensions,T030 T021,Nether et portail,Transfert et terrain distinct,not-started
 T042,P1,G5,dimensions,T041 T036,Biomes/mobs Nether,Tests dimension,not-started
