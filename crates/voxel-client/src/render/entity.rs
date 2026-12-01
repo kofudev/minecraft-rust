@@ -259,6 +259,17 @@ impl EntityRenderer {
                     if t == "arrow" || t == "spectral_arrow" {
                         self.arrow(e, rel, pt, light);
                         shadow = 0.0;
+                    } else if t == "tnt" {
+                        // TNTRenderer : bloc de TNT, gonflement les 10 derniers ticks (variant = mèche restante).
+                        let fuse = e.meta.variant as f32 - pt + 1.0;
+                        let mut scale = 1.0;
+                        if fuse < 10.0 {
+                            let f = (1.0 - fuse / 10.0).clamp(0.0, 1.0);
+                            scale = 1.0 + f * f * f * f * 0.3;
+                        }
+                        let m = Mat4::from_translation(rel) * Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
+                        let tnt = voxel_core::registry().default_state("tnt");
+                        self.block_model(tables, tnt, BlockPos::from_vec(pos), &m, light, false);
                     } else if model_for(t).is_some() {
                         shadow = self.living(e, t, rel, pt, light);
                         if let Some(n) = &e.meta.custom_name {
@@ -319,7 +330,8 @@ impl EntityRenderer {
         let hurt = e.hurt_ticks > 0 || e.death_ticks > 0;
         let texture = if t == "player" { "entity/steve" } else { m.texture };
         self.emit_model(&m, &root, texture, [1.0; 3], light, hurt, e.meta.baby);
-        if t == "sheep" && e.meta.flags & 1 == 0 {
+        // Contrat serveur (mob.rs) : flags & 2 = mouton tondu.
+        if t == "sheep" && e.meta.flags & 2 == 0 {
             let mut w = sheep_wool();
             animate(&mut w, "sheep", &a);
             let texture = w.texture;
