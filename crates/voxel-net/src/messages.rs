@@ -118,6 +118,8 @@ pub enum C2S {
     LeaveBed,
     /// Le client quitte proprement.
     Disconnect,
+    /// Molette sur un bloc (survie : sélectionne l'objet s'il est dans l'inventaire ; créatif : le fournit).
+    PickBlock { pos: BlockPos },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,7 +136,7 @@ pub enum ClickMode {
     Pickup,
     /// Shift + clic.
     QuickMove,
-    /// Touche 1..9 sur un slot (button = index hotbar).
+    /// Touche 1..9 sur un slot (button = index hotbar 0..8, ou 40 = main secondaire, comme vanilla 1.16).
     Swap,
     /// Clic molette en créatif (copie).
     Clone,
@@ -555,6 +557,7 @@ impl C2S {
             C2S::Settings { .. } => "Settings",
             C2S::LeaveBed => "LeaveBed",
             C2S::Disconnect => "Disconnect",
+            C2S::PickBlock { .. } => "PickBlock",
         }
     }
 }

@@ -13,7 +13,9 @@ use glam::{DVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use voxel_core::block_entity::FurnaceKind;
 use voxel_core::registry::AIR;
-use voxel_core::{registry, Aabb, BlockEntity, BlockGetter, BlockPos, BlockStateId, Difficulty, Dimension, Direction, GameMode, Hand, ItemStack};
+use voxel_core::{
+    registry, Aabb, BlockEntity, BlockGetter, BlockPos, BlockStateId, Difficulty, Dimension, Direction, GameMode, Hand, ItemStack,
+};
 use voxel_net::{ChatKind, ClickMode, DigAction, EntityEvent, EntityId, SoundCategory, WindowKind, S2C};
 
 /// Portée de casse (distance² œil → centre du bloc, vanilla 36).
@@ -174,7 +176,10 @@ pub enum DamageCause {
 
 impl DamageCause {
     fn bypasses_armor(self) -> bool {
-        matches!(self, DamageCause::Fall | DamageCause::Drown | DamageCause::Starve | DamageCause::Void | DamageCause::OnFire | DamageCause::Kill)
+        matches!(
+            self,
+            DamageCause::Fall | DamageCause::Drown | DamageCause::Starve | DamageCause::Void | DamageCause::OnFire | DamageCause::Kill
+        )
     }
     fn death_message(self, name: &str) -> String {
         match self {
@@ -194,7 +199,11 @@ impl DamageCause {
 }
 
 fn abilities_for(mode: GameMode) -> Abilities {
-    Abilities { may_fly: matches!(mode, GameMode::Creative | GameMode::Spectator), flying: mode == GameMode::Spectator, ..Default::default() }
+    Abilities {
+        may_fly: matches!(mode, GameMode::Creative | GameMode::Spectator),
+        flying: mode == GameMode::Spectator,
+        ..Default::default()
+    }
 }
 
 /// Capacité de la barre d'XP (`xpBarCap`).
@@ -418,7 +427,8 @@ impl PlayerState {
             let aabb = self.body.aabb();
             let moved = physics::collide(level, &aabb, delta, physics::STEP_HEIGHT, self.body.on_ground || on_ground);
             let new_box = Aabb::for_entity(pos, PlayerBody::WIDTH, self.body.height()).inflate(-1.0e-5, -1.0e-5, -1.0e-5);
-            let entered_block = !physics::no_collision(level, &new_box) && physics::no_collision(level, &aabb.inflate(-1.0e-5, -1.0e-5, -1.0e-5));
+            let entered_block =
+                !physics::no_collision(level, &new_box) && physics::no_collision(level, &aabb.inflate(-1.0e-5, -1.0e-5, -1.0e-5));
             if (moved - delta).length_squared() > 0.0625 || entered_block {
                 log::debug!("{} : déplacement incorrect corrigé", self.name);
                 self.teleport(old);
@@ -592,7 +602,7 @@ impl PlayerState {
             }
             level.broadcast(d.pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos: d.pos, stage });
         }
-        if (level.time - d.start_tick) % 4 == 0 {
+        if (level.time - d.start_tick).is_multiple_of(4) {
             let s = info(d.state).sound;
             level.play_sound(d.pos.center(), s.hit, SoundCategory::Blocks, (s.volume + 1.0) / 8.0, s.pitch * 0.5, Some(self.id));
         }
@@ -705,7 +715,16 @@ impl PlayerState {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn place_block(&mut self, level: &mut Level, clicked: BlockPos, face: Direction, cursor: DVec3, hand: Hand, stack: &ItemStack, blockers: &[Aabb]) -> bool {
+    fn place_block(
+        &mut self,
+        level: &mut Level,
+        clicked: BlockPos,
+        face: Direction,
+        cursor: DVec3,
+        hand: Hand,
+        stack: &ItemStack,
+        blockers: &[Aabb],
+    ) -> bool {
         let r = registry();
         let Some(block) = r.item_to_block(stack.item) else { return false };
         let mut ctx = PlaceCtx {
@@ -736,7 +755,9 @@ impl PlayerState {
         let base = ctx.pos.as_dvec3();
         for b in r.collision_shape(state) {
             let bb = b.offset(base);
-            if blockers.iter().any(|e| e.intersects(&bb)) || level.entities.map.values().any(|e| matches!(e.data, crate::entity::EntityData::Mob(_)) && e.aabb().intersects(&bb)) {
+            if blockers.iter().any(|e| e.intersects(&bb))
+                || level.entities.map.values().any(|e| matches!(e.data, crate::entity::EntityData::Mob(_)) && e.aabb().intersects(&bb))
+            {
                 return false;
             }
         }
@@ -868,7 +889,8 @@ impl PlayerState {
             return;
         }
         level.set_block(h.pos, AIR, UPDATE_NEIGHBORS);
-        let (item, snd) = if f.kind == FluidKind::Water { ("water_bucket", "item.bucket.fill") } else { ("lava_bucket", "item.bucket.fill_lava") };
+        let (item, snd) =
+            if f.kind == FluidKind::Water { ("water_bucket", "item.bucket.fill") } else { ("lava_bucket", "item.bucket.fill_lava") };
         level.play_sound(h.pos.center(), snd, SoundCategory::Blocks, 1.0, 1.0, None);
         if self.creative() {
             let left = self.inv.add(ItemStack::of(item, 1));
@@ -908,7 +930,8 @@ impl PlayerState {
                 self.food = (self.food as u32 + f.food_points as u32).min(20) as u8;
                 self.saturation = (self.saturation + f.saturation).min(self.food as f32);
             }
-            level.play_sound(self.body.pos, "entity.player.burp", SoundCategory::Players, 0.5, level.rng.next_f32() * 0.1 + 0.9, None);
+            let pitch = level.rng.next_f32() * 0.1 + 0.9;
+            level.play_sound(self.body.pos, "entity.player.burp", SoundCategory::Players, 0.5, pitch, None);
             if !self.creative() {
                 let name = cur.name().to_string();
                 let st = self.inv.hand_mut(u.hand);
@@ -937,6 +960,45 @@ impl PlayerState {
         }
     }
 
+    /// `C2S::PickBlock` (molette) : comme `Minecraft.pickBlock` + `CPickItemPacket` vanilla 1.16.
+    /// Survie : sélectionne l'objet s'il est en barre rapide, sinon l'échange depuis l'inventaire
+    /// principal vers un slot de barre rapide adapté. Créatif : fournit 1 objet si absent.
+    pub fn handle_pick_block(&mut self, level: &Level, pos: BlockPos) {
+        if self.dead || self.mode == GameMode::Spectator || pos.center().distance(self.eye()) > 8.0 {
+            return;
+        }
+        let Some(state) = level.block_state(pos) else { return };
+        let reg = voxel_core::registry();
+        if reg.is_air(state) {
+            return;
+        }
+        let item = reg.block_to_item(reg.block_id_of(state));
+        if item == 0 {
+            return;
+        }
+        let creative = self.creative();
+        let cur = self.inv.selected as usize;
+        let main = &mut self.inv.main;
+        if let Some(hb) = (0..9).find(|&i| main[i].item == item && !main[i].is_empty()) {
+            self.inv.selected = hb as u8;
+        } else if let Some(src) = (9..main.len()).find(|&i| main[i].item == item && !main[i].is_empty()) {
+            // getSuitableHotbarSlot : slot courant s'il est vide, sinon le premier vide, sinon le courant.
+            let hb = if main[cur].is_empty() { cur } else { (0..9).find(|&i| main[i].is_empty()).unwrap_or(cur) };
+            main.swap(src, hb);
+            self.inv.selected = hb as u8;
+        } else if creative {
+            let hb = if main[cur].is_empty() { cur } else { (0..9).find(|&i| main[i].is_empty()).unwrap_or(cur) };
+            main[hb] = ItemStack::new(item, 1);
+            self.inv.selected = hb as u8;
+        } else {
+            return;
+        }
+        self.dig = None;
+        self.using = None;
+        self.out.push(S2C::HeldSlot { slot: self.inv.selected });
+        self.send_inventory();
+    }
+
     pub fn handle_swap_hands(&mut self) {
         if self.mode == GameMode::Spectator {
             return;
@@ -958,7 +1020,11 @@ impl PlayerState {
         let (ps, pc) = (self.body.pitch.to_radians().sin() as f64, self.body.pitch.to_radians().cos() as f64);
         let a = rng.next_f64() * std::f64::consts::TAU;
         let b = 0.02 * rng.next_f64();
-        let vel = DVec3::new(-ys * pc * 0.3 + a.cos() * b, -ps * 0.3 + 0.1 + (rng.next_f64() - rng.next_f64()) * 0.1, yc * pc * 0.3 + a.sin() * b);
+        let vel = DVec3::new(
+            -ys * pc * 0.3 + a.cos() * b,
+            -ps * 0.3 + 0.1 + (rng.next_f64() - rng.next_f64()) * 0.1,
+            yc * pc * 0.3 + a.sin() * b,
+        );
         let _ = from_window;
         level.entities.spawn_item(pos, vel, stack, 40);
     }
@@ -1032,7 +1098,8 @@ impl PlayerState {
         };
         if let WindowType::Chest { .. } = ty {
             let snd = if registry().block_of(level.get(positions[0])).name == "barrel" { "block.barrel.open" } else { "block.chest.open" };
-            level.play_sound(positions[0].center(), snd, SoundCategory::Blocks, 0.5, level.rng.next_f32() * 0.1 + 0.9, None);
+            let pitch = level.rng.next_f32() * 0.1 + 0.9;
+            level.play_sound(positions[0].center(), snd, SoundCategory::Blocks, 0.5, pitch, None);
         }
         self.window = Some(OpenWindow { id, ty, source, last_props: [-1; 4] });
         self.out.push(S2C::OpenWindow { window: id, kind, title });
@@ -1191,13 +1258,14 @@ impl PlayerState {
     pub fn close_window(&mut self, level: &mut Level) {
         let mut give = Vec::new();
         if let Some(w) = self.window.take() {
-            if let WindowSource::CraftingTable { grid, .. } = w.source {
-                give.extend(grid);
-            }
             if matches!(w.ty, WindowType::Chest { .. }) {
                 if let WindowSource::Blocks(ps) = &w.source {
-                    level.play_sound(ps[0].center(), "block.chest.close", SoundCategory::Blocks, 0.5, level.rng.next_f32() * 0.1 + 0.9, None);
+                    let pitch = level.rng.next_f32() * 0.1 + 0.9;
+                    level.play_sound(ps[0].center(), "block.chest.close", SoundCategory::Blocks, 0.5, pitch, None);
                 }
+            }
+            if let WindowSource::CraftingTable { grid, .. } = w.source {
+                give.extend(grid);
             }
         } else {
             give.extend(self.inv.craft.iter_mut().map(std::mem::take));
@@ -1234,9 +1302,9 @@ impl PlayerState {
             if w.ty == WindowType::Furnace {
                 if let Some(be) = level.block_entity(ps[0]) {
                     let props = smelting::window_properties(be);
-                    for i in 0..4 {
-                        if props[i] != w.last_props[i] {
-                            self.out.push(S2C::WindowProperty { window: w.id, property: i as u16, value: props[i] });
+                    for (i, (&now, &before)) in props.iter().zip(w.last_props.iter()).enumerate() {
+                        if now != before {
+                            self.out.push(S2C::WindowProperty { window: w.id, property: i as u16, value: now });
                         }
                     }
                     if let Some(ww) = self.window.as_mut() {
@@ -1488,10 +1556,10 @@ impl PlayerState {
         let diff = level.difficulty;
         let natural = level.rules.natural_regeneration;
         if diff == Difficulty::Peaceful && natural {
-            if self.health < 20.0 && self.ticks % 20 == 0 {
+            if self.health < 20.0 && self.ticks.is_multiple_of(20) {
                 self.health = (self.health + 1.0).min(20.0);
             }
-            if self.food < 20 && self.ticks % 10 == 0 {
+            if self.food < 20 && self.ticks.is_multiple_of(10) {
                 self.food += 1;
             }
         }
@@ -1538,7 +1606,8 @@ impl PlayerState {
             return;
         }
         let area = self.aabb().inflate(1.0, 0.5, 1.0);
-        let mut ids: Vec<EntityId> = level.entities.map.iter().filter(|(_, e)| !e.removed && e.aabb().intersects(&area)).map(|(id, _)| *id).collect();
+        let mut ids: Vec<EntityId> =
+            level.entities.map.iter().filter(|(_, e)| !e.removed && e.aabb().intersects(&area)).map(|(id, _)| *id).collect();
         ids.sort_unstable();
         let mut changed = false;
         for id in ids {
@@ -1658,7 +1727,8 @@ mod tests {
             _ => None,
         });
         assert_eq!(drop.unwrap().name(), "cobblestone");
-        // Ramassage après le délai de 10 ticks.
+        // Ramassage après le délai de 10 ticks (le joueur descend dans le trou).
+        p.body.pos = DVec3::new(1.5, 63.0, 0.5);
         let ticking = [ChunkPos::new(0, 0)].into_iter().collect();
         for _ in 0..30 {
             l.tick(&ticking);

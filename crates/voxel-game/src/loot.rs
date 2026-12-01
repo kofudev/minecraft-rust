@@ -56,8 +56,27 @@ pub fn block_drops(state: BlockStateId, tool: &ItemStack, rng: &mut Rng) -> Vec<
     };
     // Toucher de soie : le bloc lui-même pour les blocs « transformés ».
     if silk
-        && (matches!(n, "stone" | "grass_block" | "mycelium" | "podzol" | "glass" | "ice" | "packed_ice" | "blue_ice" | "glowstone" | "sea_lantern" | "bookshelf" | "clay" | "snow_block" | "melon" | "gravel" | "glass_pane" | "ender_chest" | "turtle_egg")
-            || n.ends_with("_ore")
+        && (matches!(
+            n,
+            "stone"
+                | "grass_block"
+                | "mycelium"
+                | "podzol"
+                | "glass"
+                | "ice"
+                | "packed_ice"
+                | "blue_ice"
+                | "glowstone"
+                | "sea_lantern"
+                | "bookshelf"
+                | "clay"
+                | "snow_block"
+                | "melon"
+                | "gravel"
+                | "glass_pane"
+                | "ender_chest"
+                | "turtle_egg"
+        ) || n.ends_with("_ore")
             || n.ends_with("_leaves")
             || n.ends_with("stained_glass")
             || n.ends_with("stained_glass_pane")
@@ -68,9 +87,8 @@ pub fn block_drops(state: BlockStateId, tool: &ItemStack, rng: &mut Rng) -> Vec<
     match n {
         "stone" => return one("cobblestone", 1),
         "grass_block" | "mycelium" | "podzol" | "farmland" | "grass_path" => return one("dirt", 1),
-        "glass" | "glass_pane" | "ice" | "packed_ice" | "blue_ice" | "frosted_ice" | "fire" | "soul_fire" | "spawner" | "infested_stone" | "budding_amethyst" => {
-            return Vec::new()
-        }
+        "glass" | "glass_pane" | "ice" | "packed_ice" | "blue_ice" | "frosted_ice" | "fire" | "soul_fire" | "spawner"
+        | "infested_stone" | "budding_amethyst" => return Vec::new(),
         "gravel" => {
             let chance = [0.1, 0.14285715, 0.25, 1.0][(fortune as usize).min(3)];
             return if rng.chance(chance) { one("flint", 1) } else { one("gravel", 1) };
@@ -160,7 +178,9 @@ pub fn block_drops(state: BlockStateId, tool: &ItemStack, rng: &mut Rng) -> Vec<
         if rng.chance(stick_chance) {
             v.extend(one("stick", rng.range(1, 2) as u8));
         }
-        if (n == "oak_leaves" || n == "dark_oak_leaves") && rng.chance([0.005, 0.0055555557, 0.00625, 0.008333334][(fortune as usize).min(3)]) {
+        if (n == "oak_leaves" || n == "dark_oak_leaves")
+            && rng.chance([0.005, 0.0055555557, 0.00625, 0.008333334][(fortune as usize).min(3)])
+        {
             v.extend(one("apple", 1));
         }
         return v;

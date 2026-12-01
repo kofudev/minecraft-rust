@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use voxel_core::block_entity::{ContainerKind, FurnaceKind};
 use voxel_core::chunk::ChunkStatus;
-use voxel_core::{registry, BlockEntity, BlockGetter, BlockId, BlockPos, BlockStateId, Chunk, ChunkPos, Difficulty, Dimension, ItemStack, SectionPos};
+use voxel_core::{
+    registry, BlockEntity, BlockGetter, BlockId, BlockPos, BlockStateId, Chunk, ChunkPos, Difficulty, Dimension, ItemStack, SectionPos,
+};
 use voxel_net::{EntityId, ParticleKind, SoundCategory, S2C};
 use voxel_world::LightWorld;
 

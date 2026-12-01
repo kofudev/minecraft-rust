@@ -1,0 +1,346 @@
+//! Commandes de chat / console (`/gamemode`, `/tp`, `/time`, `/give`...).
+use crate::server::Server;
+use glam::DVec3;
+use voxel_core::{registry, BlockPos, Difficulty, GameMode, ItemStack};
+use voxel_net::{ChatKind, S2C};
+
+const HELP: &str = "Commandes : /help, /list, /seed, /gamemode <mode> [joueur], /tp <x y z | joueur> [cible], /time set|add|query, \
+/give <joueur> <objet> [n], /weather clear|rain|thunder, /kill [joueur], /difficulty <niv>, /spawnpoint [joueur] [x y z], \
+/setworldspawn [x y z], /say <msg>, /gamerule <règle> [valeur], /op /deop <joueur>, /save-all, /stop";
+
+/// Exécute une commande (sans le '/'). `sender` = index de session, `None` = console.
+pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<String> {
+    let args: Vec<&str> = line.split_whitespace().collect();
+    let Some(&cmd) = args.first() else { return vec![] };
+    let cmd = cmd.to_ascii_lowercase();
+    let is_op = sender.map(|i| server.sessions.get(i).map(|s| s.op).unwrap_or(false)).unwrap_or(true);
+    let public = matches!(cmd.as_str(), "help" | "list" | "me");
+    if !public && !is_op {
+        return vec!["Vous n'avez pas la permission d'utiliser cette commande".into()];
+    }
+    let name_of =
+        |s: &Server, i: Option<usize>| i.and_then(|i| s.sessions.get(i)).map(|s| s.p.name.clone()).unwrap_or_else(|| "Server".into());
+    // Résolution des cibles (nom, @s, @p, @a).
+    let targets = |s: &Server, arg: Option<&str>| -> Result<Vec<usize>, String> {
+        match arg {
+            None | Some("@s") | Some("@p") => sender.map(|i| vec![i]).ok_or_else(|| "Cible requise depuis la console".to_string()),
+            Some("@a") => Ok((0..s.sessions.len()).collect()),
+            Some(n) => s
+                .sessions
+                .iter()
+                .position(|x| x.p.name.eq_ignore_ascii_case(n))
+                .map(|i| vec![i])
+                .ok_or_else(|| format!("Joueur introuvable : {n}")),
+        }
+    };
+    let coord = |base: f64, a: &str| -> Option<f64> {
+        if let Some(rest) = a.strip_prefix('~') {
+            Some(base + if rest.is_empty() { 0.0 } else { rest.parse::<f64>().ok()? })
+        } else {
+            a.parse::<f64>().ok()
+        }
+    };
+    match cmd.as_str() {
+        "help" => vec![HELP.into()],
+        "list" => {
+            let names: Vec<String> = server.sessions.iter().map(|s| s.p.name.clone()).collect();
+            vec![format!("Il y a {} joueur(s) sur {} : {}", names.len(), server.opts.max_players, names.join(", "))]
+        }
+        "seed" => vec![format!("Graine : [{}]", server.meta.seed)],
+        "say" => {
+            let msg = format!("[{}] {}", name_of(server, sender), args[1..].join(" "));
+            server.broadcast_chat(&msg, ChatKind::Chat);
+            vec![]
+        }
+        "me" => {
+            let msg = format!("* {} {}", name_of(server, sender), args[1..].join(" "));
+            server.broadcast_chat(&msg, ChatKind::Chat);
+            vec![]
+        }
+        "gamemode" => {
+            let Some(mode) = args.get(1).and_then(|m| GameMode::from_name(m)) else {
+                return vec!["Usage : /gamemode <survival|creative|adventure|spectator> [joueur]".into()];
+            };
+            match targets(server, args.get(2).copied()) {
+                Ok(t) => t
+                    .into_iter()
+                    .map(|i| {
+                        let s = &mut server.sessions[i];
+                        s.p.set_game_mode(mode);
+                        format!("Mode de jeu de {} : {}", s.p.name, mode.name())
+                    })
+                    .collect(),
+                Err(e) => vec![e],
+            }
+        }
+        "tp" | "teleport" => {
+            let (who, dest): (Vec<usize>, Option<DVec3>) = match args.len() {
+                2 => match targets(server, Some(args[1])) {
+                    Ok(t) => {
+                        let p = server.sessions[t[0]].p.body.pos;
+                        (sender.map(|i| vec![i]).unwrap_or_default(), Some(p))
+                    }
+                    Err(e) => return vec![e],
+                },
+                3 => match (targets(server, Some(args[1])), targets(server, Some(args[2]))) {
+                    (Ok(a), Ok(b)) => (a, Some(server.sessions[b[0]].p.body.pos)),
+                    (Err(e), _) | (_, Err(e)) => return vec![e],
+                },
+                4 | 5 => {
+                    let (who, off) = if args.len() == 5 {
+                        match targets(server, Some(args[1])) {
+                            Ok(t) => (t, 2),
+                            Err(e) => return vec![e],
+                        }
+                    } else {
+                        (sender.map(|i| vec![i]).unwrap_or_default(), 1)
+                    };
+                    let Some(&first) = who.first() else { return vec!["Cible requise".into()] };
+                    let base = server.sessions[first].p.body.pos;
+                    match (coord(base.x, args[off]), coord(base.y, args[off + 1]), coord(base.z, args[off + 2])) {
+                        (Some(x), Some(y), Some(z)) if x.abs() < 3.0e7 && z.abs() < 3.0e7 && (-64.0..1024.0).contains(&y) => {
+                            (who, Some(DVec3::new(x, y, z)))
+                        }
+                        _ => return vec!["Coordonnées invalides".into()],
+                    }
+                }
+                _ => return vec!["Usage : /tp <x y z> | /tp <joueur> | /tp <joueur> <cible>".into()],
+            };
+            let Some(d) = dest else { return vec![] };
+            who.into_iter()
+                .map(|i| {
+                    let s = &mut server.sessions[i];
+                    s.p.teleport(d);
+                    format!("{} téléporté en {:.1}, {:.1}, {:.1}", s.p.name, d.x, d.y, d.z)
+                })
+                .collect()
+        }
+        "time" => {
+            let Some(level) = server.level_mut(voxel_core::Dimension::Overworld) else { return vec![] };
+            match (args.get(1).copied(), args.get(2).copied()) {
+                (Some("set"), Some(v)) => {
+                    let t = match v {
+                        "day" => 1000,
+                        "noon" => 6000,
+                        "night" => 13000,
+                        "midnight" => 18000,
+                        n => match n.parse::<u64>() {
+                            Ok(x) => x,
+                            Err(_) => return vec!["Heure invalide".into()],
+                        },
+                    };
+                    // Vanilla : l'heure absolue remplace le jour courant.
+                    for d in [voxel_core::Dimension::Overworld, voxel_core::Dimension::Nether, voxel_core::Dimension::End] {
+                        if let Some(l) = server.level_mut(d) {
+                            l.day_time = t;
+                        }
+                    }
+                    vec![format!("Heure réglée sur {t}")]
+                }
+                (Some("add"), Some(v)) => match v.parse::<u64>() {
+                    Ok(x) => {
+                        level.day_time += x;
+                        vec![format!("Heure avancée de {x}")]
+                    }
+                    Err(_) => vec!["Valeur invalide".into()],
+                },
+                (Some("query"), Some("daytime")) | (Some("query"), None) => vec![format!("Heure : {}", level.day_time % 24000)],
+                (Some("query"), Some("gametime")) => vec![format!("Temps de jeu : {}", level.time)],
+                _ => vec!["Usage : /time set <day|night|noon|midnight|n> | add <n> | query daytime".into()],
+            }
+        }
+        "give" => {
+            let (Some(who), Some(item)) = (args.get(1), args.get(2)) else {
+                return vec!["Usage : /give <joueur> <objet> [quantité]".into()];
+            };
+            let Some(def) = registry().item_by_name(item) else { return vec![format!("Objet inconnu : {item}")] };
+            let count = args.get(3).and_then(|c| c.parse::<u32>().ok()).unwrap_or(1).clamp(1, 6400);
+            let id = def.id;
+            let max = def.stack_size.max(1) as u32;
+            match targets(server, Some(who)) {
+                Ok(t) => t
+                    .into_iter()
+                    .map(|i| {
+                        let dim = server.sessions[i].p.dimension;
+                        let mut left = count;
+                        while left > 0 {
+                            let n = left.min(max);
+                            left -= n;
+                            let rest = server.sessions[i].p.inv.add(ItemStack::new(id, n as u8));
+                            if !rest.is_empty() {
+                                let pos = server.sessions[i].p.body.pos;
+                                if let Some(l) = server.level_mut(dim) {
+                                    l.entities.spawn_item(pos, DVec3::ZERO, rest, 0);
+                                }
+                            }
+                        }
+                        let s = &mut server.sessions[i];
+                        s.p.send_inventory();
+                        format!("{count} × {} donné(s) à {}", def.name, s.p.name)
+                    })
+                    .collect(),
+                Err(e) => vec![e],
+            }
+        }
+        "weather" => {
+            match args.get(1).copied() {
+                Some("clear") => {
+                    server.meta.raining = false;
+                    server.meta.thundering = false;
+                }
+                Some("rain") => {
+                    server.meta.raining = true;
+                    server.meta.thundering = false;
+                }
+                Some("thunder") => {
+                    server.meta.raining = true;
+                    server.meta.thundering = true;
+                }
+                _ => return vec!["Usage : /weather clear|rain|thunder [durée]".into()],
+            }
+            let dur = args.get(2).and_then(|d| d.parse::<i32>().ok()).map(|s| s * 20).unwrap_or(6000);
+            server.meta.rain_time = dur;
+            server.send_weather();
+            vec![format!("Météo : {}", args[1])]
+        }
+        "kill" => match targets(server, args.get(1).copied()) {
+            Ok(t) => t
+                .into_iter()
+                .map(|i| {
+                    let dim = server.sessions[i].p.dimension;
+                    let name = server.sessions[i].p.name.clone();
+                    if let Some(w) = server.worlds.get_mut(&dim) {
+                        server.sessions[i].p.die(&mut w.level, voxel_game::player::DamageCause::Kill);
+                    }
+                    format!("{name} a été tué")
+                })
+                .collect(),
+            Err(e) => vec![e],
+        },
+        "difficulty" => match args.get(1).and_then(|d| Difficulty::from_name(d)) {
+            Some(d) => {
+                server.meta.difficulty = d;
+                for w in server.worlds.values_mut() {
+                    w.level.difficulty = d;
+                }
+                for s in &server.sessions {
+                    let _ = s.conn.send(S2C::Difficulty { difficulty: d });
+                }
+                vec![format!("Difficulté : {}", d.name())]
+            }
+            None => vec![format!("Difficulté actuelle : {}", server.meta.difficulty.name())],
+        },
+        "spawnpoint" => {
+            let t = match targets(server, args.get(1).copied()) {
+                Ok(t) => t,
+                Err(e) => return vec![e],
+            };
+            t.into_iter()
+                .map(|i| {
+                    let base = server.sessions[i].p.body.pos;
+                    let pos = if args.len() >= 5 {
+                        match (coord(base.x, args[2]), coord(base.y, args[3]), coord(base.z, args[4])) {
+                            (Some(x), Some(y), Some(z)) => BlockPos::from_vec(DVec3::new(x, y, z)),
+                            _ => return "Coordonnées invalides".to_string(),
+                        }
+                    } else {
+                        BlockPos::from_vec(base)
+                    };
+                    let s = &mut server.sessions[i];
+                    s.p.spawn = Some(pos);
+                    format!("Point de réapparition de {} : {pos}", s.p.name)
+                })
+                .collect()
+        }
+        "setworldspawn" => {
+            let base = sender.map(|i| server.sessions[i].p.body.pos).unwrap_or(DVec3::from_array(server.meta.spawn.map(|v| v as f64)));
+            let pos = if args.len() >= 4 {
+                match (coord(base.x, args[1]), coord(base.y, args[2]), coord(base.z, args[3])) {
+                    (Some(x), Some(y), Some(z)) => BlockPos::from_vec(DVec3::new(x, y, z)),
+                    _ => return vec!["Coordonnées invalides".into()],
+                }
+            } else {
+                BlockPos::from_vec(base)
+            };
+            server.meta.spawn = [pos.x, pos.y, pos.z];
+            vec![format!("Point d'apparition du monde : {pos}")]
+        }
+        "gamerule" => {
+            let Some(rule) = args.get(1) else { return vec!["Usage : /gamerule <règle> [valeur]".into()] };
+            let value = args.get(2).copied();
+            let mut msgs = Vec::new();
+            for w in server.worlds.values_mut() {
+                let r = &mut w.level.rules;
+                let b = |v: Option<&str>| v.and_then(|x| x.parse::<bool>().ok());
+                let res: Result<String, String> = match *rule {
+                    "doDaylightCycle" => set_bool(&mut r.do_daylight_cycle, b(value), value),
+                    "doFireTick" => set_bool(&mut r.do_fire_tick, b(value), value),
+                    "doMobSpawning" => set_bool(&mut r.do_mob_spawning, b(value), value),
+                    "keepInventory" => set_bool(&mut r.keep_inventory, b(value), value),
+                    "naturalRegeneration" => set_bool(&mut r.natural_regeneration, b(value), value),
+                    "mobGriefing" => set_bool(&mut r.mob_griefing, b(value), value),
+                    "doTileDrops" => set_bool(&mut r.do_tile_drops, b(value), value),
+                    "doEntityDrops" => set_bool(&mut r.do_entity_drops, b(value), value),
+                    "randomTickSpeed" => match value.map(|v| v.parse::<u32>()) {
+                        None => Ok(r.random_tick_speed.to_string()),
+                        Some(Ok(v)) if v <= 4096 => {
+                            r.random_tick_speed = v;
+                            Ok(v.to_string())
+                        }
+                        _ => Err("Valeur invalide".into()),
+                    },
+                    _ => Err(format!("Règle inconnue : {rule}")),
+                };
+                msgs = vec![match res {
+                    Ok(v) => format!("{rule} = {v}"),
+                    Err(e) => e,
+                }];
+            }
+            server.meta.rules = server.worlds[&voxel_core::Dimension::Overworld].level.rules.clone();
+            msgs
+        }
+        "op" | "deop" => {
+            let Some(name) = args.get(1) else { return vec![format!("Usage : /{cmd} <joueur>")] };
+            if !crate::storage::valid_username(name) {
+                return vec!["Nom invalide".into()];
+            }
+            let op = cmd == "op";
+            server.opts.ops.retain(|o| !o.eq_ignore_ascii_case(name));
+            if op {
+                server.opts.ops.push(name.to_string());
+            }
+            for s in &mut server.sessions {
+                if s.p.name.eq_ignore_ascii_case(name) {
+                    s.op = op || server.opts.cheats_for_all;
+                }
+            }
+            if let Some(path) = server.opts.ops_file.clone() {
+                crate::config::write_ops(&path, &server.opts.ops);
+            }
+            vec![format!("{name} {}", if op { "est maintenant opérateur" } else { "n'est plus opérateur" })]
+        }
+        "save-all" => {
+            server.save_all(true);
+            vec!["Monde sauvegardé".into()]
+        }
+        "stop" => {
+            if server.opts.integrated && sender.is_some() {
+                return vec!["Utilisez « Sauvegarder et quitter » en solo".into()];
+            }
+            server.stop_requested = true;
+            vec!["Arrêt du serveur...".into()]
+        }
+        _ => vec![format!("Commande inconnue : /{cmd} (voir /help)")],
+    }
+}
+
+fn set_bool(field: &mut bool, v: Option<bool>, raw: Option<&str>) -> Result<String, String> {
+    match (v, raw) {
+        (Some(b), _) => {
+            *field = b;
+            Ok(b.to_string())
+        }
+        (None, None) => Ok(field.to_string()),
+        (None, Some(_)) => Err("Valeur booléenne attendue (true/false)".into()),
+    }
+}

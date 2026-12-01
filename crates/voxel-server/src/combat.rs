@@ -83,4 +83,3 @@ pub fn attack(level: &mut Level, p: &mut PlayerState, id: EntityId) {
 fn level_vel(level: &Level, id: EntityId) -> DVec3 {
     level.entities.map.get(&id).map(|e| e.vel).unwrap_or(DVec3::ZERO)
 }
-

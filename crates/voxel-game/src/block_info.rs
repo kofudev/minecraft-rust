@@ -279,11 +279,34 @@ fn sound_for(n: &str, material: Option<&str>) -> SoundGroup {
         }
         "glowstone" | "sea_lantern" | "beacon" | "redstone_lamp" | "conduit" => return GLASS,
         "anvil" | "chipped_anvil" | "damaged_anvil" => return ANVIL,
-        "iron_bars" | "iron_door" | "iron_trapdoor" | "hopper" | "cauldron" | "bell" | "iron_block" | "gold_block" | "diamond_block"
-        | "emerald_block" | "lapis_block" | "redstone_block" | "heavy_weighted_pressure_plate" | "light_weighted_pressure_plate"
-        | "rail" | "powered_rail" | "detector_rail" | "activator_rail" | "spawner" | "brewing_stand" => return METAL,
-        "crimson_stem" | "warped_stem" | "stripped_crimson_stem" | "stripped_warped_stem" | "crimson_hyphae" | "warped_hyphae"
-        | "stripped_crimson_hyphae" | "stripped_warped_hyphae" => return STEM,
+        "iron_bars"
+        | "iron_door"
+        | "iron_trapdoor"
+        | "hopper"
+        | "cauldron"
+        | "bell"
+        | "iron_block"
+        | "gold_block"
+        | "diamond_block"
+        | "emerald_block"
+        | "lapis_block"
+        | "redstone_block"
+        | "heavy_weighted_pressure_plate"
+        | "light_weighted_pressure_plate"
+        | "rail"
+        | "powered_rail"
+        | "detector_rail"
+        | "activator_rail"
+        | "spawner"
+        | "brewing_stand" => return METAL,
+        "crimson_stem"
+        | "warped_stem"
+        | "stripped_crimson_stem"
+        | "stripped_warped_stem"
+        | "crimson_hyphae"
+        | "warped_hyphae"
+        | "stripped_crimson_hyphae"
+        | "stripped_warped_hyphae" => return STEM,
         _ => {}
     }
     if has("concrete_powder") {
@@ -346,7 +369,8 @@ fn sound_for(n: &str, material: Option<&str>) -> SoundGroup {
         Some("dirt") => GRAVEL,
         Some("wool") => WOOL,
         _ => {
-            if has("planks") || has("_log") || has("_wood") || n.starts_with("oak_") || n.starts_with("spruce_") || n.starts_with("birch_") {
+            if has("planks") || has("_log") || has("_wood") || n.starts_with("oak_") || n.starts_with("spruce_") || n.starts_with("birch_")
+            {
                 WOOD
             } else {
                 STONE
@@ -487,11 +511,7 @@ fn fire_for(n: &str) -> (u8, u8) {
     }
     let wooden = WOOD_TYPES.iter().any(|w| n.starts_with(w));
     if wooden
-        && (n.ends_with("_planks")
-            || n.ends_with("_slab")
-            || n.ends_with("_fence_gate")
-            || n.ends_with("_fence")
-            || n.ends_with("_stairs"))
+        && (n.ends_with("_planks") || n.ends_with("_slab") || n.ends_with("_fence_gate") || n.ends_with("_fence") || n.ends_with("_stairs"))
     {
         return (5, 20);
     }
@@ -507,7 +527,8 @@ fn fire_for(n: &str) -> (u8, u8) {
     if n.ends_with("_carpet") {
         return (60, 20);
     }
-    if is_flower(n) || matches!(n, "grass" | "fern" | "dead_bush" | "sunflower" | "lilac" | "rose_bush" | "peony" | "tall_grass" | "large_fern")
+    if is_flower(n)
+        || matches!(n, "grass" | "fern" | "dead_bush" | "sunflower" | "lilac" | "rose_bush" | "peony" | "tall_grass" | "large_fern")
     {
         return (60, 100);
     }

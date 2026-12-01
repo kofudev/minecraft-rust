@@ -39,6 +39,8 @@ pub struct ServerOptions {
     pub gen_threads: usize,
     /// Chunks envoyés au maximum par joueur et par tick.
     pub chunks_per_tick: usize,
+    /// Fichier `ops.json` à réécrire après `/op` (serveur dédié).
+    pub ops_file: Option<PathBuf>,
 }
 
 impl Default for ServerOptions {
@@ -53,6 +55,7 @@ impl Default for ServerOptions {
             cheats_for_all: false,
             gen_threads: (cores.saturating_sub(1)).clamp(1, 3),
             chunks_per_tick: 10,
+            ops_file: None,
         }
     }
 }
@@ -60,7 +63,7 @@ impl Default for ServerOptions {
 /// Contrôle partagé avec le thread serveur.
 pub struct Control {
     pub stop: AtomicBool,
-    pub logins: Sender<PendingLogin>,
+    pub(crate) logins: Sender<PendingLogin>,
     pub console: Sender<String>,
     pub running: AtomicBool,
 }
@@ -262,6 +265,18 @@ impl Server {
         Ok(a)
     }
 
+    /// Connecte un joueur par lien mémoire (solo, tests, mesures). Premier message : `Login`.
+    pub fn connect_local(&self, username: &str, view_distance: u8) -> Result<crate::ClientLink, ServerError> {
+        if !storage::valid_username(username) {
+            return Err(ServerError::InvalidName(username.to_string()));
+        }
+        let (link, conn) = crate::net::local_pair();
+        self.logins_tx
+            .send(PendingLogin { username: username.to_string(), view_distance: view_distance.clamp(2, MAX_VIEW_DISTANCE), conn })
+            .map_err(|_| ServerError::Crashed)?;
+        Ok(link)
+    }
+
     pub fn player_count(&self) -> usize {
         self.sessions.len()
     }
@@ -314,7 +329,8 @@ impl Server {
         // Tick des niveaux habités.
         let dims: Vec<Dimension> = self.worlds.keys().copied().collect();
         for dim in dims {
-            let positions: Vec<(EntityId, DVec3)> = self.sessions.iter().filter(|s| s.p.dimension == dim && !s.p.dead).map(|s| (s.p.id, s.p.body.pos)).collect();
+            let positions: Vec<(EntityId, DVec3)> =
+                self.sessions.iter().filter(|s| s.p.dimension == dim && !s.p.dead).map(|s| (s.p.id, s.p.body.pos)).collect();
             if positions.is_empty() {
                 continue;
             }
@@ -339,7 +355,7 @@ impl Server {
         self.broadcast();
         self.keepalive();
         self.flush_sessions();
-        if self.tick % AUTOSAVE_TICKS == 0 {
+        if self.tick.is_multiple_of(AUTOSAVE_TICKS) {
             self.save_all(false);
         }
         let d = t0.elapsed().as_micros().min(u32::MAX as u128) as u32;
@@ -372,12 +388,20 @@ impl Server {
             Ok(Some(s)) => s,
             Ok(None) => {
                 let sp = self.meta.spawn_pos();
-                PlayerSave { pos: [sp.x as f64 + 0.5, sp.y as f64, sp.z as f64 + 0.5], game_mode: self.meta.game_mode, ..Default::default() }
+                PlayerSave {
+                    pos: [sp.x as f64 + 0.5, sp.y as f64, sp.z as f64 + 0.5],
+                    game_mode: self.meta.game_mode,
+                    ..Default::default()
+                }
             }
             Err(e) => {
                 log::error!("données de {username} illisibles ({e}) : nouveau joueur");
                 let sp = self.meta.spawn_pos();
-                PlayerSave { pos: [sp.x as f64 + 0.5, sp.y as f64, sp.z as f64 + 0.5], game_mode: self.meta.game_mode, ..Default::default() }
+                PlayerSave {
+                    pos: [sp.x as f64 + 0.5, sp.y as f64, sp.z as f64 + 0.5],
+                    game_mode: self.meta.game_mode,
+                    ..Default::default()
+                }
             }
         };
         let id = next_entity_id();
@@ -489,8 +513,12 @@ impl Server {
         let n = self.sessions.len();
         for i in 0..n {
             // Boîtes des joueurs (pose de blocs).
-            let blockers: Vec<(Dimension, voxel_core::Aabb)> =
-                self.sessions.iter().filter(|s| !s.p.dead && s.p.mode != GameMode::Spectator).map(|s| (s.p.dimension, s.p.aabb())).collect();
+            let blockers: Vec<(Dimension, voxel_core::Aabb)> = self
+                .sessions
+                .iter()
+                .filter(|s| !s.p.dead && s.p.mode != GameMode::Spectator)
+                .map(|s| (s.p.dimension, s.p.aabb()))
+                .collect();
             for _ in 0..512 {
                 let msg = match self.sessions[i].conn.rx.try_recv() {
                     Ok(m) => m,
@@ -560,6 +588,7 @@ impl Server {
                         w.wanted_dirty = true;
                     }
                     C2S::LeaveBed => s.p.wake_up(),
+                    C2S::PickBlock { pos } => s.p.handle_pick_block(level, pos),
                     C2S::Disconnect => {
                         s.kick.get_or_insert_with(|| "Déconnecté".into());
                     }
@@ -595,14 +624,15 @@ impl Server {
             self.meta.rain_time -= 1;
             if self.meta.rain_time <= 0 {
                 self.meta.raining = !self.meta.raining && self.meta.rain_time > -1_000_000;
-                self.meta.rain_time = if self.meta.raining { 12000 + rng_val.rem_euclid(12000) } else { 12000 + rng_val.rem_euclid(168000) };
+                self.meta.rain_time =
+                    if self.meta.raining { 12000 + rng_val.rem_euclid(12000) } else { 12000 + rng_val.rem_euclid(168000) };
                 self.send_weather();
             }
         }
         for w in self.worlds.values_mut() {
             w.level.raining = self.meta.raining;
         }
-        if self.tick % 20 == 0 {
+        if self.tick.is_multiple_of(20) {
             let (age, day) = (self.meta.world_age, self.meta.day_time);
             for s in &self.sessions {
                 let _ = s.conn.send(S2C::Time { world_age: age, day_time: day });
@@ -620,7 +650,8 @@ impl Server {
 
     /// Passe la nuit si tous les joueurs de l'Overworld dorment depuis 100 ticks.
     fn tick_sleep(&mut self) {
-        let ow: Vec<&Session> = self.sessions.iter().filter(|s| s.p.dimension == Dimension::Overworld && s.p.mode != GameMode::Spectator).collect();
+        let ow: Vec<&Session> =
+            self.sessions.iter().filter(|s| s.p.dimension == Dimension::Overworld && s.p.mode != GameMode::Spectator).collect();
         if ow.is_empty() || !ow.iter().all(|s| s.p.sleeping.is_some() && s.p.sleep_ticks >= 100) {
             return;
         }
@@ -650,7 +681,7 @@ impl Server {
         }
         let dims: Vec<Dimension> = self.worlds.keys().copied().collect();
         for dim in &dims {
-            let dirty = self.worlds[dim].wanted_dirty || self.tick % 40 == 0;
+            let dirty = self.worlds[dim].wanted_dirty || self.tick.is_multiple_of(40);
             if !dirty {
                 continue;
             }
@@ -727,7 +758,7 @@ impl Server {
             }
         }
         // Déchargement des chunks sans joueur (sauvegardés s'ils sont modifiés).
-        if self.tick % 20 == 0 {
+        if self.tick.is_multiple_of(20) {
             for dim in dims {
                 let w = self.worlds.get_mut(&dim).unwrap();
                 let gone: Vec<ChunkPos> = w.level.chunks.keys().filter(|p| !w.keep.contains(p)).copied().collect();
@@ -771,7 +802,15 @@ impl Server {
                 w.cache.remove(&cp);
                 if let Some(c) = w.level.chunks.get(&cp) {
                     let y = sp.y as usize;
-                    light_msgs.push((cp, S2C::LightUpdate { pos: cp, section: y as u8, sky: nibble_bytes(&c.sky_light[y]), block: nibble_bytes(&c.block_light[y]) }));
+                    light_msgs.push((
+                        cp,
+                        S2C::LightUpdate {
+                            pos: cp,
+                            section: y as u8,
+                            sky: nibble_bytes(&c.sky_light[y]),
+                            block: nibble_bytes(&c.block_light[y]),
+                        },
+                    ));
                 }
             }
             let mut be_msgs = Vec::new();
@@ -821,7 +860,8 @@ impl Server {
         let level = &mut w.level;
         let removed: Vec<EntityId> = std::mem::take(&mut level.entities.removed);
         let collected = std::mem::take(&mut level.entities.collected);
-        let players: Vec<(EntityId, String, DVec3, f32, f32, bool, bool, GameMode)> = self
+        type PlayerView = (EntityId, String, DVec3, f32, f32, bool, bool, GameMode);
+        let players: Vec<PlayerView> = self
             .sessions
             .iter()
             .filter(|s| s.p.dimension == dim)
@@ -866,7 +906,14 @@ impl Server {
                     if s.tracked.insert(*id) {
                         s.p.out.push(S2C::SpawnEntity(e.spawn_packet()));
                     } else if e.moved {
-                        s.p.out.push(S2C::EntityMove { id: *id, pos: e.pos, yaw: e.yaw, pitch: e.pitch, head_yaw: e.head_yaw, on_ground: e.on_ground });
+                        s.p.out.push(S2C::EntityMove {
+                            id: *id,
+                            pos: e.pos,
+                            yaw: e.yaw,
+                            pitch: e.pitch,
+                            head_yaw: e.head_yaw,
+                            on_ground: e.on_ground,
+                        });
                     }
                 }
             }
@@ -889,7 +936,14 @@ impl Server {
                             meta: EntityMeta { health: 20.0, max_health: 20.0, ..Default::default() },
                         }));
                     } else if moved_players.contains(id) {
-                        s.p.out.push(S2C::EntityMove { id: *id, pos: *pos, yaw: *yaw, pitch: *pitch, head_yaw: *yaw, on_ground: *on_ground });
+                        s.p.out.push(S2C::EntityMove {
+                            id: *id,
+                            pos: *pos,
+                            yaw: *yaw,
+                            pitch: *pitch,
+                            head_yaw: *yaw,
+                            on_ground: *on_ground,
+                        });
                     }
                 }
             }

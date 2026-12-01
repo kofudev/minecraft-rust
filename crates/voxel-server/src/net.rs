@@ -63,7 +63,8 @@ pub(crate) struct Conn {
     pub remote: Option<SocketAddr>,
     /// Raison de fermeture détectée par le lecteur (trame invalide, cadence...).
     pub reason: Arc<Mutex<Option<String>>>,
-    pub stream: Option<Arc<StreamGuard>>,
+    /// Garde du socket (fermé quand la session est abandonnée).
+    pub _stream: Option<Arc<StreamGuard>>,
 }
 
 impl Conn {
@@ -94,10 +95,7 @@ pub(crate) struct PendingLogin {
 pub(crate) fn local_pair() -> (ClientLink, Conn) {
     let (c2s_tx, c2s_rx) = bounded(4096);
     let (s2c_tx, s2c_rx) = unbounded();
-    (
-        ClientLink::local(c2s_tx, s2c_rx),
-        Conn { tx: s2c_tx, rx: c2s_rx, remote: None, reason: Arc::new(Mutex::new(None)), stream: None },
-    )
+    (ClientLink::local(c2s_tx, s2c_rx), Conn { tx: s2c_tx, rx: c2s_rx, remote: None, reason: Arc::new(Mutex::new(None)), _stream: None })
 }
 
 /// Valide un `Hello` ; renvoie (nom, distance de vue) ou la raison du refus.
@@ -193,7 +191,7 @@ fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<Pen
     let Ok(gstream) = stream.try_clone() else { return };
     let guard = Arc::new(StreamGuard(gstream));
     let _ = std::thread::Builder::new().name(format!("conn-w-{addr}")).spawn(move || writer_loop(wstream, s2c_rx));
-    let conn = Conn { tx: s2c_tx, rx: c2s_rx, remote: Some(addr), reason: reason.clone(), stream: Some(guard) };
+    let conn = Conn { tx: s2c_tx, rx: c2s_rx, remote: Some(addr), reason: reason.clone(), _stream: Some(guard) };
     if logins.send(PendingLogin { username, view_distance, conn }).is_err() {
         return;
     }
@@ -206,7 +204,9 @@ fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<Pen
             Err(e) => {
                 let r = match e {
                     FrameError::TooLarge(n) => format!("Trame trop grande ({n} octets)"),
-                    FrameError::Io(io) if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => "Délai dépassé".to_string(),
+                    FrameError::Io(io) if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                        "Délai dépassé".to_string()
+                    }
                     FrameError::Io(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => "Connexion fermée".to_string(),
                     FrameError::Io(io) => format!("Erreur réseau : {io}"),
                     FrameError::Invalid(s) => format!("Paquet invalide : {s}"),
@@ -269,7 +269,9 @@ pub fn connect_tcp<A: ToSocketAddrs>(addr: A, username: &str, view_distance: u8)
     }
     let mut stream = match stream {
         Some(s) => s,
-        None => return Err(ConnectError::Io(last.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "adresse introuvable")))),
+        None => {
+            return Err(ConnectError::Io(last.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "adresse introuvable"))))
+        }
     };
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;

@@ -115,7 +115,9 @@ pub fn can_survive<W: BlockGetter + ?Sized>(w: &W, state: BlockStateId, pos: Blo
             }
         }
         Kind::Crop => name(below) == "farmland",
-        Kind::DeadBush => matches!(name(below), "sand" | "red_sand" | "dirt" | "coarse_dirt" | "podzol") || name(below).ends_with("terracotta"),
+        Kind::DeadBush => {
+            matches!(name(below), "sand" | "red_sand" | "dirt" | "coarse_dirt" | "podzol") || name(below).ends_with("terracotta")
+        }
         Kind::Mushroom => matches!(name(below), "mycelium" | "podzol" | "crimson_nylium" | "warped_nylium") || registry().is_opaque(below),
         Kind::SugarCane => {
             if name(below) == "sugar_cane" {
@@ -138,16 +140,17 @@ pub fn can_survive<W: BlockGetter + ?Sized>(w: &W, state: BlockStateId, pos: Blo
             }
             matches!(name(below), "cactus" | "sand" | "red_sand") && fluid_at(w, pos.up()).is_none()
         }
-        Kind::LilyPad => {
-            matches!(fluid_at(w, pos.down()), Some(f) if f.kind == FluidKind::Water && f.source) || name(below) == "ice"
-        }
+        Kind::LilyPad => matches!(fluid_at(w, pos.down()), Some(f) if f.kind == FluidKind::Water && f.source) || name(below) == "ice",
         Kind::NetherWart => name(below) == "soul_sand",
         Kind::SnowLayer => {
             let bn = name(below);
             if matches!(bn, "ice" | "packed_ice" | "barrier") {
                 return false;
             }
-            matches!(bn, "honey_block" | "soul_sand") || face_full(below, Direction::Up) || bn.ends_with("_leaves") || (bn == "snow" && prop(below, "layers") == "8")
+            matches!(bn, "honey_block" | "soul_sand")
+                || face_full(below, Direction::Up)
+                || bn.ends_with("_leaves")
+                || (bn == "snow" && prop(below, "layers") == "8")
         }
         Kind::Carpet => !registry().is_air(below),
         Kind::PressurePlate => face_center(below, Direction::Up) || matches!(info(below).kind, Kind::Fence | Kind::Wall),
@@ -168,7 +171,9 @@ pub fn can_survive<W: BlockGetter + ?Sized>(w: &W, state: BlockStateId, pos: Blo
             };
             face_center(w.get(pos.relative(attach)), attach.opposite())
         }
-        Kind::Fire => face_full(below, Direction::Up) || Direction::ALL.iter().any(|d| block_info_state(w.get(pos.relative(*d))).fire.1 > 0),
+        Kind::Fire => {
+            face_full(below, Direction::Up) || Direction::ALL.iter().any(|d| block_info_state(w.get(pos.relative(*d))).fire.1 > 0)
+        }
         _ => true,
     }
 }
@@ -211,7 +216,13 @@ pub fn stairs_shape<W: BlockGetter + ?Sized>(w: &W, state: BlockStateId, pos: Bl
 /// Blocs auxquels clôtures/vitres ne se connectent jamais (`cannotAttach`).
 fn cannot_attach(s: BlockStateId) -> bool {
     let n = name(s);
-    n.ends_with("_leaves") || n == "barrier" || n == "carved_pumpkin" || n == "jack_o_lantern" || n == "melon" || n == "pumpkin" || n.ends_with("shulker_box")
+    n.ends_with("_leaves")
+        || n == "barrier"
+        || n == "carved_pumpkin"
+        || n == "jack_o_lantern"
+        || n == "melon"
+        || n == "pumpkin"
+        || n.ends_with("shulker_box")
 }
 
 fn gate_parallel(s: BlockStateId, dir: Direction) -> bool {
@@ -254,7 +265,17 @@ fn connections<W: BlockGetter + ?Sized>(w: &W, state: BlockStateId, pos: BlockPo
         conn[i] = c;
         if k == Kind::Wall {
             let tall = c && (face_full(above, Direction::Down) || info(above).kind == Kind::Wall);
-            s = with(s, d.name(), if !c { "none" } else if tall { "tall" } else { "low" });
+            s = with(
+                s,
+                d.name(),
+                if !c {
+                    "none"
+                } else if tall {
+                    "tall"
+                } else {
+                    "low"
+                },
+            );
         } else {
             s = with_bool(s, d.name(), c);
         }
@@ -273,7 +294,19 @@ fn powers(s: BlockStateId) -> bool {
     let n = name(s);
     matches!(
         n,
-        "redstone_torch" | "redstone_wall_torch" | "redstone_block" | "lever" | "observer" | "daylight_detector" | "detector_rail" | "trapped_chest" | "tripwire_hook" | "target" | "lectern" | "comparator" | "repeater"
+        "redstone_torch"
+            | "redstone_wall_torch"
+            | "redstone_block"
+            | "lever"
+            | "observer"
+            | "daylight_detector"
+            | "detector_rail"
+            | "trapped_chest"
+            | "tripwire_hook"
+            | "target"
+            | "lectern"
+            | "comparator"
+            | "repeater"
     ) || n.ends_with("_button")
         || n.ends_with("_pressure_plate")
 }
@@ -338,7 +371,14 @@ fn chest_attached_dir(s: BlockStateId) -> Direction {
 
 /// Mise à jour de forme d'un bloc quand son voisin `dir` change (`updatePostPlacement`).
 /// Renvoie l'air si le bloc ne peut plus exister (il sera détruit avec ses objets).
-pub fn update_shape(level: &Level, state: BlockStateId, pos: BlockPos, dir: Direction, nstate: BlockStateId, _npos: BlockPos) -> BlockStateId {
+pub fn update_shape(
+    level: &Level,
+    state: BlockStateId,
+    pos: BlockPos,
+    dir: Direction,
+    nstate: BlockStateId,
+    _npos: BlockPos,
+) -> BlockStateId {
     let r = registry();
     let k = info(state).kind;
     let same_block = r.block_id_of(nstate) == r.block_id_of(state);
@@ -373,7 +413,11 @@ pub fn update_shape(level: &Level, state: BlockStateId, pos: BlockPos, dir: Dire
             let facing = dir_prop(state, "facing");
             let toward_other = if prop(state, "part") == "foot" { facing } else { facing.opposite() };
             if dir == toward_other {
-                return if same_block && prop(nstate, "part") != prop(state, "part") { with(state, "occupied", prop(nstate, "occupied")) } else { AIR };
+                return if same_block && prop(nstate, "part") != prop(state, "part") {
+                    with(state, "occupied", prop(nstate, "occupied"))
+                } else {
+                    AIR
+                };
             }
             return state;
         }
@@ -392,7 +436,11 @@ pub fn update_shape(level: &Level, state: BlockStateId, pos: BlockPos, dir: Dire
         Kind::Chest if dir.is_horizontal() => {
             if same_block {
                 let t = prop(nstate, "type");
-                if prop(state, "type") == "single" && t != "single" && prop(state, "facing") == prop(nstate, "facing") && chest_attached_dir(nstate) == dir.opposite() {
+                if prop(state, "type") == "single"
+                    && t != "single"
+                    && prop(state, "facing") == prop(nstate, "facing")
+                    && chest_attached_dir(nstate) == dir.opposite()
+                {
                     return with(state, "type", if t == "left" { "right" } else { "left" });
                 }
             } else if prop(state, "type") != "single" && chest_attached_dir(state) == dir {
@@ -930,7 +978,11 @@ pub fn use_block(level: &mut Level, pos: BlockPos, state: BlockStateId, player_f
                 if r.block_id_of(os) == r.block_id_of(state) && !r.is_opaque(level.get(other.up())) {
                     // Le coffre de type « right » est la moitié supérieure (TileEntityMerger FIRST).
                     let (first, second) = if prop(state, "type") == "right" { (pos, other) } else { (other, pos) };
-                    return Interaction::Open { ty: WindowType::Chest { rows: 6 }, title: "Large Chest".into(), positions: vec![first, second] };
+                    return Interaction::Open {
+                        ty: WindowType::Chest { rows: 6 },
+                        title: "Large Chest".into(),
+                        positions: vec![first, second],
+                    };
                 }
                 if r.is_opaque(level.get(other.up())) {
                     return Interaction::Consumed;
@@ -1160,7 +1212,10 @@ pub fn random_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) {
             }
         }
         Kind::Farmland => {
-            let wet = (-4..=4).any(|dx| (-4..=4).any(|dz| (0..=1).any(|dy| matches!(fluid_at(level, pos.offset(dx, dy, dz)), Some(f) if f.kind == FluidKind::Water))));
+            let wet = (-4..=4).any(|dx| {
+                (-4..=4)
+                    .any(|dz| (0..=1).any(|dy| matches!(fluid_at(level, pos.offset(dx, dy, dz)), Some(f) if f.kind == FluidKind::Water)))
+            });
             let m = r.prop_int(state, "moisture").unwrap_or(0);
             if wet || level.raining && level.height_at(pos.x, pos.z) <= pos.y + 1 {
                 if m < 7 {
@@ -1203,9 +1258,8 @@ fn growth_chance(level: &Level, pos: BlockPos, block: BlockId) -> f32 {
     let (n, s, w, e) = (pos.north(), pos.south(), pos.west(), pos.east());
     let flag = is(w) || is(e);
     let flag1 = is(n) || is(s);
-    if flag && flag1 {
-        f /= 2.0;
-    } else if is(w.north()) || is(e.north()) || is(e.south()) || is(w.south()) {
+    let diagonal = is(w.north()) || is(e.north()) || is(e.south()) || is(w.south());
+    if (flag && flag1) || diagonal {
         f /= 2.0;
     }
     f
@@ -1224,7 +1278,8 @@ fn fire_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) {
         return;
     }
     let below = level.get(pos.down());
-    let infiniburn = matches!(name(below), "netherrack" | "magma_block") || (name(below) == "bedrock" && level.dimension == voxel_core::Dimension::End);
+    let infiniburn =
+        matches!(name(below), "netherrack" | "magma_block") || (name(below) == "bedrock" && level.dimension == voxel_core::Dimension::End);
     let mut age = r.prop_int(state, "age").unwrap_or(0);
     if level.raining && !infiniburn && level.height_at(pos.x, pos.z) <= pos.y && level.rng.next_f32() < 0.2 + age as f32 * 0.03 {
         level.set_block(pos, AIR, UPDATE_NEIGHBORS);
@@ -1324,7 +1379,17 @@ mod tests {
     }
 
     fn ctx(clicked: BlockPos, face: Direction, cursor: DVec3, yaw: f32, item: &str) -> PlaceCtx {
-        PlaceCtx { clicked, face, cursor, pos: clicked.relative(face), replace_clicked: false, yaw, pitch: 0.0, sneaking: false, item: registry().item_id(item) }
+        PlaceCtx {
+            clicked,
+            face,
+            cursor,
+            pos: clicked.relative(face),
+            replace_clicked: false,
+            yaw,
+            pitch: 0.0,
+            sneaking: false,
+            item: registry().item_id(item),
+        }
     }
 
     fn place(l: &mut Level, c: &PlaceCtx, block: &str) -> Option<BlockStateId> {
@@ -1454,7 +1519,10 @@ mod tests {
         let tb = r.prop(l.get(BlockPos::new(6, 64, 5)), "type").unwrap();
         assert!(ta != "single" && tb != "single" && ta != tb, "{ta} {tb}");
         let cs = l.get(BlockPos::new(5, 64, 5));
-        assert!(matches!(use_block(&mut l, BlockPos::new(5, 64, 5), cs, Direction::North), Interaction::Open { ty: WindowType::Chest { rows: 6 }, .. }));
+        assert!(matches!(
+            use_block(&mut l, BlockPos::new(5, 64, 5), cs, Direction::North),
+            Interaction::Open { ty: WindowType::Chest { rows: 6 }, .. }
+        ));
     }
 
     #[test]

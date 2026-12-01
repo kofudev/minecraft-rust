@@ -480,8 +480,7 @@ impl<'a> Window<'a> {
                     self.merge(&mut s, 9, 45, true)
                 } else if (1..9).contains(&index) {
                     self.merge(&mut s, 9, 45, false)
-                } else if equip.is_some() && self.get(8 - equip.unwrap()).is_empty() {
-                    let i = 8 - equip.unwrap();
+                } else if let Some(i) = equip.map(|e| 8 - e).filter(|&i| self.get(i).is_empty()) {
                     self.merge(&mut s, i, i + 1, false)
                 } else if s.name() == "shield" && self.get(45).is_empty() {
                     self.merge(&mut s, 45, 46, false)
@@ -557,10 +556,8 @@ impl<'a> Window<'a> {
     pub fn click(&mut self, slot: i16, button: u8, mode: ClickMode, drag: &mut DragState) -> Result<ClickOutcome, InvalidClick> {
         let n = self.len() as i16;
         let outside = slot == -999;
-        if !outside && (slot < 0 || slot >= n) {
-            if !(mode == ClickMode::QuickCraft && slot == -999) {
-                return Err(InvalidClick);
-            }
+        if !outside && (slot < 0 || slot >= n) && !(mode == ClickMode::QuickCraft && slot == -999) {
+            return Err(InvalidClick);
         }
         let si = slot.max(0) as usize;
         if mode == ClickMode::QuickCraft {
@@ -778,7 +775,11 @@ impl<'a> Window<'a> {
                 }
                 let i = slot as usize;
                 let c = self.inv.carried.clone();
-                if self.can_add(i, &c) && self.may_place(i, &c) && (drag.mode == 2 || c.count as usize > drag.slots.len()) && !self.is_grid_or_result(i) && !drag.slots.contains(&i)
+                if self.can_add(i, &c)
+                    && self.may_place(i, &c)
+                    && (drag.mode == 2 || c.count as usize > drag.slots.len())
+                    && !self.is_grid_or_result(i)
+                    && !drag.slots.contains(&i)
                 {
                     drag.slots.push(i);
                 }

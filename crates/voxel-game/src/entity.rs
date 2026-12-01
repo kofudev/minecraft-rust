@@ -219,7 +219,7 @@ fn tick_item(level: &mut Level, e: &mut Entity) {
         e.vel.y -= 0.04;
     }
     let hmag = e.vel.x * e.vel.x + e.vel.z * e.vel.z;
-    if !e.on_ground || hmag > 1.0e-5 || (e.ticks + e.id) % 4 == 0 {
+    if !e.on_ground || hmag > 1.0e-5 || (e.ticks + e.id).is_multiple_of(4) {
         let o = move_aabb(level, &e.aabb(), e.vel, 0.0, e.on_ground);
         e.pos += o.moved;
         e.on_ground = o.on_ground;
@@ -280,7 +280,8 @@ fn merge_items(map: &mut FxHashMap<EntityId, Entity>) {
         others.sort_unstable();
         for oid in others {
             let (Some(a), Some(b)) = (map.get(&id).cloned(), map.get(&oid).cloned()) else { continue };
-            let (EntityData::Item { stack: sa, pickup_delay: da, age: aa }, EntityData::Item { stack: sb, pickup_delay: db, age: ab }) = (&a.data, &b.data)
+            let (EntityData::Item { stack: sa, pickup_delay: da, age: aa }, EntityData::Item { stack: sb, pickup_delay: db, age: ab }) =
+                (&a.data, &b.data)
             else {
                 continue;
             };
@@ -394,7 +395,11 @@ fn tick_orb(level: &mut Level, e: &mut Entity) {
 
 /// Fait tomber un bloc (sable, gravier) en entité.
 pub fn start_falling(level: &mut Level, pos: BlockPos, state: BlockStateId) {
-    let e = Entities::new_entity(DVec3::new(pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5), DVec3::ZERO, EntityData::FallingBlock { state, time: 0 });
+    let e = Entities::new_entity(
+        DVec3::new(pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5),
+        DVec3::ZERO,
+        EntityData::FallingBlock { state, time: 0 },
+    );
     level.set_block(pos, voxel_core::registry::AIR, UPDATE_NEIGHBORS);
     level.entities.insert(e);
 }

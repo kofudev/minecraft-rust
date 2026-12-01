@@ -42,7 +42,11 @@ pub struct GenPool {
 }
 
 impl GenPool {
-    pub fn new(gens: FxHashMap<Dimension, Arc<dyn ChunkGenerator>>, stores: FxHashMap<Dimension, Arc<RegionStore>>, threads: usize) -> Self {
+    pub fn new(
+        gens: FxHashMap<Dimension, Arc<dyn ChunkGenerator>>,
+        stores: FxHashMap<Dimension, Arc<RegionStore>>,
+        threads: usize,
+    ) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue { heap: BinaryHeap::new(), wanted: FxHashMap::default(), seq: 0, stop: false }),
             cv: Condvar::new(),

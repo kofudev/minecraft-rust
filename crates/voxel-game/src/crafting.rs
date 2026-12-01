@@ -62,7 +62,8 @@ fn trim<T: Clone>(w: usize, h: usize, cells: &[Option<T>]) -> (usize, usize, Vec
 fn build() -> RecipeBook {
     let r = registry();
     // Fusion des variantes : clé = (résultat, quantité, forme, masque de cases vides).
-    let mut shaped_map: FxHashMap<(ItemId, u8, usize, usize, Vec<bool>), Vec<Vec<ItemId>>> = FxHashMap::default();
+    type ShapeKey = (ItemId, u8, usize, usize, Vec<bool>);
+    let mut shaped_map: FxHashMap<ShapeKey, Vec<Vec<ItemId>>> = FxHashMap::default();
     let mut shaped_order = Vec::new();
     let mut shapeless_map: FxHashMap<(ItemId, u8, usize), Vec<Vec<ItemId>>> = FxHashMap::default();
     let mut shapeless_order = Vec::new();
@@ -110,10 +111,8 @@ fn build() -> RecipeBook {
             Shaped { width, height, cells, result, count }
         })
         .collect();
-    let shapeless = shapeless_order
-        .into_iter()
-        .map(|k| Shapeless { ingredients: shapeless_map[&k].clone(), result: k.0, count: k.1 })
-        .collect();
+    let shapeless =
+        shapeless_order.into_iter().map(|k| Shapeless { ingredients: shapeless_map[&k].clone(), result: k.0, count: k.1 }).collect();
     RecipeBook { shaped, shapeless }
 }
 

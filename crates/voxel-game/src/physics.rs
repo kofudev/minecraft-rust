@@ -391,7 +391,14 @@ fn causes_downward_current<W: BlockGetter + ?Sized>(world: &W, pos: BlockPos, _s
 }
 
 /// `Entity.handleFluidAcceleration` : renvoie (présent, hauteur immergée) et applique le courant.
-fn handle_fluid<W: BlockGetter + ?Sized>(world: &W, aabb: &Aabb, kind: FluidKind, scale: f64, vel: &mut DVec3, pushed: bool) -> (bool, f64) {
+fn handle_fluid<W: BlockGetter + ?Sized>(
+    world: &W,
+    aabb: &Aabb,
+    kind: FluidKind,
+    scale: f64,
+    vel: &mut DVec3,
+    pushed: bool,
+) -> (bool, f64) {
     let bb = aabb.inflate(-0.001, -0.001, -0.001);
     let (x0, x1) = (bb.min.x.floor() as i32, bb.max.x.ceil() as i32);
     let (y0, y1) = (bb.min.y.floor() as i32, bb.max.y.ceil() as i32);
@@ -773,12 +780,8 @@ pub fn tick_player<W: BlockGetter + ?Sized>(world: &W, body: &mut PlayerBody, in
     }
     // Sprint : avant >= 0.8, pas accroupi, pas d'objet utilisé, arrêt sur collision horizontale ou dans l'eau
     // (la nage rapide 1.13+ n'est pas implémentée). Le client coupe le sprint si faim <= 6.
-    body.sprinting = input.sprint
-        && forward >= 0.8
-        && !body.sneaking
-        && !body.using_item
-        && !body.horizontal_collision
-        && (flying || !body.in_water);
+    body.sprinting =
+        input.sprint && forward >= 0.8 && !body.sneaking && !body.using_item && !body.horizontal_collision && (flying || !body.in_water);
 
     if body.in_water && input.sneak && !flying {
         body.vel.y -= 0.04f32 as f64;

@@ -256,12 +256,11 @@ pub fn tick_furnace(be: &mut BlockEntity) -> FurnaceTick {
                 }
             }
         }
-        if *bt > 0 && recipe.is_some() {
+        if let (true, Some((out, gain))) = (*bt > 0, recipe) {
             *ct += 1;
             if *ct >= *cook_total {
                 *ct = 0;
                 *cook_total = total;
-                let (out, gain) = recipe.unwrap();
                 // Éponge mouillée + seau vide en combustible -> seau d'eau.
                 if items[0].name() == "wet_sponge" && items[1].name() == "bucket" {
                     items[1] = ItemStack::of("water_bucket", 1);
