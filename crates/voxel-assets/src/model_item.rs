@@ -30,7 +30,9 @@ fn special_particle(n: &str) -> Option<String> {
         n if n.ends_with("_shulker_box") => format!("block/{n}"),
         n if n.ends_with("_bed") => format!("block/{}_wool", n.trim_end_matches("_bed")),
         n if n.ends_with("_banner") && !n.ends_with("_banner_pattern") => format!("block/{}_wool", n.trim_end_matches("_banner")),
-        "skeleton_skull" | "wither_skeleton_skull" | "zombie_head" | "player_head" | "creeper_head" | "dragon_head" => "block/soul_sand".into(),
+        "skeleton_skull" | "wither_skeleton_skull" | "zombie_head" | "player_head" | "creeper_head" | "dragon_head" => {
+            "block/soul_sand".into()
+        }
         _ => return None,
     })
 }
@@ -58,8 +60,9 @@ fn flat_block_item(n: &str) -> Option<String> {
         n if n.ends_with("_sapling") && n != "bamboo_sapling" => b(n),
         n if FLOWERS.contains(&n) => b(n),
         "brown_mushroom" | "red_mushroom" | "crimson_fungus" | "warped_fungus" | "crimson_roots" | "warped_roots" | "grass" | "fern"
-        | "dead_bush" | "cobweb" | "seagrass" | "lily_pad" | "vine" | "torch" | "soul_torch" | "redstone_torch" | "lever" | "tripwire_hook"
-        | "ladder" | "rail" | "powered_rail" | "detector_rail" | "activator_rail" | "iron_bars" | "weeping_vines" | "twisting_vines" => b(n),
+        | "dead_bush" | "cobweb" | "seagrass" | "lily_pad" | "vine" | "torch" | "soul_torch" | "redstone_torch" | "lever"
+        | "tripwire_hook" | "ladder" | "rail" | "powered_rail" | "detector_rail" | "activator_rail" | "iron_bars" | "weeping_vines"
+        | "twisting_vines" => b(n),
         "sunflower" => b("sunflower_front"),
         "lilac" | "rose_bush" | "peony" | "tall_grass" | "large_fern" => b(&format!("{n}_top")),
         "glass_pane" => b("glass"),
@@ -241,7 +244,10 @@ mod tests {
         assert_eq!(plan_item(&b, "oak_door"), ItemPlan::Flat(vec![("item/oak_door".into(), -1)]));
         assert!(matches!(plan_item(&b, "chest"), ItemPlan::Special(_)));
         assert_eq!(plan_item(&b, "potion"), ItemPlan::Flat(vec![("item/potion_overlay".into(), 0), ("item/potion".into(), -1)]));
-        assert_eq!(plan_item(&b, "pig_spawn_egg"), ItemPlan::Flat(vec![("item/spawn_egg".into(), 0), ("item/spawn_egg_overlay".into(), 1)]));
+        assert_eq!(
+            plan_item(&b, "pig_spawn_egg"),
+            ItemPlan::Flat(vec![("item/spawn_egg".into(), 0), ("item/spawn_egg_overlay".into(), 1)])
+        );
         assert_eq!(plan_item(&b, "grass"), ItemPlan::Flat(vec![("block/grass".into(), 0)]));
         match plan_item(&b, "oak_fence") {
             ItemPlan::Block { model: Some(m), .. } => assert_eq!(m, "item/oak_fence"),

@@ -55,6 +55,7 @@ impl Synth {
     }
     /// Bruit filtré (passe-bas 1 pôle `lp`, puis passe-haut `hp`, coefficients 0..1)
     /// avec enveloppe attaque/décroissance exponentielle.
+    #[allow(clippy::too_many_arguments)]
     fn noise(&mut self, start: f32, dur: f32, amp: f32, lp: f32, hp: f32, attack: f32, decay: f32) {
         let (s0, n) = ((start * RATE as f32) as usize, (dur * RATE as f32) as usize);
         let (mut low, mut prev, mut hpo) = (0.0f32, 0.0f32, 0.0f32);
@@ -155,8 +156,20 @@ fn material_of(kind: &str) -> &'static str {
         } else {
             "sand"
         }
-    } else if has("grass") || has("plant") || has("vine") || has("roots") || has("fungus") || has("sprouts") || has("crop") || has("bamboo_sapling")
-        || has("sweet_berry") || has("nylium") || has("lily") || has("azalea") || has("kelp") || has("coral")
+    } else if has("grass")
+        || has("plant")
+        || has("vine")
+        || has("roots")
+        || has("fungus")
+        || has("sprouts")
+        || has("crop")
+        || has("bamboo_sapling")
+        || has("sweet_berry")
+        || has("nylium")
+        || has("lily")
+        || has("azalea")
+        || has("kelp")
+        || has("coral")
     {
         "grass"
     } else if has("wood") || has("ladder") || has("scaffolding") || has("bamboo") || has("stem") || has("barrel") || has("chest") {
@@ -346,8 +359,14 @@ pub fn synth(event: &str, variant: u32) -> Option<Vec<u8>> {
             }
             s.finish(0.55)
         }
-        "block.chest.open" | "block.chest.close" | "block.wooden_door.open" | "block.wooden_door.close" | "block.wooden_trapdoor.open"
-        | "block.wooden_trapdoor.close" | "block.fence_gate.open" | "block.fence_gate.close" => {
+        "block.chest.open"
+        | "block.chest.close"
+        | "block.wooden_door.open"
+        | "block.wooden_door.close"
+        | "block.wooden_trapdoor.open"
+        | "block.wooden_trapdoor.close"
+        | "block.fence_gate.open"
+        | "block.fence_gate.close" => {
             let close = event.ends_with("close");
             let mut s = Synth::new(seed, 0.45);
             s.tone(0.0, 0.35, 0.5, 180.0, if close { 140.0 } else { 240.0 }, 1, 0.03, 0.15, 0.08);
@@ -360,8 +379,13 @@ pub fn synth(event: &str, variant: u32) -> Option<Vec<u8>> {
         "block.iron_door.open" | "block.iron_door.close" | "block.iron_trapdoor.open" | "block.iron_trapdoor.close" => {
             block_sound("metal", "place", seed)
         }
-        "block.wooden_button.click_on" | "block.wooden_button.click_off" | "block.stone_button.click_on" | "block.stone_button.click_off"
-        | "block.lever.click" | "block.wooden_pressure_plate.click_on" | "block.stone_pressure_plate.click_on" => {
+        "block.wooden_button.click_on"
+        | "block.wooden_button.click_off"
+        | "block.stone_button.click_on"
+        | "block.stone_button.click_off"
+        | "block.lever.click"
+        | "block.wooden_pressure_plate.click_on"
+        | "block.stone_pressure_plate.click_on" => {
             let mut s = Synth::new(seed, 0.06);
             let f = if event.ends_with("_off") { 900.0 } else { 1200.0 };
             s.tone(0.0, 0.05, 0.7, f, f * 0.8, 2, 0.0005, 0.012, 0.0);
@@ -413,9 +437,17 @@ pub fn synth(event: &str, variant: u32) -> Option<Vec<u8>> {
             s.noise(0.0, 0.5, 1.0, 0.5, 0.1, 0.01, 0.15);
             s.finish(0.6)
         }
-        "entity.player.attack.strong" | "entity.player.attack.weak" | "entity.player.attack.sweep" | "entity.player.attack.crit"
-        | "entity.player.attack.knockback" | "entity.player.attack.nodamage" | "entity.player.small_fall" | "entity.player.big_fall"
-        | "entity.generic.small_fall" | "entity.generic.big_fall" | "entity.generic.hurt" => {
+        "entity.player.attack.strong"
+        | "entity.player.attack.weak"
+        | "entity.player.attack.sweep"
+        | "entity.player.attack.crit"
+        | "entity.player.attack.knockback"
+        | "entity.player.attack.nodamage"
+        | "entity.player.small_fall"
+        | "entity.player.big_fall"
+        | "entity.generic.small_fall"
+        | "entity.generic.big_fall"
+        | "entity.generic.hurt" => {
             let mut s = Synth::new(seed, 0.2);
             s.noise(0.0, 0.2, 1.0, 0.35, 0.03, 0.002, 0.05);
             s.tone(0.0, 0.1, 0.4, 140.0, 90.0, 0, 0.001, 0.03, 0.0);
@@ -471,10 +503,9 @@ pub fn synth(event: &str, variant: u32) -> Option<Vec<u8>> {
 
 /// Nombre de variantes synthétisées par évènement (vanilla en a souvent 3 à 6).
 pub fn variant_count(event: &str) -> u32 {
-    if event.ends_with(".step") || event.ends_with(".break") || event.ends_with(".hit") || event.ends_with(".ambient") || event.ends_with(".hurt") {
+    let frequent = [".step", ".break", ".hit", ".ambient", ".hurt"];
+    if frequent.iter().any(|s| event.ends_with(s)) {
         3
-    } else if event == "entity.generic.explode" || event == "ambient.cave" {
-        2
     } else {
         2
     }

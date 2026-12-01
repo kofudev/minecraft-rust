@@ -395,9 +395,7 @@ pub fn combos(parts: &[Part]) -> Vec<(u32, Vec<VariantDef>)> {
                     break;
                 }
             }
-            (0..l)
-                .map(|j| (1, parts.iter().zip(&totals).map(|(p, &t)| pick_weighted(p, (j % t) as u32).clone()).collect()))
-                .collect()
+            (0..l).map(|j| (1, parts.iter().zip(&totals).map(|(p, &t)| pick_weighted(p, (j % t) as u32).clone()).collect())).collect()
         }
     }
 }

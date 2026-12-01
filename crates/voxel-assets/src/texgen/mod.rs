@@ -231,6 +231,7 @@ pub trait Draw {
             }
         }
     }
+    #[allow(clippy::too_many_arguments)]
     /// Biseau pixel-art : bord haut/gauche clair, bas/droite sombre, sur `t` pixels.
     fn bevel(&mut self, x: i32, y: i32, w: i32, h: i32, light: C, dark: C, t: i32) {
         for i in 0..t {

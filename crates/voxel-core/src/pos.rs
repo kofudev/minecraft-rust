@@ -113,7 +113,8 @@ impl BlockPos {
     #[inline]
     pub fn hash_seed(self) -> i64 {
         // Équivalent de MathHelper.getCoordinateRandom (vanilla) : utilisé pour les offsets de rendu.
-        let mut l = (self.x as i64).wrapping_mul(3129871) ^ (self.z as i64).wrapping_mul(116129781) ^ (self.y as i64);
+        // Vanilla : `(long)(x * 3129871)` est une multiplication int 32 bits (débordement), z et y en long.
+        let mut l = (self.x.wrapping_mul(3129871) as i64) ^ (self.z as i64).wrapping_mul(116129781) ^ (self.y as i64);
         l = l.wrapping_mul(l).wrapping_mul(42317861).wrapping_add(l.wrapping_mul(11));
         l >> 16
     }

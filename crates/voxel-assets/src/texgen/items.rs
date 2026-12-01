@@ -1207,7 +1207,8 @@ fn special(name: &str, r: &mut Rng) -> Option<RgbaImage> {
         "tipped_arrow_base" => mk(&ARROW, rgb(0x9A9A9A), CLEAR, r),
         "tipped_arrow_head" => tpl(&ARROW, &|ch| (ch == 'a').then_some(gray(220))),
         "bow" => mk(&BOW, palette::WOODS[0].planks, rgb(0xE8E8E8), r),
-        "crossbow_standby" | "crossbow_arrow" | "crossbow_firework" | "crossbow_pulling_0" | "crossbow_pulling_1" | "crossbow_pulling_2" => {
+        "crossbow_standby" | "crossbow_arrow" | "crossbow_firework" | "crossbow_pulling_0" | "crossbow_pulling_1"
+        | "crossbow_pulling_2" => {
             let mut img = mk(&BOW, palette::WOODS[0].planks, rgb(0xE8E8E8), r);
             let stock = tpl(&STICK, &|ch| (ch == '#').then_some(rgb(0x5A4020)));
             paste(&mut img, &stock, 1, 1, true);
@@ -1276,8 +1277,8 @@ fn special(name: &str, r: &mut Rng) -> Option<RgbaImage> {
         "turtle_helmet" => mk(&HELMET, rgb(0x4FA34A), rgb(0x4FA34A), r),
         "elytra" | "broken_elytra" => {
             let mut img = new_img(16, 16);
-            for y in 2..14 {
-                let w = 7 - (y as i32 - 7).abs() / 2;
+            for y in 2..14i32 {
+                let w = 7 - (y - 7).abs() / 2;
                 img.hline(8 - w, y, w, rgb(0x8A8AA8));
                 img.hline(9, y, w, rgb(0x7A7A98));
             }

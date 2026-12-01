@@ -87,9 +87,7 @@ pub fn build_atlas(pack: &crate::RawPack, names: &[String]) -> TextureAtlas {
     }
     entries.push(("missing".into(), crate::fallback::missing_texture(), None));
     // Tri : hauteur décroissante, largeur décroissante, nom (déterminisme).
-    entries.sort_by(|a, b| {
-        (slot(b.1.height()), slot(b.1.width()), &a.0).cmp(&(slot(a.1.height()), slot(a.1.width()), &b.0))
-    });
+    entries.sort_by(|a, b| (slot(b.1.height()), slot(b.1.width()), &a.0).cmp(&(slot(a.1.height()), slot(a.1.width()), &b.0)));
     let area: u64 = entries.iter().map(|e| slot(e.1.width()) as u64 * slot(e.1.height()) as u64).sum();
     let max_w = entries.iter().map(|e| slot(e.1.width())).max().unwrap_or(ALIGN);
     let mut width = ((area as f64).sqrt().ceil() as u32).next_power_of_two().max(max_w.next_power_of_two()).max(ALIGN);
@@ -196,9 +194,8 @@ pub fn parse_animation(mcmeta: &str, img: &RgbaImage) -> Option<SpriteAnimation>
     if count < 2 {
         return None;
     }
-    let frames: Vec<RgbaImage> = (0..count)
-        .map(|i| image::imageops::crop_imm(img, (i % cols) * fw, (i / cols) * fh, fw, fh).to_image())
-        .collect();
+    let frames: Vec<RgbaImage> =
+        (0..count).map(|i| image::imageops::crop_imm(img, (i % cols) * fw, (i / cols) * fh, fw, fh).to_image()).collect();
     let default_time = num("frametime").unwrap_or(1).max(1);
     let mut sequence = Vec::new();
     match a.get("frames").and_then(|f| f.as_array()) {
@@ -285,7 +282,10 @@ mod tests {
             }
         }
         pack.textures.insert("block/anim".into(), strip.clone());
-        pack.mcmeta.insert("block/anim".into(), r#"{"animation":{"frametime":3,"frames":[2,{"index":0,"time":7},9,1],"interpolate":true}}"#.into());
+        pack.mcmeta.insert(
+            "block/anim".into(),
+            r#"{"animation":{"frametime":3,"frames":[2,{"index":0,"time":7},9,1],"interpolate":true}}"#.into(),
+        );
         pack.textures.insert("block/simple".into(), strip);
         pack.mcmeta.insert("block/simple".into(), r#"{"animation":{}}"#.into());
         let atlas = build_atlas(&pack, &["block/anim".into(), "block/simple".into()]);

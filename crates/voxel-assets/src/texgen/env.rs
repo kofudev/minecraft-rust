@@ -8,22 +8,28 @@
 //! `explosion_0..15`, `sweep_0..7` (16x16).
 use super::*;
 
-const PARTICLES_8: &[(&str, u32)] = &[
-    ("generic", 8),
-    ("splash", 4),
-    ("bubble_pop", 5),
-    ("big_smoke", 12),
-    ("effect", 8),
-    ("spell", 8),
-    ("spark", 8),
-    ("glitter", 8),
+const PARTICLES_8: &[(&str, u32)] =
+    &[("generic", 8), ("splash", 4), ("bubble_pop", 5), ("big_smoke", 12), ("effect", 8), ("spell", 8), ("spark", 8), ("glitter", 8)];
+const PARTICLES_SINGLE: &[&str] = &[
+    "bubble",
+    "flame",
+    "soul_fire_flame",
+    "lava",
+    "critical_hit",
+    "enchanted_hit",
+    "damage",
+    "heart",
+    "angry",
+    "note",
+    "drip_hang",
+    "drip_fall",
+    "drip_land",
 ];
-const PARTICLES_SINGLE: &[&str] =
-    &["bubble", "flame", "soul_fire_flame", "lava", "critical_hit", "enchanted_hit", "damage", "heart", "angry", "note", "drip_hang", "drip_fall", "drip_land"];
 
 /// Noms complets (avec dossier) de toutes les textures produites par ce module.
 pub fn names() -> Vec<String> {
-    let mut v: Vec<String> = ["sun", "moon_phases", "clouds", "rain", "snow", "end_sky"].iter().map(|n| format!("environment/{n}")).collect();
+    let mut v: Vec<String> =
+        ["sun", "moon_phases", "clouds", "rain", "snow", "end_sky"].iter().map(|n| format!("environment/{n}")).collect();
     for n in ["underwater", "vignette", "shadow", "pumpkinblur", "enchanted_item_glint", "white"] {
         v.push(format!("misc/{n}"));
     }

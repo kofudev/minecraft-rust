@@ -145,10 +145,9 @@ pub fn block_layer(n: &str) -> RenderLayer {
 pub fn block_offset(n: &str) -> OffsetType {
     match n {
         "grass" | "fern" => OffsetType::XYZ,
-        "dandelion" | "poppy" | "blue_orchid" | "allium" | "azure_bluet" | "red_tulip" | "orange_tulip" | "white_tulip"
-        | "pink_tulip" | "oxeye_daisy" | "cornflower" | "wither_rose" | "lily_of_the_valley" | "sunflower" | "lilac"
-        | "rose_bush" | "peony" | "tall_grass" | "large_fern" | "bamboo" | "bamboo_sapling" | "crimson_roots" | "warped_roots"
-        | "nether_sprouts" => OffsetType::XZ,
+        "dandelion" | "poppy" | "blue_orchid" | "allium" | "azure_bluet" | "red_tulip" | "orange_tulip" | "white_tulip" | "pink_tulip"
+        | "oxeye_daisy" | "cornflower" | "wither_rose" | "lily_of_the_valley" | "sunflower" | "lilac" | "rose_bush" | "peony"
+        | "tall_grass" | "large_fern" | "bamboo" | "bamboo_sapling" | "crimson_roots" | "warped_roots" | "nether_sprouts" => OffsetType::XZ,
         _ => OffsetType::None,
     }
 }

@@ -15,7 +15,9 @@ fn all_atlas_names() -> Vec<String> {
     for i in reg.items.iter().flatten() {
         names.push(format!("item/{}", i.name));
     }
-    for n in ["bow_pulling_0", "bow_pulling_1", "bow_pulling_2", "leather_helmet_overlay", "potion_overlay", "spawn_egg", "spawn_egg_overlay"] {
+    for n in
+        ["bow_pulling_0", "bow_pulling_1", "bow_pulling_2", "leather_helmet_overlay", "potion_overlay", "spawn_egg", "spawn_egg_overlay"]
+    {
         names.push(format!("item/{n}"));
     }
     names.extend((0..32).map(|i| format!("item/compass_{i:02}")));

@@ -44,8 +44,8 @@ pub fn outline(state: BlockStateId) -> Option<Vec<Aabb>> {
         "crimson_fungus" | "warped_fungus" => vec![px(4.0, 0.0, 4.0, 12.0, 9.0, 12.0)],
         "bamboo_sapling" => vec![px(4.0, 0.0, 4.0, 12.0, 12.0, 12.0)],
         n if n.ends_with("_sapling") => vec![px(2.0, 0.0, 2.0, 14.0, 12.0, 14.0)],
-        "sunflower" | "lilac" | "rose_bush" | "peony" | "tall_grass" | "large_fern" | "cobweb" | "barrier" | "scaffolding" | "soul_sand"
-        | "honey_block" | "kelp_plant" => full(),
+        "sunflower" | "lilac" | "rose_bush" | "peony" | "tall_grass" | "large_fern" | "cobweb" | "barrier" | "scaffolding"
+        | "soul_sand" | "honey_block" | "kelp_plant" => full(),
         "kelp" => vec![px(0.0, 0.0, 0.0, 16.0, 9.0, 16.0)],
         "weeping_vines" => vec![px(4.0, 9.0, 4.0, 12.0, 16.0, 12.0)],
         "twisting_vines" => vec![px(4.0, 0.0, 4.0, 12.0, 15.0, 12.0)],

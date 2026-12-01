@@ -184,8 +184,7 @@ fn tiles(r: &mut Rng, base: C, n: i32) -> RgbaImage {
     let s = 16 / n;
     for ty in 0..n {
         for tx in 0..n {
-            let off = if ty % 2 == 1 && n == 2 { 0 } else { 0 };
-            img.bevel(tx * s + off, ty * s, s, s, shade(base, 1.14), shade(base, 0.66), 1);
+            img.bevel(tx * s, ty * s, s, s, shade(base, 1.14), shade(base, 0.66), 1);
         }
     }
     img
@@ -406,7 +405,13 @@ fn gravel(r: &mut Rng) -> RgbaImage {
         for x in 0..16u32 {
             let k = (y * 16 + x) as usize;
             let c = tones[v.cell[k]];
-            let c = if v.edge[k] < 0.8 { shade(c, 0.7) } else if v.dist[k] < 1.0 { shade(c, 1.1) } else { c };
+            let c = if v.edge[k] < 0.8 {
+                shade(c, 0.7)
+            } else if v.dist[k] < 1.0 {
+                shade(c, 1.1)
+            } else {
+                c
+            };
             img.put(x as i32, y as i32, c);
         }
     }
@@ -645,7 +650,13 @@ fn blades(r: &mut Rng, base: C, n: i32, hmin: i32, hmax: i32, from_top: bool) ->
         for k in 0..h {
             let x = x0 + (lean * k) / 6;
             let y = if from_top { k } else { 15 - k };
-            let i = if k < 2 { 0 } else if k > h - 3 { 3 } else { r.range(1, 3) as usize };
+            let i = if k < 2 {
+                0
+            } else if k > h - 3 {
+                3
+            } else {
+                r.range(1, 3) as usize
+            };
             img.put(x, y, pal[i]);
         }
     }
@@ -716,7 +727,17 @@ fn flower(r: &mut Rng, name: &str) -> RgbaImage {
                 let a = r.f() * std::f32::consts::TAU;
                 let d = r.f().sqrt() * 3.4;
                 let (x, y) = ((8.0 + a.cos() * d) as i32, (4.5 + a.sin() * d) as i32);
-                img.put(x, y, if r.chance(0.35) { pl } else if r.chance(0.3) { pd } else { petal });
+                img.put(
+                    x,
+                    y,
+                    if r.chance(0.35) {
+                        pl
+                    } else if r.chance(0.3) {
+                        pd
+                    } else {
+                        petal
+                    },
+                );
             }
         }
         "lily_of_the_valley" => {
@@ -780,7 +801,13 @@ fn sapling(r: &mut Rng, w: &Wood) -> RgbaImage {
         let d = r.f().sqrt() * 5.0;
         let (x, y) = ((7.5 + a.cos() * d * 1.1) as i32, (6.0 + a.sin() * d * 0.9) as i32);
         if y < 11 {
-            let i = if y < 4 { 3 } else if y > 8 { 0 } else { r.range(1, 3) as usize };
+            let i = if y < 4 {
+                3
+            } else if y > 8 {
+                0
+            } else {
+                r.range(1, 3) as usize
+            };
             img.put(x, y, pal[i]);
         }
     }
@@ -1175,7 +1202,13 @@ fn cactus_side(r: &mut Rng) -> RgbaImage {
     let pal = ramp(base, 4, 0.7, 1.15);
     for x in 1..15 {
         for y in 0..16 {
-            let i = if x == 1 || x == 14 { 0 } else if x % 4 == 2 { 3 } else { r.range(1, 3) as usize };
+            let i = if x == 1 || x == 14 {
+                0
+            } else if x % 4 == 2 {
+                3
+            } else {
+                r.range(1, 3) as usize
+            };
             img.put(x, y, pal[i]);
         }
     }
@@ -1194,7 +1227,13 @@ fn bamboo_stalk(r: &mut Rng) -> RgbaImage {
     let pal = ramp(base, 4, 0.7, 1.2);
     for y in 0..16 {
         for x in 0..16 {
-            let i = if x % 3 == 0 { 3 } else if x % 3 == 2 { 0 } else { r.range(1, 3) as usize };
+            let i = if x % 3 == 0 {
+                3
+            } else if x % 3 == 2 {
+                0
+            } else {
+                r.range(1, 3) as usize
+            };
             img.put(x, y, pal[i]);
         }
     }
@@ -1346,7 +1385,13 @@ fn pumpkin_side(r: &mut Rng) -> RgbaImage {
     let pal = ramp(base, 4, 0.7, 1.15);
     for x in 0..16 {
         for y in 0..16 {
-            let i = if x % 4 == 0 { 0 } else if x % 4 == 2 { 3 } else { r.range(1, 3) as usize };
+            let i = if x % 4 == 0 {
+                0
+            } else if x % 4 == 2 {
+                3
+            } else {
+                r.range(1, 3) as usize
+            };
             img.put(x, y, pal[i]);
         }
     }
@@ -1457,7 +1502,8 @@ fn fluid_frames(r: &mut Rng, size: u32, frames: u32, pal: &[C], flow: bool) -> V
                 for x in 0..size {
                     let (xf, yf) = (x as f32, y as f32);
                     let v = if flow {
-                        scroll_sample(&f1, xf, yf - t * s) * 0.7 + scroll_sample(&f2, xf + 0.5 * (t * std::f32::consts::TAU).sin(), yf - t * s) * 0.3
+                        scroll_sample(&f1, xf, yf - t * s) * 0.7
+                            + scroll_sample(&f2, xf + 0.5 * (t * std::f32::consts::TAU).sin(), yf - t * s) * 0.3
                     } else {
                         scroll_sample(&f1, xf + t * s, yf + t * s * 0.5) * 0.55 + scroll_sample(&f2, xf - t * s, yf + t * s) * 0.45
                     };
@@ -1544,7 +1590,9 @@ fn animated(name: &str, r: &mut Rng) -> Option<Tex> {
             Tex { img: vstrip(&fluid_frames(r, 16, 20, &lava_pal, false)), mcmeta: Some(anim_meta(2, Some(&seq), false)) }
         }
         "lava_flow" => Tex { img: vstrip(&fluid_frames(r, 32, 16, &lava_pal, true)), mcmeta: Some(anim_meta(3, None, false)) },
-        "fire_0" | "fire_1" | "campfire_fire" => Tex { img: vstrip(&fire_frames(r, 32, &fire_pal)), mcmeta: Some(anim_meta(1, None, false)) },
+        "fire_0" | "fire_1" | "campfire_fire" => {
+            Tex { img: vstrip(&fire_frames(r, 32, &fire_pal)), mcmeta: Some(anim_meta(1, None, false)) }
+        }
         "soul_fire_0" | "soul_fire_1" | "soul_campfire_fire" => {
             Tex { img: vstrip(&fire_frames(r, 32, &soul_pal)), mcmeta: Some(anim_meta(1, None, false)) }
         }
@@ -1779,7 +1827,10 @@ fn special(name: &str, r: &mut Rng) -> Option<RgbaImage> {
             i
         }
         "chiseled_polished_blackstone" => chiseled(r, mat("blackstone")),
-        "gilded_blackstone" => { let b = stone(&mut r.fork(1), mat("blackstone")); ore(r, b, rgb(0xF0B830), 5) },
+        "gilded_blackstone" => {
+            let b = stone(&mut r.fork(1), mat("blackstone"));
+            ore(r, b, rgb(0xF0B830), 5)
+        }
         "end_stone" => {
             let mut i = speckled(r, mat("end_stone"), rgb(0xB8BC80), 0.22);
             for _ in 0..5 {
@@ -2497,7 +2548,8 @@ fn special(name: &str, r: &mut Rng) -> Option<RgbaImage> {
         "cake_top" | "cake_side" | "cake_bottom" | "cake_inner" => {
             let cream = rgb(0xF4F0E8);
             let sponge = rgb(0xC88A4A);
-            let mut i = if name.ends_with("top") { noise_tex(r, 16, 16, cream, 0.94, 1.03, 3) } else { noise_tex(r, 16, 16, sponge, 0.85, 1.1, 4) };
+            let mut i =
+                if name.ends_with("top") { noise_tex(r, 16, 16, cream, 0.94, 1.03, 3) } else { noise_tex(r, 16, 16, sponge, 0.85, 1.1, 4) };
             if name.ends_with("top") {
                 for _ in 0..5 {
                     i.put(r.range(2, 14), r.range(2, 14), rgb(0xD02020));
@@ -2642,8 +2694,14 @@ fn special(name: &str, r: &mut Rng) -> Option<RgbaImage> {
             }
             i
         }
-        "quartz_ore" | "nether_quartz_ore" => { let b = stone(&mut r.fork(1), mat("netherrack")); ore(r, b, mat("quartz"), 5) },
-        "nether_gold_ore" => { let b = stone(&mut r.fork(1), mat("netherrack")); ore(r, b, rgb(0xFCE14B), 6) },
+        "quartz_ore" | "nether_quartz_ore" => {
+            let b = stone(&mut r.fork(1), mat("netherrack"));
+            ore(r, b, mat("quartz"), 5)
+        }
+        "nether_gold_ore" => {
+            let b = stone(&mut r.fork(1), mat("netherrack"));
+            ore(r, b, rgb(0xFCE14B), 6)
+        }
         "water_overlay" => {
             let mut i = noise_tex(r, 16, 16, gray(200), 0.85, 1.1, 4);
             map_px(&mut i, |_, _, c| alpha(c, 170));
@@ -3050,7 +3108,16 @@ fn generic(name: &str, r: &mut Rng) -> RgbaImage {
 pub fn known_names() -> Vec<String> {
     let mut v: Vec<String> = KNOWN.iter().map(|s| s.to_string()).collect();
     for d in palette::DYES {
-        for s in ["wool", "concrete", "concrete_powder", "terracotta", "glazed_terracotta", "stained_glass", "stained_glass_pane_top", "shulker_box"] {
+        for s in [
+            "wool",
+            "concrete",
+            "concrete_powder",
+            "terracotta",
+            "glazed_terracotta",
+            "stained_glass",
+            "stained_glass_pane_top",
+            "shulker_box",
+        ] {
             v.push(format!("{d}_{s}"));
         }
     }

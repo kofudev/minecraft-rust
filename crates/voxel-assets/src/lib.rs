@@ -14,6 +14,13 @@ pub mod fallback;
 pub mod font;
 pub mod import;
 pub mod model;
+pub mod model_bake;
+pub mod model_builtin;
+pub mod model_def;
+pub mod model_item;
+pub mod model_shape;
+mod model_tests;
+pub mod render_layer;
 pub mod sound;
 pub mod texgen;
 

@@ -91,6 +91,7 @@ fn eyes(img: &mut RgbaImage, fx: i32, fy: i32, w: i32, row: i32, white: C, pupil
 }
 
 /// Joueur / zombie (modèle humanoïde 64x64).
+#[allow(clippy::too_many_arguments)]
 fn humanoid(r: &mut Rng, skin: C, hair: C, shirt: C, pants: C, shoes: C, slim: bool, overlay: bool) -> RgbaImage {
     let mut img = new_img(64, 64);
     let aw = if slim { 3 } else { 4 };
@@ -277,7 +278,8 @@ pub fn generate(name: &str) -> RgbaImage {
             let mut img = new_img(64, 32);
             let brown = rgb(0x4A3426);
             let white = rgb(0xE4E0D8);
-            let patch = |r: &mut Rng, x: i32, y: i32| if ((x / 3 + y / 4) * 7 + (x * y) % 5) % 6 == 0 || r.chance(0.04) { white } else { brown };
+            let patch =
+                |r: &mut Rng, x: i32, y: i32| if ((x / 3 + y / 4) * 7 + (x * y) % 5) % 6 == 0 || r.chance(0.04) { white } else { brown };
             paint_box(&mut img, 0, 0, 8, 8, 6, |_, x, y| shade(patch(r, x, y), 0.95 + r.f() * 0.1));
             let (fx, fy) = front(0, 0, 6);
             img.rect(fx + 2, fy + 5, 4, 3, rgb(0xB89A8A));
@@ -391,7 +393,17 @@ mod tests {
         for n in ["steve", "alex", "zombie/zombie", "villager/villager", "chest/normal", "experience_orb"] {
             assert_eq!(sz(n), (64, 64), "{n}");
         }
-        for n in ["pig/pig", "cow/cow", "sheep/sheep", "sheep/sheep_fur", "chicken", "skeleton/skeleton", "creeper/creeper", "spider/spider", "enderman/enderman"] {
+        for n in [
+            "pig/pig",
+            "cow/cow",
+            "sheep/sheep",
+            "sheep/sheep_fur",
+            "chicken",
+            "skeleton/skeleton",
+            "creeper/creeper",
+            "spider/spider",
+            "enderman/enderman",
+        ] {
             assert_eq!(sz(n), (64, 32), "{n}");
         }
     }

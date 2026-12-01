@@ -208,8 +208,10 @@ fn button(img: &mut RgbaImage, y: i32, body: C, light: C, dark: C, outline: C, s
 
 // ---------------------------------------------------------------- icons
 
-const HEART_OUT: [&str; 9] = [".kkk.kkk.", "k...k...k", "k.......k", "k.......k", ".k.....k.", "..k...k..", "...k.k...", "....k....", "........."];
-const HEART_IN: [&str; 9] = [".........", ".fhf.fff.", ".hfffffd.", ".fffffff.", "..fffffd.", "...fffd..", "....fd...", ".........", "........."];
+const HEART_OUT: [&str; 9] =
+    [".kkk.kkk.", "k...k...k", "k.......k", "k.......k", ".k.....k.", "..k...k..", "...k.k...", "....k....", "........."];
+const HEART_IN: [&str; 9] =
+    [".........", ".fhf.fff.", ".hfffffd.", ".fffffff.", "..fffffd.", "...fffd..", "....fd...", ".........", "........."];
 
 fn sprite9(img: &mut RgbaImage, x: i32, y: i32, rows: &[&str], pal: &dyn Fn(char, i32) -> Option<C>) {
     for (j, row) in rows.iter().enumerate() {
@@ -280,7 +282,8 @@ fn icons() -> RgbaImage {
     heart_fill(&mut img, 88, 9, rgb(0xD8A040), false, false);
     heart_fill(&mut img, 97, 9, rgb(0xD8A040), true, false);
     // Armure : vide (16,9), demi (25,9), pleine (34,9).
-    const ARMOR: [&str; 9] = [".kk...kk.", "kffkkkffk", "kfffffffk", ".kfffffk.", ".kfffffk.", ".kfffffk.", ".kfffffk.", "..kkkkk..", "........."];
+    const ARMOR: [&str; 9] =
+        [".kk...kk.", "kffkkkffk", "kfffffffk", ".kfffffk.", ".kfffffk.", ".kfffffk.", ".kfffffk.", "..kkkkk..", "........."];
     let steel = rgb(0xD8DCE0);
     for (x, mode) in [(16, 0), (25, 1), (34, 2)] {
         sprite9(&mut img, x, 9, &ARMOR, &|ch, i| match ch {
@@ -291,7 +294,8 @@ fn icons() -> RgbaImage {
         });
     }
     // Air : bulle (16,18), bulle éclatée (25,18).
-    const BUBBLE: [&str; 9] = ["..kkkk...", ".kwbbbk..", "kwbbbbbk.", "kbbbbbbk.", "kbbbbbbk.", "kbbbbbbk.", ".kbbbbk..", "..kkkk...", "........."];
+    const BUBBLE: [&str; 9] =
+        ["..kkkk...", ".kwbbbk..", "kwbbbbbk.", "kbbbbbbk.", "kbbbbbbk.", "kbbbbbbk.", ".kbbbbk..", "..kkkk...", "........."];
     sprite9(&mut img, 16, 18, &BUBBLE, &|ch, _| match ch {
         'k' => Some(rgb(0x1E4A9A)),
         'w' => Some(WHITE),
@@ -303,7 +307,8 @@ fn icons() -> RgbaImage {
     }
     // Faim : contenant (16,27), contenant « effet faim » (133,27), plein (52,27), demi (61,27),
     // plein faim (88,27), demi faim (97,27).
-    const FOOD: [&str; 9] = ["....kkk..", "...kfffk.", "..kfffffk", "..kfffffk", ".kkfffffk", "kwkkfffk.", "kwwkkkk..", ".kk......", "........."];
+    const FOOD: [&str; 9] =
+        ["....kkk..", "...kfffk.", "..kfffffk", "..kfffffk", ".kkfffffk", "kwkkfffk.", "kwwkkkk..", ".kk......", "........."];
     let meat = rgb(0xB8642A);
     let rotten = rgb(0x6E8A2A);
     for (x, fill, half, cont) in [

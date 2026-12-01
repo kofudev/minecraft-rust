@@ -109,7 +109,11 @@ pub enum Cond {
     Any(Vec<Cond>),
     All(Vec<Cond>),
     /// `prop: "a|b"` ou `prop: "!a|b"`.
-    Prop { name: String, values: Vec<String>, negate: bool },
+    Prop {
+        name: String,
+        values: Vec<String>,
+        negate: bool,
+    },
 }
 
 impl Cond {
@@ -358,7 +362,9 @@ pub fn parse_variant_key(key: &str) -> Result<Vec<(String, String)>, String> {
     }
     key.split(',')
         .filter(|s| !s.is_empty())
-        .map(|kv| kv.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).ok_or_else(|| format!("clé invalide '{kv}'")))
+        .map(|kv| {
+            kv.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).ok_or_else(|| format!("clé invalide '{kv}'"))
+        })
         .collect()
 }
 
@@ -416,12 +422,12 @@ mod tests {
     #[test]
     fn rejects_invalid_model_data() {
         assert!(parse_model("{").is_err());
-        assert!(parse_model(r#"{"elements":[{"from":[0,0,0],"to":[48,1,1],"faces":{"up":{"texture":"#a"}}}]}"#).is_err());
+        assert!(parse_model(r##"{"elements":[{"from":[0,0,0],"to":[48,1,1],"faces":{"up":{"texture":"#a"}}}]}"##).is_err());
         assert!(parse_model(
-            r#"{"elements":[{"from":[0,0,0],"to":[1,1,1],"rotation":{"origin":[0,0,0],"axis":"y","angle":30},"faces":{"up":{"texture":"#a"}}}]}"#
+            r##"{"elements":[{"from":[0,0,0],"to":[1,1,1],"rotation":{"origin":[0,0,0],"axis":"y","angle":30},"faces":{"up":{"texture":"#a"}}}]}"##
         )
         .is_err());
-        assert!(parse_model(r#"{"elements":[{"from":[0,0,0],"to":[1,1,1],"faces":{"up":{"texture":"#a","rotation":45}}}]}"#).is_err());
+        assert!(parse_model(r##"{"elements":[{"from":[0,0,0],"to":[1,1,1],"faces":{"up":{"texture":"#a","rotation":45}}}]}"##).is_err());
     }
 
     #[test]
@@ -446,8 +452,10 @@ mod tests {
 
     #[test]
     fn variants_keys_match_subset_of_properties() {
-        let bs = parse_blockstate(r#"{"variants":{"axis=x":{"model":"block/log","x":90,"y":90},"axis=y":{"model":"block/log"},"":{"model":"block/z"}}}"#)
-            .unwrap();
+        let bs = parse_blockstate(
+            r#"{"variants":{"axis=x":{"model":"block/log","x":90,"y":90},"axis=y":{"model":"block/log"},"":{"model":"block/z"}}}"#,
+        )
+        .unwrap();
         // Clés triées : "" puis axis=x puis axis=y ; la dernière correspondance l'emporte.
         let p = bs.parts_for(&[("axis", "x")]).unwrap();
         assert_eq!(p[0][0].model, "block/log");
