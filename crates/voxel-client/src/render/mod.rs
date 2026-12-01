@@ -10,6 +10,7 @@ pub mod chunks;
 pub mod env;
 pub mod gpu;
 pub mod mesher;
+pub mod overlay;
 pub mod sky;
 
 use crate::game::world::ClientWorld;
@@ -132,6 +133,8 @@ pub struct WorldRenderer {
     terrain: TerrainGpu,
     chunks: ChunkRenderer,
     sky: sky::SkyRenderer,
+    overlay: overlay::OverlayRenderer,
+    assets_ref: AssetsRef,
     tables: Arc<BlockTables>,
     fluids: FluidSprites,
     // État par tick (20 Hz) indépendant de la simulation.
@@ -148,6 +151,11 @@ pub struct WorldRenderer {
     clear: [f32; 3],
     stats: RenderStats,
     frame_start: Instant,
+    frames: u64,
+    /// Surcharges de test (`FERROCUBE_RENDER_TIME`, `FERROCUBE_RENDER_RAIN`) pour les captures.
+    debug_time: Option<u64>,
+    debug_rain: Option<f32>,
+    view_fluid: (bool, bool),
 }
 
 const LIGHTMAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -174,6 +182,7 @@ impl WorldRenderer {
         let ctx = Arc::new(MeshContext::new(tables.clone(), fluids.clone()));
         let chunks = ChunkRenderer::new(ctx, MeshOptions { smooth: settings.smooth_lighting, fancy: settings.fancy, nether: false });
         let sky = sky::SkyRenderer::new(gfx, &g, assets);
+        let overlay = overlay::OverlayRenderer::new(gfx, &g, assets);
         let now = Instant::now();
         WorldRenderer {
             g,
@@ -183,6 +192,8 @@ impl WorldRenderer {
             terrain,
             chunks,
             sky,
+            overlay,
+            assets_ref: AssetsRef::new(assets),
             tables,
             fluids,
             last_tick: now,
@@ -198,6 +209,10 @@ impl WorldRenderer {
             clear: [0.0; 3],
             stats: RenderStats::default(),
             frame_start: now,
+            frames: 0,
+            debug_time: std::env::var("FERROCUBE_RENDER_TIME").ok().and_then(|v| v.parse().ok()),
+            debug_rain: std::env::var("FERROCUBE_RENDER_RAIN").ok().and_then(|v| v.parse().ok()),
+            view_fluid: (false, false),
         }
     }
 
@@ -267,6 +282,8 @@ impl WorldRenderer {
         self.fluids = fluid_sprites(assets);
         self.chunks.set_context(Arc::new(MeshContext::new(self.tables.clone(), self.fluids.clone())));
         self.sky = sky::SkyRenderer::new(gfx, &self.g, assets);
+        self.overlay = overlay::OverlayRenderer::new(gfx, &self.g, assets);
+        self.assets_ref = AssetsRef::new(assets);
         self.chunks.mark_all(world);
     }
 
@@ -297,6 +314,22 @@ impl WorldRenderer {
         }
     }
 
+    /// Fluide à la position de la caméra (`ActiveRenderInfo.getFluidState`) : (eau, lave).
+    fn camera_fluid(&self, world: &ClientWorld, eye: DVec3) -> (bool, bool) {
+        use voxel_core::BlockGetter;
+        let p = BlockPos::from_vec(eye);
+        let f = self.tables.state(world.get(p)).fluid;
+        if f.kind == 0 {
+            return (false, false);
+        }
+        let above = self.tables.state(world.get(p.up())).fluid.kind == f.kind;
+        let h = if above { 1.0 } else { f.height() as f64 };
+        if eye.y >= p.y as f64 + h {
+            return (false, false);
+        }
+        (f.kind == 1, f.kind == 2)
+    }
+
     /// `ClientPlayerEntity.getWaterBrightness`.
     fn water_brightness(&self, in_water: bool) -> f32 {
         if !in_water {
@@ -314,6 +347,18 @@ impl WorldRenderer {
     /// Traite les évènements du monde (maillage asynchrone, envois GPU).
     pub fn prepare(&mut self, gfx: &Gfx, world: &mut ClientWorld, view: &RenderView) {
         self.frame_start = Instant::now();
+        if let Some(t) = self.debug_time {
+            world.day_time = t;
+        }
+        if let Some(r) = self.debug_rain {
+            world.rain = r;
+        }
+        let mut view = view.clone();
+        let (w, l) = self.camera_fluid(world, view.eye);
+        view.eye_in_water |= w;
+        view.eye_in_lava |= l;
+        let view = &view;
+        self.view_fluid = (view.eye_in_water, view.eye_in_lava);
         let now = Instant::now();
         self.tick_acc += now - self.last_tick;
         self.last_tick = now;
@@ -406,6 +451,7 @@ impl WorldRenderer {
             fog: fog_params,
             sky_color: [sky[0], sky[1], sky[2], 1.0],
             misc: [sky_end, (view.eye.y - 63.0) as f32, self.ticks as f32 / 20.0, 0.0],
+            viewport: [w as f32, h as f32, 1.0 / w.max(1) as f32, 1.0 / h.max(1) as f32],
         };
         gfx.queue.write_buffer(&self.g.globals_buffer, 0, bytemuck::bytes_of(&globals));
         // Lightmap (LightTexture) recalculée à chaque frame : jour/nuit sans remaillage.
@@ -417,8 +463,22 @@ impl WorldRenderer {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: Some(16) },
             wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
         );
+        let clouds = sky::CloudFrame {
+            eye: view.eye,
+            time: self.ticks as f64 + (self.tick_acc.as_secs_f64() / 0.05).min(1.0),
+            color: env::cloud_color(angle, world.rain, world.thunder),
+            fancy: s.fancy,
+            height: (dim == Dimension::Overworld && s.clouds).then_some(128.0),
+        };
+        self.sky.prepare_clouds(gfx, &clouds);
         self.sky.prepare(gfx, &sky::SkyFrame { dim, angle, rain: world.rain, moon_phase: env::moon_phase(world.day_time, dim) });
         self.chunks.cull(gfx, &cam, s.render_distance);
+        let mut breaking: Vec<(BlockPos, u8)> = world.break_progress.iter().map(|(p, (_, st))| (*p, *st)).collect();
+        if let Some(b) = view.breaking {
+            breaking.retain(|x| x.0 != b.0);
+            breaking.push(b);
+        }
+        self.overlay.prepare(gfx, &self.assets_ref.outlines, &self.tables, world, view.eye, view.target, &breaking);
         self.camera = Some(cam);
     }
 
@@ -450,12 +510,31 @@ impl WorldRenderer {
             pass.set_pipeline(&self.terrain.pipelines[layer]);
             self.chunks.draw_layer(&mut pass, layer);
         }
+        self.overlay.draw(&mut pass, &self.g.globals);
+        pass.set_bind_group(0, &self.g.globals, &[]);
+        pass.set_bind_group(1, &self.terrain.group, &[]);
         pass.set_pipeline(&self.terrain.pipelines[mesher::TRANSLUCENT]);
         self.chunks.draw_layer(&mut pass, mesher::TRANSLUCENT);
+        self.sky.draw_clouds(&mut pass, &self.g.globals);
         drop(pass);
         self.stats.terrain = self.chunks.stats;
         self.stats.animated_sprites = self.atlas.animated_count();
         self.stats.cpu_frame_ms = self.frame_start.elapsed().as_secs_f64() * 1000.0;
+        self.frames += 1;
+        if self.frames % 30 == 0 {
+            let t = &self.stats.terrain;
+            log::debug!(
+                "rendu : frame {} visibles {} construites {} en attente {} draw calls {} quads {} maillage moyen {:.2} ms cpu {:.1} ms",
+                self.frames,
+                t.visible_sections,
+                t.built_sections,
+                t.pending + t.in_flight,
+                t.draw_calls,
+                t.quads_drawn,
+                t.mesh_ms_avg,
+                self.stats.cpu_frame_ms
+            );
+        }
     }
 
     /// Statistiques pour l'écran F3 : (sections rendues, sections totales, tâches en attente).
@@ -467,6 +546,17 @@ impl WorldRenderer {
     /// Statistiques détaillées (draw calls, quads, temps de maillage moyen...).
     pub fn detailed_stats(&self) -> RenderStats {
         self.stats
+    }
+}
+
+/// Données d'assets gardées par le rendu (l'app ne passe `&Assets` qu'à la création).
+struct AssetsRef {
+    outlines: Vec<Vec<voxel_core::Aabb>>,
+}
+
+impl AssetsRef {
+    fn new(assets: &Assets) -> Self {
+        AssetsRef { outlines: assets.block_models.outlines.clone() }
     }
 }
 

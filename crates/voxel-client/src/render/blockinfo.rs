@@ -3,7 +3,7 @@
 //! Reprend les prédicats vanilla 1.16.5 utilisés par `BlockModelRenderer`, `Block.shouldSideBeRendered`
 //! et `FluidBlockRenderer` : opacité de rendu, occlusion de faces, luminosité AO, teintes `BlockColors`.
 use std::sync::Arc;
-use voxel_assets::{BakedModel, BlockModels, OffsetType, RenderLayer};
+use voxel_assets::{BakedModel, BlockModels, RenderLayer};
 use voxel_core::registry::flags as rflags;
 use voxel_core::{registry, BlockPos, BlockStateId, Direction};
 
@@ -84,8 +84,8 @@ impl StateRender {
 /// Modèles cuits par état (copie partagée de `BlockModels::per_state`) + tables de rendu.
 pub struct BlockTables {
     pub states: Vec<StateRender>,
-    pub models: Vec<Vec<(u32, Arc<BakedModel>)>>,
-    pub redstone: [u32; 16],
+    /// Copie (partagée par Arc) des modèles : `get` = tirage de variante vanilla exact.
+    pub models: BlockModels,
 }
 
 impl BlockTables {
@@ -184,6 +184,7 @@ impl BlockTables {
             });
         }
         let per_state: Vec<Vec<(u32, Arc<BakedModel>)>> = models.per_state.clone();
+        let copy = BlockModels { per_state: per_state.clone(), outlines: models.outlines.clone(), fluid: models.fluid.clone() };
         // Faces occultantes : cube opaque, ou faces pleines d'un modèle solide (dalles, escaliers...).
         for (s, st) in states.iter_mut().enumerate() {
             if st.has(flags::OPAQUE) {
@@ -199,7 +200,7 @@ impl BlockTables {
             }
             st.occludes = full_faces(&m.1);
         }
-        BlockTables { states, models: per_state, redstone: registry().redstone_tints }
+        BlockTables { states, models: copy }
     }
 
     #[inline]
@@ -207,22 +208,10 @@ impl BlockTables {
         &self.states[(s as usize).min(self.states.len() - 1)]
     }
 
-    /// Variante de modèle pour une position (même règle que `BlockModels::get`).
+    /// Variante de modèle pour une position (`BlockModels::get`, tirage vanilla).
     #[inline]
     pub fn model(&self, state: BlockStateId, pos: BlockPos) -> &BakedModel {
-        let vars = &self.models[(state as usize).min(self.models.len() - 1)];
-        if vars.len() == 1 {
-            return &vars[0].1;
-        }
-        let total: u32 = vars.iter().map(|v| v.0).sum::<u32>().max(1);
-        let mut r = (pos.hash_seed().unsigned_abs() % total as u64) as u32;
-        for (w, m) in vars {
-            if r < *w {
-                return m;
-            }
-            r -= w;
-        }
-        &vars[0].1
+        self.models.get(state, pos)
     }
 }
 
@@ -281,20 +270,6 @@ fn tangent_axes(axis: usize) -> (usize, usize) {
         1 => (0, 2),
         _ => (0, 1),
     }
-}
-
-/// `AbstractBlock.getOffset` 1.16.5 : `getCoordinateRandom(x, 0, z)` (multiplication entière 32 bits).
-pub fn block_offset(kind: OffsetType, x: i32, z: i32) -> [f32; 3] {
-    if kind == OffsetType::None {
-        return [0.0; 3];
-    }
-    let mut l = (x.wrapping_mul(3129871) as i64) ^ (z as i64).wrapping_mul(116129781);
-    l = l.wrapping_mul(l).wrapping_mul(42317861).wrapping_add(l.wrapping_mul(11));
-    l >>= 16;
-    let fx = ((l & 15) as f32 / 15.0 - 0.5) * 0.5;
-    let fy = if kind == OffsetType::XYZ { ((l >> 4 & 15) as f32 / 15.0 - 1.0) * 0.2 } else { 0.0 };
-    let fz = ((l >> 8 & 15) as f32 / 15.0 - 0.5) * 0.5;
-    [fx, fy, fz]
 }
 
 /// Ombrage directionnel `ClientWorld.getShade` (Nether : lumière ambiante constante).

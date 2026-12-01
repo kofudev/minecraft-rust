@@ -321,13 +321,6 @@ impl<'a> Window<'a> {
     pub fn is_empty(&self) -> bool {
         self.layout.is_empty()
     }
-    fn grid_dims(&self) -> Option<(usize, usize)> {
-        match self.ty {
-            WindowType::Player => Some((2, 2)),
-            WindowType::Crafting => Some((3, 3)),
-            _ => None,
-        }
-    }
     fn refresh(&mut self) {
         self.result = match self.ty {
             WindowType::Player => crafting::craft_result(&self.inv.craft, 2, 2),

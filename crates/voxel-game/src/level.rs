@@ -82,6 +82,8 @@ pub struct Level {
     depth: u32,
     /// Objets d'XP à faire apparaître (position, valeur).
     pub xp_drops: Vec<(DVec3, u32)>,
+    /// Positions des joueurs présents (mise à jour par le serveur avant `tick`).
+    pub player_positions: Vec<(EntityId, DVec3)>,
 }
 
 impl Level {
@@ -105,6 +107,7 @@ impl Level {
             raining: false,
             depth: 0,
             xp_drops: Vec::new(),
+            player_positions: Vec::new(),
         }
     }
 

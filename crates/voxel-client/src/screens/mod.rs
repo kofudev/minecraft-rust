@@ -37,6 +37,8 @@ pub struct Cx<'a> {
     pub lan_available: bool,
     pub lan_port: Option<u16>,
     pub ticks: u64,
+    /// Touche Maj maintenue (clics de conteneur).
+    pub shift: bool,
     /// Le fond panoramique (monde rendu hors écran) est prêt.
     pub panorama: bool,
 }

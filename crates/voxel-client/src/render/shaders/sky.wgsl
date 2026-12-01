@@ -90,3 +90,42 @@ fn vs_object(v: OIn) -> OOut {
 fn fs_object(i: OOut) -> @location(0) vec4<f32> {
     return textureSample(tex, tex_sampler, i.uv) * i.color;
 }
+
+// Nuages (renderClouds 1.16.5) : texture environment/clouds en répétition, test alpha 0.1,
+// brouillard du terrain. Rendu « fancy » en deux passes (profondeur puis couleur).
+fn cloud_fog(c: vec3<f32>, dist: f32) -> vec3<f32> {
+    var f: f32;
+    if (g.fog.z > 0.5) {
+        let d = g.fog.w * dist;
+        f = 1.0 - exp(-d * d);
+    } else {
+        f = clamp((dist - g.fog.x) / max(g.fog.y - g.fog.x, 0.0001), 0.0, 1.0);
+    }
+    return mix(c, g.fog_color.rgb, f);
+}
+
+struct CloudOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) dist: f32,
+};
+
+@vertex
+fn vs_cloud(v: OIn) -> CloudOut {
+    var o: CloudOut;
+    o.clip = g.view_proj * vec4<f32>(v.pos, 1.0);
+    o.uv = v.uv;
+    o.color = v.color;
+    o.dist = length(v.pos);
+    return o;
+}
+
+@fragment
+fn fs_cloud(i: CloudOut) -> @location(0) vec4<f32> {
+    let c = textureSample(tex, tex_sampler, i.uv) * i.color;
+    if (c.a <= 0.1) {
+        discard;
+    }
+    return vec4<f32>(cloud_fog(c.rgb, i.dist), c.a);
+}

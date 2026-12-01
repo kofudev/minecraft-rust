@@ -1,5 +1,6 @@
 //! Interface 2D (écrans, HUD, inventaires) dessinée aux coordonnées UV vanilla.
 pub mod draw;
+pub mod hud;
 pub mod item;
 pub mod logo;
 pub mod text;

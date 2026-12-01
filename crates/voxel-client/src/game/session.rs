@@ -79,6 +79,8 @@ pub struct Session {
     pub window: Option<Window>,
     pub chat: VecDeque<ChatLine>,
     pub sent_history: Vec<String>,
+    /// Défilement du tchat ouvert (lignes).
+    pub chat_scroll: i32,
     pub action_bar: Option<(String, i32)>,
     pub title: Option<TitleState>,
     pub players: BTreeMap<EntityId, (String, GameMode)>,
@@ -121,6 +123,7 @@ impl Session {
             window: None,
             chat: VecDeque::new(),
             sent_history: Vec::new(),
+            chat_scroll: 0,
             action_bar: None,
             title: None,
             players: BTreeMap::new(),

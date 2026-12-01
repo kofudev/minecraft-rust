@@ -96,7 +96,7 @@ impl ChunkRenderer {
             jobs,
             results,
             _workers: workers,
-            max_in_flight: n * 3,
+            max_in_flight: n * 16,
             sections: FxHashMap::default(),
             versions: FxHashMap::default(),
             pending: FxHashSet::default(),
@@ -217,7 +217,12 @@ impl ChunkRenderer {
                     continue;
                 }
                 let c = s.chunk();
-                if !world.chunks.contains_key(&c) {
+                let Some(chunk) = world.chunks.get(&c) else {
+                    drop.push(s);
+                    continue;
+                };
+                if chunk.sections[s.y as usize].as_ref().map(|x| x.is_empty()).unwrap_or(true) {
+                    // Section vide : aucun maillage (ses voisines maillent leurs propres faces).
                     drop.push(s);
                     continue;
                 }
@@ -229,6 +234,7 @@ impl ChunkRenderer {
             }
             for s in drop {
                 self.pending.remove(&s);
+                self.sections.remove(&s);
             }
             if cands.len() > free {
                 cands.select_nth_unstable_by_key(free - 1, |c| c.0);

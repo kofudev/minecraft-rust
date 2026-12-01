@@ -2518,6 +2518,7 @@ dependencies = [
  "glam",
  "image",
  "log",
+ "lz4_flex",
  "parking_lot",
  "pollster",
  "rayon",

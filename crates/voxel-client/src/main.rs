@@ -4,11 +4,14 @@
 mod app;
 mod args;
 mod audio;
+mod bridge;
 mod game;
 mod gfx;
 mod gui;
+mod input;
 mod paths;
 mod render;
+mod screens;
 mod settings;
 
 fn main() {

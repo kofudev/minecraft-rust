@@ -202,9 +202,10 @@ pub fn tick_entities(level: &mut Level) {
 }
 
 fn tick_item(level: &mut Level, e: &mut Entity) {
-    let EntityData::Item { pickup_delay, age, .. } = &mut e.data else { return };
-    if *pickup_delay > 0 && *pickup_delay != INFINITE_PICKUP_DELAY {
-        *pickup_delay -= 1;
+    if let EntityData::Item { pickup_delay, .. } = &mut e.data {
+        if *pickup_delay > 0 && *pickup_delay != INFINITE_PICKUP_DELAY {
+            *pickup_delay -= 1;
+        }
     }
     let aabb = e.aabb();
     if in_fluid(level, &aabb, FluidKind::Water) {
@@ -241,9 +242,11 @@ fn tick_item(level: &mut Level, e: &mut Entity) {
             e.vel.y *= -0.5;
         }
     }
-    *age += 1;
-    if *age >= ITEM_LIFETIME {
-        e.removed = true;
+    if let EntityData::Item { age, .. } = &mut e.data {
+        *age += 1;
+        if *age >= ITEM_LIFETIME {
+            e.removed = true;
+        }
     }
 }
 
@@ -354,7 +357,6 @@ fn drop_falling_item(level: &mut Level, e: &Entity, state: BlockStateId) {
 }
 
 fn tick_orb(level: &mut Level, e: &mut Entity) {
-    let EntityData::XpOrb { age, .. } = &mut e.data else { return };
     e.vel.y -= 0.03;
     // Attraction vers le joueur le plus proche (8 blocs).
     let target = level
@@ -382,9 +384,11 @@ fn tick_orb(level: &mut Level, e: &mut Entity) {
     if e.on_ground {
         e.vel.y *= -0.9;
     }
-    *age += 1;
-    if *age >= 6000 {
-        e.removed = true;
+    if let EntityData::XpOrb { age, .. } = &mut e.data {
+        *age += 1;
+        if *age >= 6000 {
+            e.removed = true;
+        }
     }
 }
 

@@ -154,8 +154,9 @@ pub fn dig_speed(held: &ItemStack, state: BlockStateId, ctx: &DigContext) -> f32
 /// Progression de casse par tick (`AbstractBlock.getPlayerRelativeBlockHardness`).
 /// >= 1 : instantané. 0 : incassable. Le bloc casse quand la somme atteint 1.
 pub fn break_progress_per_tick(held: &ItemStack, state: BlockStateId, ctx: &DigContext) -> f32 {
-    let hardness = registry().block_of(state).hardness;
-    if hardness < 0.0 {
+    let b = registry().block_of(state);
+    let hardness = b.hardness;
+    if hardness < 0.0 || !b.diggable {
         return 0.0;
     }
     if hardness == 0.0 {

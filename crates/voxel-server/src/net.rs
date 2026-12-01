@@ -1,0 +1,337 @@
+//! Connexions : liens mémoire (solo) et TCP (LAN / dédié), handshake, limites.
+use crate::storage::valid_username;
+use crossbeam_channel::{bounded, unbounded, Receiver, Sender, TrySendError};
+use std::io::{BufWriter, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use voxel_core::registry;
+use voxel_net::{read_frame, write_frame, FrameError, C2S, PROTOCOL_VERSION, S2C};
+
+/// Délai sans aucun message avant déconnexion (keepalive vanilla : 30 s).
+pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Délai pour recevoir le `Hello`.
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Messages client par seconde au-delà desquels la connexion est coupée.
+pub const MAX_PACKETS_PER_SECOND: u32 = 500;
+/// File d'envoi bornée vers un pair distant (au-delà : pair trop lent, déconnecté).
+pub const SEND_QUEUE: usize = 16384;
+/// File de réception bornée (contre-pression TCP).
+pub const RECV_QUEUE: usize = 1024;
+/// Distance de vue maximale acceptée.
+pub const MAX_VIEW_DISTANCE: u8 = 32;
+
+/// Extrémité client d'une connexion (solo ou TCP) : `tx` envoie au serveur, `rx` reçoit.
+/// Le premier message reçu est `S2C::Login` (ou `S2C::Disconnect`). Les `KeepAlive` TCP sont
+/// gérés automatiquement. Fermer : envoyer `C2S::Disconnect` puis abandonner le lien.
+pub struct ClientLink {
+    pub tx: Sender<C2S>,
+    pub rx: Receiver<S2C>,
+    _guard: Option<Arc<StreamGuard>>,
+}
+
+impl ClientLink {
+    pub(crate) fn local(tx: Sender<C2S>, rx: Receiver<S2C>) -> Self {
+        Self { tx, rx, _guard: None }
+    }
+}
+
+/// Ferme le socket quand le dernier propriétaire disparaît.
+pub(crate) struct StreamGuard(TcpStream);
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Both);
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    #[error("connexion impossible : {0}")]
+    Io(#[from] std::io::Error),
+    #[error("refusé par le serveur : {0}")]
+    Refused(String),
+    #[error("protocole : {0}")]
+    Protocol(String),
+}
+
+/// Extrémité serveur d'une connexion.
+pub(crate) struct Conn {
+    pub tx: Sender<S2C>,
+    pub rx: Receiver<C2S>,
+    pub remote: Option<SocketAddr>,
+    /// Raison de fermeture détectée par le lecteur (trame invalide, cadence...).
+    pub reason: Arc<Mutex<Option<String>>>,
+    pub stream: Option<Arc<StreamGuard>>,
+}
+
+impl Conn {
+    pub fn is_local(&self) -> bool {
+        self.remote.is_none()
+    }
+    /// Envoi non bloquant ; `false` si le pair est trop lent ou parti.
+    pub fn send(&self, m: S2C) -> bool {
+        match self.tx.try_send(m) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) => false,
+            Err(TrySendError::Disconnected(_)) => false,
+        }
+    }
+    pub fn close_reason(&self) -> Option<String> {
+        self.reason.lock().ok().and_then(|r| r.clone())
+    }
+}
+
+/// Connexion authentifiée en attente d'entrée en jeu.
+pub(crate) struct PendingLogin {
+    pub username: String,
+    pub view_distance: u8,
+    pub conn: Conn,
+}
+
+/// Lien mémoire pour le joueur local.
+pub(crate) fn local_pair() -> (ClientLink, Conn) {
+    let (c2s_tx, c2s_rx) = bounded(4096);
+    let (s2c_tx, s2c_rx) = unbounded();
+    (
+        ClientLink::local(c2s_tx, s2c_rx),
+        Conn { tx: s2c_tx, rx: c2s_rx, remote: None, reason: Arc::new(Mutex::new(None)), stream: None },
+    )
+}
+
+/// Valide un `Hello` ; renvoie (nom, distance de vue) ou la raison du refus.
+pub(crate) fn check_hello(msg: &C2S) -> Result<(String, u8), String> {
+    match msg {
+        C2S::Hello { protocol, registry_hash, username, view_distance } => {
+            if *protocol != PROTOCOL_VERSION {
+                return Err(format!("Version de protocole incompatible (serveur {PROTOCOL_VERSION}, client {protocol})"));
+            }
+            if *registry_hash != registry().hash() {
+                return Err("Données de jeu incompatibles (registry différent)".into());
+            }
+            if !valid_username(username) {
+                return Err("Nom invalide : 3 à 16 caractères parmi A-Z, a-z, 0-9 et _".into());
+            }
+            Ok((username.clone(), (*view_distance).clamp(2, MAX_VIEW_DISTANCE)))
+        }
+        _ => Err("Premier message attendu : Hello".into()),
+    }
+}
+
+/// Écoute TCP. Chaque connexion valide est transmise au serveur via `logins`.
+pub(crate) struct Listener {
+    pub addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Listener {
+    pub fn bind(addr: SocketAddr, logins: Sender<PendingLogin>) -> std::io::Result<Self> {
+        let l = TcpListener::bind(addr)?;
+        l.set_nonblocking(true)?;
+        let addr = l.local_addr()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let s = stop.clone();
+        let thread = std::thread::Builder::new().name("tcp-accept".into()).spawn(move || accept_loop(l, logins, s))?;
+        log::info!("Écoute TCP sur {addr}");
+        Ok(Self { addr, stop, thread: Some(thread) })
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn accept_loop(l: TcpListener, logins: Sender<PendingLogin>, stop: Arc<AtomicBool>) {
+    while !stop.load(Ordering::Relaxed) {
+        match l.accept() {
+            Ok((stream, addr)) => {
+                let tx = logins.clone();
+                let _ = std::thread::Builder::new().name(format!("conn-{addr}")).spawn(move || handle_connection(stream, addr, tx));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(25)),
+            Err(e) => {
+                log::warn!("accept : {e}");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+}
+
+fn refuse(stream: &mut TcpStream, reason: &str) {
+    log::info!("Connexion refusée : {reason}");
+    let _ = write_frame(stream, &S2C::Disconnect { reason: reason.to_string() });
+    let _ = stream.flush();
+    let _ = stream.shutdown(Shutdown::Both);
+}
+
+/// Handshake puis boucle de lecture (le thread devient le lecteur de la connexion).
+fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<PendingLogin>) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let hello = match read_frame::<C2S, _>(&mut stream) {
+        Ok(m) => m,
+        Err(FrameError::TooLarge(n)) => return refuse(&mut stream, &format!("Trame trop grande ({n} octets)")),
+        Err(e) => return refuse(&mut stream, &format!("Handshake invalide : {e}")),
+    };
+    let (username, view_distance) = match check_hello(&hello) {
+        Ok(x) => x,
+        Err(reason) => return refuse(&mut stream, &reason),
+    };
+    let (c2s_tx, c2s_rx) = bounded(RECV_QUEUE);
+    let (s2c_tx, s2c_rx) = bounded::<S2C>(SEND_QUEUE);
+    let reason = Arc::new(Mutex::new(None));
+    let Ok(wstream) = stream.try_clone() else { return };
+    let Ok(gstream) = stream.try_clone() else { return };
+    let guard = Arc::new(StreamGuard(gstream));
+    let _ = std::thread::Builder::new().name(format!("conn-w-{addr}")).spawn(move || writer_loop(wstream, s2c_rx));
+    let conn = Conn { tx: s2c_tx, rx: c2s_rx, remote: Some(addr), reason: reason.clone(), stream: Some(guard) };
+    if logins.send(PendingLogin { username, view_distance, conn }).is_err() {
+        return;
+    }
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let mut window_start = Instant::now();
+    let mut count = 0u32;
+    loop {
+        let msg = match read_frame::<C2S, _>(&mut stream) {
+            Ok(m) => m,
+            Err(e) => {
+                let r = match e {
+                    FrameError::TooLarge(n) => format!("Trame trop grande ({n} octets)"),
+                    FrameError::Io(io) if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => "Délai dépassé".to_string(),
+                    FrameError::Io(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => "Connexion fermée".to_string(),
+                    FrameError::Io(io) => format!("Erreur réseau : {io}"),
+                    FrameError::Invalid(s) => format!("Paquet invalide : {s}"),
+                };
+                if let Ok(mut g) = reason.lock() {
+                    g.get_or_insert(r);
+                }
+                return;
+            }
+        };
+        count += 1;
+        if window_start.elapsed() >= Duration::from_secs(1) {
+            window_start = Instant::now();
+            count = 0;
+        } else if count > MAX_PACKETS_PER_SECOND {
+            if let Ok(mut g) = reason.lock() {
+                g.get_or_insert("Trop de paquets".to_string());
+            }
+            return;
+        }
+        if matches!(msg, C2S::Hello { .. }) {
+            continue;
+        }
+        if c2s_tx.send(msg).is_err() {
+            return;
+        }
+    }
+}
+
+fn writer_loop(stream: TcpStream, rx: Receiver<S2C>) {
+    let mut w = BufWriter::with_capacity(64 * 1024, stream);
+    for msg in rx.iter() {
+        if write_frame(&mut w, &msg).is_err() {
+            break;
+        }
+        if rx.is_empty() && w.flush().is_err() {
+            break;
+        }
+    }
+    let _ = w.flush();
+    if let Ok(s) = w.into_inner() {
+        let _ = s.shutdown(Shutdown::Both);
+    }
+}
+
+/// Connexion à un serveur TCP (client) : handshake Hello/Login, threads lecteur/écrivain.
+/// En cas de refus (version, registry, nom, serveur plein), renvoie la raison lisible.
+pub fn connect_tcp<A: ToSocketAddrs>(addr: A, username: &str, view_distance: u8) -> Result<ClientLink, ConnectError> {
+    let addrs: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
+    let mut last = None;
+    let mut stream = None;
+    for a in addrs {
+        match TcpStream::connect_timeout(&a, Duration::from_secs(5)) {
+            Ok(s) => {
+                stream = Some(s);
+                break;
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    let mut stream = match stream {
+        Some(s) => s,
+        None => return Err(ConnectError::Io(last.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "adresse introuvable")))),
+    };
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    write_frame(
+        &mut stream,
+        &C2S::Hello { protocol: PROTOCOL_VERSION, registry_hash: registry().hash(), username: username.to_string(), view_distance },
+    )
+    .map_err(|e| ConnectError::Protocol(e.to_string()))?;
+    stream.flush()?;
+    let first: S2C = read_frame(&mut stream).map_err(|e| ConnectError::Protocol(e.to_string()))?;
+    match &first {
+        S2C::Login(_) => {}
+        S2C::Disconnect { reason } => return Err(ConnectError::Refused(reason.clone())),
+        other => return Err(ConnectError::Protocol(format!("réponse inattendue : {other:?}").chars().take(200).collect())),
+    }
+    stream.set_read_timeout(Some(READ_TIMEOUT + Duration::from_secs(5)))?;
+    let (c2s_tx, c2s_rx) = unbounded::<C2S>();
+    let (s2c_tx, s2c_rx) = unbounded::<S2C>();
+    let _ = s2c_tx.send(first);
+    let wstream = stream.try_clone()?;
+    let guard = Arc::new(StreamGuard(stream.try_clone()?));
+    // Écrivain : messages du client + réponses KeepAlive automatiques.
+    let (ka_tx, ka_rx) = unbounded::<C2S>();
+    std::thread::Builder::new().name("client-writer".into()).spawn(move || {
+        let mut w = BufWriter::new(wstream);
+        loop {
+            crossbeam_channel::select! {
+                recv(c2s_rx) -> m => match m {
+                    Ok(m) => { if write_frame(&mut w, &m).is_err() { break; } }
+                    Err(_) => break,
+                },
+                recv(ka_rx) -> m => match m {
+                    Ok(m) => { if write_frame(&mut w, &m).is_err() { break; } }
+                    Err(_) => break,
+                },
+            }
+            if c2s_rx.is_empty() && w.flush().is_err() {
+                break;
+            }
+        }
+        let _ = w.flush();
+        if let Ok(s) = w.into_inner() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    })?;
+    std::thread::Builder::new().name("client-reader".into()).spawn(move || loop {
+        match read_frame::<S2C, _>(&mut stream) {
+            Ok(S2C::KeepAlive { id }) => {
+                let _ = ka_tx.send(C2S::KeepAlive { id });
+            }
+            Ok(m) => {
+                let end = matches!(m, S2C::Disconnect { .. });
+                if s2c_tx.send(m).is_err() || end {
+                    break;
+                }
+            }
+            Err(e) => {
+                let _ = s2c_tx.send(S2C::Disconnect { reason: format!("Connexion perdue : {e}") });
+                break;
+            }
+        }
+    })?;
+    Ok(ClientLink { tx: c2s_tx, rx: s2c_rx, _guard: Some(guard) })
+}

@@ -41,6 +41,24 @@ pub struct SkyRenderer {
     stars: Vec<[f32; 3]>,
     draws: Vec<(bool, Tex, u32, u32)>,
     draw_plane: bool,
+    cloud_depth: wgpu::RenderPipeline,
+    cloud_color: wgpu::RenderPipeline,
+    cloud_group: wgpu::BindGroup,
+    cloud_buf: wgpu::Buffer,
+    cloud_cap: u64,
+    cloud_count: u32,
+    cloud_fancy: bool,
+}
+
+/// Paramètres des nuages pour une frame.
+pub struct CloudFrame {
+    pub eye: glam::DVec3,
+    /// Ticks de rendu + fraction (défilement 0.03 bloc/tick).
+    pub time: f64,
+    pub color: [f32; 3],
+    pub fancy: bool,
+    /// Hauteur des nuages (128 dans l'Overworld 1.16.5) ; None = pas de nuages.
+    pub height: Option<f32>,
 }
 
 impl SkyRenderer {
@@ -59,7 +77,28 @@ impl SkyRenderer {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add },
         };
-        let additive = gpu::pipeline(gfx, &layout1, &shader, "vs_object", "fs_object", &[vl], Some(add), gpu::DepthMode::None, None);
+        let additive = gpu::pipeline(gfx, &layout1, &shader, "vs_object", "fs_object", &[vl.clone()], Some(add), gpu::DepthMode::None, None);
+        let cloud_depth = gpu::pipeline_ex(
+            gfx,
+            &layout1,
+            &shader,
+            "vs_cloud",
+            "fs_cloud",
+            &[vl.clone()],
+            None,
+            gpu::DepthMode::TestWrite,
+            None,
+            wgpu::PrimitiveTopology::TriangleList,
+            wgpu::ColorWrites::empty(),
+        );
+        let cloud_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+        };
+        let cloud_color = gpu::pipeline(gfx, &layout1, &shader, "vs_cloud", "fs_cloud", &[vl], Some(cloud_blend), gpu::DepthMode::TestWrite, None);
+        let cloud_group = g.texture_group(gfx, assets.texture("environment/clouds"), true, "nuages");
+        let cloud_cap = 1 << 20;
+        let cloud_buf = gfx.device.create_buffer(&wgpu::BufferDescriptor { label: Some("nuages"), size: cloud_cap, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let white = image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]));
         let groups = vec![
             (Tex::White, g.texture_group(gfx, &white, false, "blanc")),
@@ -69,7 +108,24 @@ impl SkyRenderer {
         ];
         let cap = 64 * 1024;
         let vbuf = gfx.device.create_buffer(&wgpu::BufferDescriptor { label: Some("ciel"), size: cap, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        SkyRenderer { plane, alpha, additive, groups, vbuf, cap, stars: env::star_quads(), draws: Vec::new(), draw_plane: false }
+        SkyRenderer {
+            plane,
+            alpha,
+            additive,
+            groups,
+            vbuf,
+            cap,
+            stars: env::star_quads(),
+            draws: Vec::new(),
+            draw_plane: false,
+            cloud_depth,
+            cloud_color,
+            cloud_group,
+            cloud_buf,
+            cloud_cap,
+            cloud_count: 0,
+            cloud_fancy: true,
+        }
     }
 
     pub fn prepare(&mut self, gfx: &Gfx, f: &SkyFrame) {
@@ -169,6 +225,105 @@ impl SkyRenderer {
             pass.set_bind_group(1, bg, &[]);
             pass.draw(*a..*b, 0..1);
         }
+    }
+}
+
+impl SkyRenderer {
+    /// `WorldRenderer.renderClouds` / `drawClouds` 1.16.5.
+    pub fn prepare_clouds(&mut self, gfx: &Gfx, f: &CloudFrame) {
+        self.cloud_count = 0;
+        let Some(height) = f.height else { return };
+        let d1 = f.time * 0.03;
+        let mut d2 = (f.eye.x + d1) / 12.0;
+        let d3 = height as f64 - f.eye.y + 0.33;
+        let mut d4 = f.eye.z / 12.0 + 0.33;
+        d2 -= (d2 / 2048.0).floor() * 2048.0;
+        d4 -= (d4 / 2048.0).floor() * 2048.0;
+        let (ix, iz) = (d2.floor(), d4.floor());
+        let fx = (d2 - ix) as f32;
+        let fy = ((d3 / 4.0 - (d3 / 4.0).floor()) * 4.0) as f32;
+        let fz = (d4 - iz) as f32;
+        let (u0, v0) = ((ix as f32) / 256.0, (iz as f32) / 256.0);
+        let k = 1.0 / 256.0;
+        let f17 = ((d3 / 4.0).floor() * 4.0) as f32;
+        let c = f.color;
+        let col = |m: f32| [c[0] * m, c[1] * m, c[2] * m, 0.8];
+        // Transformation vanilla : scale(12, 1, 12) puis translate(-fx, fy, -fz).
+        let tr = |x: f32, y: f32, z: f32| [12.0 * (x - fx), y + fy, 12.0 * (z - fz)];
+        let mut v: Vec<SkyVertex> = Vec::new();
+        let q = |v: &mut Vec<SkyVertex>, pts: [[f32; 3]; 4], uvs: [[f32; 2]; 4], color: [f32; 4]| {
+            let p: Vec<SkyVertex> = (0..4).map(|i| SkyVertex { pos: tr(pts[i][0], pts[i][1], pts[i][2]), uv: uvs[i], color }).collect();
+            v.extend(quad(&p));
+        };
+        let uv = |x: f32, z: f32| [x * k + u0, z * k + v0];
+        let e = 9.765625e-4f32;
+        if f.fancy {
+            for kx in -3..=4 {
+                for lz in -3..=4 {
+                    let (x0, z0) = ((kx * 8) as f32, (lz * 8) as f32);
+                    if f17 > -5.0 {
+                        let y = f17;
+                        q(&mut v, [[x0, y, z0 + 8.0], [x0 + 8.0, y, z0 + 8.0], [x0 + 8.0, y, z0], [x0, y, z0]], [uv(x0, z0 + 8.0), uv(x0 + 8.0, z0 + 8.0), uv(x0 + 8.0, z0), uv(x0, z0)], col(0.7));
+                    }
+                    if f17 <= 5.0 {
+                        let y = f17 + 4.0 - e;
+                        q(&mut v, [[x0, y, z0 + 8.0], [x0 + 8.0, y, z0 + 8.0], [x0 + 8.0, y, z0], [x0, y, z0]], [uv(x0, z0 + 8.0), uv(x0 + 8.0, z0 + 8.0), uv(x0 + 8.0, z0), uv(x0, z0)], col(1.0));
+                    }
+                    for i in 0..8 {
+                        let fi = i as f32;
+                        if kx > -1 {
+                            let x = x0 + fi;
+                            let u = x0 + fi + 0.5;
+                            q(&mut v, [[x, f17, z0 + 8.0], [x, f17 + 4.0, z0 + 8.0], [x, f17 + 4.0, z0], [x, f17, z0]], [uv(u, z0 + 8.0), uv(u, z0 + 8.0), uv(u, z0), uv(u, z0)], col(0.9));
+                        }
+                        if kx <= 1 {
+                            let x = x0 + fi + 1.0 - e;
+                            let u = x0 + fi + 0.5;
+                            q(&mut v, [[x, f17, z0 + 8.0], [x, f17 + 4.0, z0 + 8.0], [x, f17 + 4.0, z0], [x, f17, z0]], [uv(u, z0 + 8.0), uv(u, z0 + 8.0), uv(u, z0), uv(u, z0)], col(0.9));
+                        }
+                        if lz > -1 {
+                            let z = z0 + fi;
+                            let w = z0 + fi + 0.5;
+                            q(&mut v, [[x0, f17 + 4.0, z], [x0 + 8.0, f17 + 4.0, z], [x0 + 8.0, f17, z], [x0, f17, z]], [uv(x0, w), uv(x0 + 8.0, w), uv(x0 + 8.0, w), uv(x0, w)], col(0.8));
+                        }
+                        if lz <= 1 {
+                            let z = z0 + fi + 1.0 - e;
+                            let w = z0 + fi + 0.5;
+                            q(&mut v, [[x0, f17 + 4.0, z], [x0 + 8.0, f17 + 4.0, z], [x0 + 8.0, f17, z], [x0, f17, z]], [uv(x0, w), uv(x0 + 8.0, w), uv(x0 + 8.0, w), uv(x0, w)], col(0.8));
+                        }
+                    }
+                }
+            }
+        } else {
+            for l1 in [-32.0f32, 0.0] {
+                for i2 in [-32.0f32, 0.0] {
+                    q(&mut v, [[l1, f17, i2 + 32.0], [l1 + 32.0, f17, i2 + 32.0], [l1 + 32.0, f17, i2], [l1, f17, i2]], [uv(l1, i2 + 32.0), uv(l1 + 32.0, i2 + 32.0), uv(l1 + 32.0, i2), uv(l1, i2)], col(1.0));
+                }
+            }
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&v);
+        if bytes.len() as u64 > self.cloud_cap {
+            self.cloud_cap = (bytes.len() as u64).next_power_of_two();
+            self.cloud_buf = gfx.device.create_buffer(&wgpu::BufferDescriptor { label: Some("nuages"), size: self.cloud_cap, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        }
+        gfx.queue.write_buffer(&self.cloud_buf, 0, bytes);
+        self.cloud_count = v.len() as u32;
+        self.cloud_fancy = f.fancy;
+    }
+
+    pub fn draw_clouds(&self, pass: &mut wgpu::RenderPass<'_>, globals: &wgpu::BindGroup) {
+        if self.cloud_count == 0 {
+            return;
+        }
+        pass.set_bind_group(0, globals, &[]);
+        pass.set_bind_group(1, &self.cloud_group, &[]);
+        pass.set_vertex_buffer(0, self.cloud_buf.slice(..));
+        if self.cloud_fancy {
+            pass.set_pipeline(&self.cloud_depth);
+            pass.draw(0..self.cloud_count, 0..1);
+        }
+        pass.set_pipeline(&self.cloud_color);
+        pass.draw(0..self.cloud_count, 0..1);
     }
 }
 

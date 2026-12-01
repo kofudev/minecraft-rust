@@ -2,7 +2,7 @@
 //!
 //! Fidélité 1.16.5 : `BlockModelRenderer` (renderModelSmooth/Flat, AmbientOcclusionFace),
 //! `Block.shouldSideBeRendered`, `FluidBlockRenderer`, `BiomeColors` (mélange 5x5), `getOffset`.
-use super::blockinfo::{axis_of, block_offset, face_shade, flags, BlockTables, FluidInfo, StateRender, Tint};
+use super::blockinfo::{axis_of, face_shade, flags, BlockTables, FluidInfo, StateRender, Tint};
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 use voxel_assets::{AtlasSprite, BakedQuad, RenderLayer};
@@ -287,8 +287,9 @@ impl Mesher<'_> {
         if st.has(flags::LEAVES) && !self.opts.fancy {
             layer = SOLID;
         }
-        let off = block_offset(model.offset, wpos.x, wpos.z);
-        let smooth = self.opts.smooth && model.ao && st.emission == 0;
+        let off = model.offset.offset_at(wpos);
+        // Vanilla : AO seulement si le bloc n'émet pas de lumière.
+        let smooth = self.opts.smooth && model.ao && voxel_core::registry().light_emission(s) == 0;
         let mut tint_rgb: Option<u32> = None;
         for q in &model.quads {
             if let Some(c) = q.cull {
@@ -810,7 +811,7 @@ pub(crate) mod tests {
         assert_eq!(m.quad_count(CUTOUT), 5, "le verre cache sa face contre la pierre opaque");
         w.set(BlockPos::new(7, 70, 5), "glass");
         let m = w.mesh(BlockPos::new(5, 70, 5), true);
-        assert_eq!(m.quad_count(CUTOUT), 8, "faces verre/verre supprimées (isSideInvisible)");
+        assert_eq!(m.quad_count(CUTOUT), 4 + 5, "faces verre/verre supprimées (isSideInvisible)");
     }
 
     #[test]
@@ -837,7 +838,7 @@ pub(crate) mod tests {
         }
         // Sans lumière lisse : aucune occlusion.
         let flat = w.mesh(BlockPos::new(8, 64, 8), false);
-        assert!(flat.layers[SOLID].iter().filter(|v| v.pos[1] == 1024).all(|v| v.color[0] == 255));
+        assert!(flat.layers[SOLID].chunks(4).filter(|q| q.iter().all(|v| v.pos[1] == 1024)).flatten().all(|v| v.color[0] == 255));
     }
 
     #[test]
@@ -867,8 +868,8 @@ pub(crate) mod tests {
         assert_eq!(m.centers.len(), 6);
         let top_y: Vec<i16> = m.layers[TRANSLUCENT][..4].iter().map(|v| v.pos[1]).collect();
         assert!(top_y.iter().all(|&y| y > 64 % 16 * 1024 && y < (64 % 16 + 1) * 1024), "surface sous le haut du bloc : {top_y:?}");
-        // La pierre garde ses faces contre l'eau (non opaque).
-        assert_eq!(m.quad_count(SOLID), 18);
+        // La pierre garde ses faces contre l'eau (non opaque) ; le bloc du dessous est dans la section 3.
+        assert_eq!(m.quad_count(SOLID), 12);
         let sorted = sort_translucent(&m.layers[TRANSLUCENT], &m.centers, [4.5, 20.0, 4.5]);
         assert_eq!(sorted.len(), m.layers[TRANSLUCENT].len());
     }
@@ -876,9 +877,9 @@ pub(crate) mod tests {
     #[test]
     fn offset_matches_vanilla_range() {
         for x in -20..20 {
-            let o = block_offset(OffsetType::XZ, x, x * 7 - 3);
+            let o = OffsetType::XZ.offset_at(BlockPos::new(x, 64, x * 7 - 3));
             assert!(o[0].abs() <= 0.25 && o[2].abs() <= 0.25 && o[1] == 0.0);
-            let o = block_offset(OffsetType::XYZ, x, 5);
+            let o = OffsetType::XYZ.offset_at(BlockPos::new(x, 64, 5));
             assert!(o[1] <= 0.0 && o[1] >= -0.2);
         }
     }

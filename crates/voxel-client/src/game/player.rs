@@ -235,7 +235,9 @@ impl LocalPlayer {
 
 /// Vitesse d'attaque vanilla (attribut `generic.attack_speed`) selon l'objet.
 pub fn attack_speed(item: &str) -> f32 {
-    let mat = |n: &str| n.split('_').next().unwrap_or("");
+    fn mat(n: &str) -> &str {
+        n.split('_').next().unwrap_or("")
+    }
     if item.ends_with("_sword") {
         1.6
     } else if item.ends_with("_shovel") {
@@ -292,6 +294,7 @@ fn eye_fluid(world: &super::world::ClientWorld, eye: DVec3) -> (bool, bool) {
 impl Session {
     /// Tick du joueur local (20 Hz) : entrées -> physique -> réseau -> actions.
     pub fn tick_local(&mut self, c: &Controls, paused: bool) {
+        let status_bars = self.has_status_bars();
         let p = &mut self.player;
         p.prev_pos = p.body.pos;
         p.prev_camera_y = p.camera_y;
@@ -369,7 +372,7 @@ impl Session {
         p.eye_in_water = w;
         p.eye_in_lava = l;
         let breathing = self.effects.keys().any(|id| registry().effects.iter().any(|e| e.id == *id && (e.name == "water_breathing" || e.name == "conduit_power")));
-        if w && !breathing && self.has_status_bars() {
+        if w && !breathing && status_bars {
             p.air = (p.air - 1).max(-20);
         } else {
             p.air = (p.air + 4).min(MAX_AIR);

@@ -92,9 +92,12 @@ fn mul_color(rgb: u32, k: f32, alpha: u8) -> [u8; 4] {
 
 /// Dessine l'icône d'un bloc (modèle cuit) dans le carré 16x16 en (x, y), taille `size`.
 pub fn draw_block_icon(list: &mut DrawList, assets: &Assets, state: BlockStateId, x: f32, y: f32, size: f32, alpha: u8) {
-    let model = assets.block_models.get(state, BlockPos::ZERO);
+    draw_model_icon(list, assets.block_models.get(state, BlockPos::ZERO), block_item_tint(state), x, y, size, alpha);
+}
+
+/// Projection GUI d'un modèle cuit (bloc ou modèle d'inventaire `*_inventory`).
+pub fn draw_model_icon(list: &mut DrawList, model: &voxel_assets::BakedModel, tint: u32, x: f32, y: f32, size: f32, alpha: u8) {
     let rot = gui_rotation();
-    let tint = block_item_tint(state);
     struct Q {
         pts: [[f32; 2]; 4],
         uv: [[f32; 2]; 4],
@@ -133,7 +136,17 @@ pub fn draw_item_scaled(list: &mut DrawList, assets: &Assets, stack: &ItemStack,
     if stack.is_empty() {
         return;
     }
-    match assets.item_models.get(stack.item) {
+    let model = assets.item_models.get(stack.item);
+    // Modèle d'inventaire exact (clôture, mur, bouton...) s'il existe.
+    if let Some(baked) = assets.item_models.baked(stack.item) {
+        let tint = match model {
+            ItemModel::Block { state } => block_item_tint(*state),
+            _ => 0xFFFFFF,
+        };
+        draw_model_icon(list, baked, tint, x, y, size, alpha);
+        return;
+    }
+    match model {
         ItemModel::Block { state } => draw_block_icon(list, assets, *state, x, y, size, alpha),
         ItemModel::Flat { layers } => {
             for (sprite, tint) in layers {

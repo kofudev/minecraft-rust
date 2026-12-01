@@ -267,7 +267,7 @@ impl OptionList {
         }
     }
     fn content_height(&self) -> i32 {
-        (self.opts.len() as i32).div_ceil(2) * 25 + 8
+        (self.opts.len() as i32 + 1) / 2 * 25 + 8
     }
 }
 

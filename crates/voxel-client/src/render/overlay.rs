@@ -77,14 +77,17 @@ impl OverlayRenderer {
         OverlayRenderer { line, crumble, stages, line_buf, crumble_buf, line_count: 0, crumble_draws: Vec::new() }
     }
 
-    pub fn prepare(&mut self, gfx: &Gfx, assets: &Assets, tables: &BlockTables, world: &ClientWorld, eye: DVec3, target: Option<BlockPos>, breaking: &[(BlockPos, u8)]) {
+    pub fn prepare(&mut self, gfx: &Gfx, outlines: &[Vec<voxel_core::Aabb>], tables: &BlockTables, world: &ClientWorld, eye: DVec3, target: Option<BlockPos>, breaking: &[(BlockPos, u8)]) {
         let mut lines: Vec<LineVertex> = Vec::new();
         let (w, _) = gfx.size();
         let half = (2.5f32).max(w as f32 / 1920.0 * 2.5) * 0.5;
         if let Some(p) = target {
             let state = world.get(p);
-            for b in assets.block_models.outline(state) {
-                let o = p.as_dvec3() - eye;
+            // Décalage aléatoire (fleurs, herbes) appliqué aussi au contour, comme vanilla.
+            let off = tables.model(state, p).offset.offset_at(p);
+            let off = DVec3::new(off[0] as f64, off[1] as f64, off[2] as f64);
+            for b in outlines.get(state as usize).map(|v| v.as_slice()).unwrap_or(&[]) {
+                let o = p.as_dvec3() - eye + off;
                 let mn = (b.min + o).as_vec3();
                 let mx = (b.max + o).as_vec3();
                 let c = |i: u32| [if i & 1 != 0 { mx.x } else { mn.x }, if i & 2 != 0 { mx.y } else { mn.y }, if i & 4 != 0 { mx.z } else { mn.z }];

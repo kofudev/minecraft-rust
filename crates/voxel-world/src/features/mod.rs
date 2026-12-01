@@ -83,6 +83,11 @@ impl Terrain {
             }
         }
     }
+    /// Biome (zoom flou vanilla, colonnes) d'un bloc du chunk, depuis la grille locale.
+    pub fn block_biome(&self, zoom_seed: i64, x: i32, z: i32) -> i32 {
+        let fallback = self.biome_grid[14];
+        crate::terrain::fuzzy_biome(zoom_seed, x, 0, z, &|qx, _, qz| self.noise_biome(qx, qz).unwrap_or(fallback))
+    }
     /// Biome bruit de la cellule quart (qx, qz) si elle est dans la grille.
     pub fn noise_biome(&self, qx: i32, qz: i32) -> Option<i32> {
         let p = self.chunk.pos;
@@ -102,14 +107,17 @@ impl Terrain {
 pub struct GenRegion<'a> {
     pub center: ChunkPos,
     pub terrain: [&'a Terrain; 9],
-    pub overlay: FxHashMap<BlockPos, BlockStateId>,
-    col_top: FxHashMap<(i32, i32), i32>,
+    /// Écritures par section (9 chunks x 16 sections), `NONE` = pas d'écriture.
+    overlay: Vec<Option<Box<[u16; 4096]>>>,
+    col_top: Box<[i16; 2304]>,
     pub zoom_seed: i64,
 }
 
+const NONE: u16 = u16::MAX;
+
 impl<'a> GenRegion<'a> {
     pub fn new(center: ChunkPos, terrain: [&'a Terrain; 9], zoom_seed: i64) -> Self {
-        Self { center, terrain, overlay: FxHashMap::default(), col_top: FxHashMap::default(), zoom_seed }
+        Self { center, terrain, overlay: vec![None; 144], col_top: Box::new([-1; 2304]), zoom_seed }
     }
     #[inline]
     fn index(&self, x: i32, z: i32) -> Option<usize> {
@@ -141,14 +149,24 @@ impl<'a> GenRegion<'a> {
     /// Écritures groupées par chunk cible (index local y<<8|z<<4|x).
     pub fn into_writes(self) -> FxHashMap<ChunkPos, Vec<(u32, BlockStateId)>> {
         let mut out: FxHashMap<ChunkPos, Vec<(u32, BlockStateId)>> = FxHashMap::default();
-        for (p, s) in self.overlay {
-            let (lx, y, lz) = p.local();
-            out.entry(p.chunk()).or_default().push((((y as u32) << 8) | ((lz as u32) << 4) | lx as u32, s));
+        for (i, sec) in self.overlay.iter().enumerate() {
+            let Some(sec) = sec else { continue };
+            let (ci, sy) = (i / 16, (i % 16) as u32);
+            let cp = self.center.offset(ci as i32 % 3 - 1, ci as i32 / 3 - 1);
+            let v = out.entry(cp).or_default();
+            for (j, &st) in sec.iter().enumerate() {
+                if st != NONE {
+                    // j = y<<8 | z<<4 | x (index de section) ; index colonne = (sy*16 + y)<<8 | z<<4 | x.
+                    v.push(((sy << 12) | j as u32, st));
+                }
+            }
         }
-        for v in out.values_mut() {
-            v.sort_unstable_by_key(|e| e.0);
-        }
+        out.retain(|_, v| !v.is_empty());
         out
+    }
+    /// Nombre de blocs écrits (diagnostic).
+    pub fn write_count(&self) -> usize {
+        self.overlay.iter().flatten().map(|s| s.iter().filter(|&&v| v != NONE).count()).sum()
     }
 }
 
@@ -158,27 +176,37 @@ impl TreeWorld for GenRegion<'_> {
         if !(0..256).contains(&p.y) {
             return 0;
         }
-        if let Some(s) = self.overlay.get(&p) {
-            return *s;
+        let Some(ci) = self.index(p.x, p.z) else { return 0 };
+        let (lx, lz) = (p.x.rem_euclid(16) as usize, p.z.rem_euclid(16) as usize);
+        if let Some(sec) = &self.overlay[ci * 16 + (p.y >> 4) as usize] {
+            let v = sec[((p.y as usize & 15) << 8) | (lz << 4) | lx];
+            if v != NONE {
+                return v;
+            }
         }
-        self.terrain_block(p)
+        self.terrain[ci].chunk.get(lx, p.y, lz)
     }
     fn set_block(&mut self, p: BlockPos, s: BlockStateId) {
-        if !(0..256).contains(&p.y) || self.index(p.x, p.z).is_none() {
+        if !(0..256).contains(&p.y) {
             return;
         }
-        self.overlay.insert(p, s);
-        let e = self.col_top.entry((p.x, p.z)).or_insert(-1);
-        if p.y > *e {
-            *e = p.y;
+        let Some(ci) = self.index(p.x, p.z) else { return };
+        let (lx, lz) = (p.x.rem_euclid(16) as usize, p.z.rem_euclid(16) as usize);
+        let sec = self.overlay[ci * 16 + (p.y >> 4) as usize].get_or_insert_with(|| Box::new([NONE; 4096]));
+        sec[((p.y as usize & 15) << 8) | (lz << 4) | lx] = s;
+        let e = &mut self.col_top[ci * 256 + lz * 16 + lx];
+        if p.y as i16 > *e {
+            *e = p.y as i16;
         }
     }
     fn top_hint(&self, x: i32, z: i32) -> i32 {
-        let t = match self.index(x, z) {
-            Some(i) => self.terrain[i].top[(z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize] as i32,
+        match self.index(x, z) {
+            Some(i) => {
+                let c = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
+                (self.terrain[i].top[c] as i32).max(self.col_top[i * 256 + c] as i32)
+            }
             None => -1,
-        };
-        t.max(self.col_top.get(&(x, z)).copied().unwrap_or(-1))
+        }
     }
 }
 

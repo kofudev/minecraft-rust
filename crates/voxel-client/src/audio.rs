@@ -129,12 +129,13 @@ impl Audio {
     }
 
     fn pick(&mut self, event: &str) -> Option<SoundVariant> {
+        let roll = self.next_rand();
         let vars = self.lib.variants(event);
         if vars.is_empty() {
             return None;
         }
         let total: u32 = vars.iter().map(|v| v.weight.max(1)).sum();
-        let mut r = (self.next_rand() % total as u64) as u32;
+        let mut r = (roll % total as u64) as u32;
         for v in vars {
             let w = v.weight.max(1);
             if r < w {

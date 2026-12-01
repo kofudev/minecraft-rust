@@ -7,7 +7,7 @@ use crate::rng::{floor, mth_cos, mth_sin, JavaRandom};
 use voxel_core::chunk::Chunk;
 use voxel_core::BlockStateId;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CarverKind {
     Cave { probability: f32 },
     Canyon { probability: f32 },

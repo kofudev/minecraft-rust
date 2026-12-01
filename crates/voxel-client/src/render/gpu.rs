@@ -13,6 +13,8 @@ pub struct Globals {
     pub sky_color: [f32; 4],
     /// fin du brouillard du ciel, œil.y - 63, temps (s), réservé.
     pub misc: [f32; 4],
+    /// largeur, hauteur, 1/largeur, 1/hauteur.
+    pub viewport: [f32; 4],
 }
 
 pub struct GpuCtx {

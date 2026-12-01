@@ -409,7 +409,7 @@ mod tests {
         assert!(px(&day, 15, 0) > 240);
         assert!(px(&night, 15, 0) < 120);
         assert!(px(&day, 0, 0) < 20);
-        // Torche : rouge > bleu (teinte chaude).
-        assert!(day[(0 * 16 + 14) * 4] > day[(0 * 16 + 14) * 4 + 2]);
+        // Lumière de bloc moyenne sans ciel : rouge > bleu (teinte chaude des torches).
+        assert!(day[8 * 4] > day[8 * 4 + 2] + 30);
     }
 }

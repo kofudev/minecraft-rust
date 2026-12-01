@@ -1453,7 +1453,8 @@ mod tests {
         let ta = r.prop(l.get(BlockPos::new(5, 64, 5)), "type").unwrap();
         let tb = r.prop(l.get(BlockPos::new(6, 64, 5)), "type").unwrap();
         assert!(ta != "single" && tb != "single" && ta != tb, "{ta} {tb}");
-        assert!(matches!(use_block(&mut l, BlockPos::new(5, 64, 5), l.get(BlockPos::new(5, 64, 5)), Direction::North), Interaction::Open { ty: WindowType::Chest { rows: 6 }, .. }));
+        let cs = l.get(BlockPos::new(5, 64, 5));
+        assert!(matches!(use_block(&mut l, BlockPos::new(5, 64, 5), cs, Direction::North), Interaction::Open { ty: WindowType::Chest { rows: 6 }, .. }));
     }
 
     #[test]

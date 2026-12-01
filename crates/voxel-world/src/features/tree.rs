@@ -447,7 +447,7 @@ fn place_trunk(c: &mut Ctx, t: Trunk, r: &mut JavaRandom, h: i32, pos: BlockPos)
             c.set_dirt_at(below.south());
             c.set_dirt_at(below.south().east());
             for i in 0..h {
-                let mut try_log = |c: &mut Ctx, dx, dz| {
+                let try_log = |c: &mut Ctx, dx, dz| {
                     let p = pos.offset(dx, i, dz);
                     if is_free(c.get(p)) {
                         c.place_log(p);

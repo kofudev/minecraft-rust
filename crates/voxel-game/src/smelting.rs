@@ -334,7 +334,7 @@ mod tests {
         assert!(items[1].is_empty(), "planche consommée");
         assert!((xp - 0.7).abs() < 1e-6);
         assert_eq!(*cook_time, 0);
-        assert_eq!(*burn_time, 100);
+        assert_eq!(*burn_time, 101, "1er tick : allumage sans décrément (vanilla)");
         // Le combustible s'épuise avant le second lingot : la progression régresse de 2/tick.
         let mut lit_off = None;
         for _ in 0..150 {

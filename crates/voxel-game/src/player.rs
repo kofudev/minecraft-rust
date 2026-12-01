@@ -1,0 +1,1773 @@
+//! État et actions autoritaires d'un joueur (validation des messages client).
+//!
+//! Chaque action reçoit le `Level` de la dimension du joueur ; les messages destinés au joueur
+//! sont empilés dans `PlayerState::out`, ceux destinés aux autres dans `Level::events`.
+use crate::block_info::{info, Kind};
+use crate::blocks::{self, Interaction, PlaceCtx};
+use crate::inventory::{self, DragState, PlayerInventory, Window, WindowType};
+use crate::items::{self, DigContext};
+use crate::level::{Level, UPDATE_NEIGHBORS};
+use crate::physics::{self, Abilities, FluidKind, PlayerBody};
+use crate::{loot, smelting};
+use glam::{DVec3, Vec3};
+use serde::{Deserialize, Serialize};
+use voxel_core::block_entity::FurnaceKind;
+use voxel_core::registry::AIR;
+use voxel_core::{registry, Aabb, BlockEntity, BlockGetter, BlockPos, BlockStateId, Difficulty, Dimension, Direction, GameMode, Hand, ItemStack};
+use voxel_net::{ChatKind, ClickMode, DigAction, EntityEvent, EntityId, SoundCategory, WindowKind, S2C};
+
+/// Portée de casse (distance² œil → centre du bloc, vanilla 36).
+pub const DIG_RANGE_SQ: f64 = 36.0;
+/// Portée d'utilisation sur un bloc (distance² vanilla 64).
+pub const USE_RANGE_SQ: f64 = 64.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DigState {
+    pub pos: BlockPos,
+    pub start_tick: u64,
+    pub state: BlockStateId,
+    /// Le client a annoncé la fin avant que la durée minimale soit atteinte (casse différée).
+    pub pending_finish: bool,
+    pub last_stage: u8,
+}
+
+/// Source d'une fenêtre ouverte.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WindowSource {
+    /// Établi : grille 3x3 propre au joueur (rendue à la fermeture).
+    CraftingTable { pos: BlockPos, grid: Vec<ItemStack> },
+    /// Coffre(s) / baril / four : entités de bloc (1 ou 2 positions).
+    Blocks(Vec<BlockPos>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenWindow {
+    pub id: u8,
+    pub ty: WindowType,
+    pub source: WindowSource,
+    pub last_props: [i16; 4],
+}
+
+/// Utilisation d'objet en cours (manger, boire).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Using {
+    pub hand: Hand,
+    pub ticks_left: u32,
+    pub item: u16,
+}
+
+/// Données persistées d'un joueur (`playerdata/<nom>.json`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayerSave {
+    pub pos: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub dimension: Dimension,
+    pub game_mode: GameMode,
+    pub flying: bool,
+    pub inventory: PlayerInventory,
+    pub health: f32,
+    pub food: u8,
+    pub saturation: f32,
+    pub exhaustion: f32,
+    pub air: i32,
+    pub fire_ticks: i32,
+    pub fall_distance: f32,
+    pub xp_level: u32,
+    pub xp_progress: f32,
+    pub xp_total: u32,
+    pub spawn: Option<[i32; 3]>,
+    pub dead: bool,
+}
+
+impl Default for PlayerSave {
+    fn default() -> Self {
+        Self {
+            pos: [0.5, 64.0, 0.5],
+            yaw: 0.0,
+            pitch: 0.0,
+            dimension: Dimension::Overworld,
+            game_mode: GameMode::Survival,
+            flying: false,
+            inventory: PlayerInventory::new(),
+            health: 20.0,
+            food: 20,
+            saturation: 5.0,
+            exhaustion: 0.0,
+            air: 300,
+            fire_ticks: 0,
+            fall_distance: 0.0,
+            xp_level: 0,
+            xp_progress: 0.0,
+            xp_total: 0,
+            spawn: None,
+            dead: false,
+        }
+    }
+}
+
+pub struct PlayerState {
+    pub id: EntityId,
+    pub name: String,
+    pub body: PlayerBody,
+    pub abilities: Abilities,
+    pub mode: GameMode,
+    pub dimension: Dimension,
+    pub inv: PlayerInventory,
+    pub drag: DragState,
+    pub window: Option<OpenWindow>,
+    next_window: u8,
+    pub health: f32,
+    pub food: u8,
+    pub saturation: f32,
+    pub exhaustion: f32,
+    food_timer: u32,
+    pub air: i32,
+    pub fire_ticks: i32,
+    pub xp_level: u32,
+    pub xp_progress: f32,
+    pub xp_total: u32,
+    pub spawn: Option<BlockPos>,
+    pub dig: Option<DigState>,
+    pub dead: bool,
+    /// Ticks d'invulnérabilité restants (`hurtResistantTime`).
+    pub hurt_resistant: u32,
+    last_damage: f32,
+    pub using: Option<Using>,
+    pub teleport_pending: Option<u32>,
+    next_teleport: u32,
+    /// Dernière position au sol validée (anti-vol).
+    last_ground: DVec3,
+    floating_ticks: u32,
+    pub sleeping: Option<BlockPos>,
+    pub sleep_ticks: u32,
+    /// Ticks depuis la dernière attaque (`ticksSinceLastSwing`).
+    pub attack_ticks: u32,
+    /// Messages pour ce joueur.
+    pub out: Vec<S2C>,
+    /// Messages de chat à diffuser à tous (mort...).
+    pub chat_out: Vec<String>,
+    pub ticks: u64,
+    sent_health: (f32, u8, f32),
+    sent_xp: (u32, f32),
+    pub last_cause: &'static str,
+}
+
+/// Cause de dégâts (messages de mort vanilla).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DamageCause {
+    Fall,
+    Drown,
+    Lava,
+    InFire,
+    OnFire,
+    Starve,
+    Void,
+    Cactus,
+    Mob,
+    Player,
+    Explosion,
+    Kill,
+    Generic,
+}
+
+impl DamageCause {
+    fn bypasses_armor(self) -> bool {
+        matches!(self, DamageCause::Fall | DamageCause::Drown | DamageCause::Starve | DamageCause::Void | DamageCause::OnFire | DamageCause::Kill)
+    }
+    fn death_message(self, name: &str) -> String {
+        match self {
+            DamageCause::Fall => format!("{name} fell from a high place"),
+            DamageCause::Drown => format!("{name} drowned"),
+            DamageCause::Lava => format!("{name} tried to swim in lava"),
+            DamageCause::InFire => format!("{name} went up in flames"),
+            DamageCause::OnFire => format!("{name} burned to death"),
+            DamageCause::Starve => format!("{name} starved to death"),
+            DamageCause::Void => format!("{name} fell out of the world"),
+            DamageCause::Cactus => format!("{name} was pricked to death"),
+            DamageCause::Explosion => format!("{name} blew up"),
+            DamageCause::Kill => format!("{name} was killed"),
+            _ => format!("{name} died"),
+        }
+    }
+}
+
+fn abilities_for(mode: GameMode) -> Abilities {
+    Abilities { may_fly: matches!(mode, GameMode::Creative | GameMode::Spectator), flying: mode == GameMode::Spectator, ..Default::default() }
+}
+
+/// Capacité de la barre d'XP (`xpBarCap`).
+pub fn xp_bar_cap(level: u32) -> u32 {
+    if level >= 30 {
+        112 + (level - 30) * 9
+    } else if level >= 15 {
+        37 + (level - 15) * 5
+    } else {
+        7 + level * 2
+    }
+}
+
+impl PlayerState {
+    pub fn new(id: EntityId, name: &str, save: PlayerSave) -> Self {
+        let mut inv = save.inventory;
+        inv.sanitize();
+        let mut body = PlayerBody::new(DVec3::from_array(save.pos));
+        if !body.pos.is_finite() {
+            body.pos = DVec3::new(0.5, 64.0, 0.5);
+        }
+        body.yaw = if save.yaw.is_finite() { save.yaw } else { 0.0 };
+        body.pitch = if save.pitch.is_finite() { save.pitch.clamp(-90.0, 90.0) } else { 0.0 };
+        body.fall_distance = save.fall_distance.max(0.0);
+        let mut abilities = abilities_for(save.game_mode);
+        abilities.flying = abilities.may_fly && save.flying;
+        Self {
+            id,
+            name: name.to_string(),
+            body,
+            abilities,
+            mode: save.game_mode,
+            dimension: save.dimension,
+            inv,
+            drag: DragState::default(),
+            window: None,
+            next_window: 0,
+            health: save.health.clamp(0.0, 20.0),
+            food: save.food.min(20),
+            saturation: save.saturation.clamp(0.0, 20.0),
+            exhaustion: save.exhaustion.clamp(0.0, 40.0),
+            food_timer: 0,
+            air: save.air.clamp(-20, 300),
+            fire_ticks: save.fire_ticks.max(-20),
+            xp_level: save.xp_level,
+            xp_progress: save.xp_progress.clamp(0.0, 1.0),
+            xp_total: save.xp_total,
+            spawn: save.spawn.map(|a| BlockPos::new(a[0], a[1], a[2])),
+            dig: None,
+            dead: save.dead || save.health <= 0.0,
+            hurt_resistant: 0,
+            last_damage: 0.0,
+            using: None,
+            teleport_pending: None,
+            next_teleport: 1,
+            last_ground: body.pos,
+            floating_ticks: 0,
+            sleeping: None,
+            sleep_ticks: 0,
+            attack_ticks: 100,
+            out: Vec::new(),
+            chat_out: Vec::new(),
+            ticks: 0,
+            sent_health: (-1.0, 255, -1.0),
+            sent_xp: (u32::MAX, -1.0),
+            last_cause: "",
+        }
+    }
+
+    pub fn to_save(&self) -> PlayerSave {
+        PlayerSave {
+            pos: self.body.pos.to_array(),
+            yaw: self.body.yaw,
+            pitch: self.body.pitch,
+            dimension: self.dimension,
+            game_mode: self.mode,
+            flying: self.abilities.flying,
+            inventory: self.inv.clone(),
+            health: self.health,
+            food: self.food,
+            saturation: self.saturation,
+            exhaustion: self.exhaustion,
+            air: self.air,
+            fire_ticks: self.fire_ticks,
+            fall_distance: self.body.fall_distance,
+            xp_level: self.xp_level,
+            xp_progress: self.xp_progress,
+            xp_total: self.xp_total,
+            spawn: self.spawn.map(|p| [p.x, p.y, p.z]),
+            dead: self.dead,
+        }
+    }
+
+    pub fn creative(&self) -> bool {
+        self.mode == GameMode::Creative
+    }
+    pub fn eye(&self) -> DVec3 {
+        self.body.eye_pos()
+    }
+    pub fn aabb(&self) -> Aabb {
+        self.body.aabb()
+    }
+
+    // ------------------------------------------------------------ synchronisation
+
+    /// Messages d'état initiaux (après Login / réapparition).
+    pub fn send_full_state(&mut self) {
+        self.send_abilities();
+        self.out.push(S2C::HeldSlot { slot: self.inv.selected });
+        self.send_inventory();
+        self.sent_health = (-1.0, 255, -1.0);
+        self.sent_xp = (u32::MAX, -1.0);
+        self.sync_stats();
+    }
+    pub fn send_abilities(&mut self) {
+        self.out.push(S2C::Abilities {
+            flying: self.abilities.flying,
+            may_fly: self.abilities.may_fly,
+            instabuild: self.creative(),
+            invulnerable: matches!(self.mode, GameMode::Creative | GameMode::Spectator),
+            fly_speed: self.abilities.fly_speed,
+            walk_speed: self.abilities.walk_speed,
+        });
+    }
+    pub fn send_inventory(&mut self) {
+        self.out.push(S2C::WindowItems { window: 0, slots: self.inv.window_slots(), carried: self.inv.carried.clone() });
+    }
+    /// Envoie santé / XP si modifiées.
+    pub fn sync_stats(&mut self) {
+        let h = (self.health, self.food, self.saturation);
+        if h != self.sent_health {
+            self.sent_health = h;
+            self.out.push(S2C::Health { health: self.health, food: self.food, saturation: self.saturation });
+        }
+        let x = (self.xp_level, self.xp_progress);
+        if x != self.sent_xp {
+            self.sent_xp = x;
+            self.out.push(S2C::Experience { progress: self.xp_progress, level: self.xp_level, total: self.xp_total });
+        }
+    }
+
+    /// Téléportation / correction de position (attend l'accusé du client).
+    pub fn teleport(&mut self, pos: DVec3) {
+        self.body.pos = pos;
+        self.body.vel = DVec3::ZERO;
+        self.body.fall_distance = 0.0;
+        self.last_ground = pos;
+        let id = self.next_teleport;
+        self.next_teleport = self.next_teleport.wrapping_add(1).max(1);
+        self.teleport_pending = Some(id);
+        self.out.push(S2C::PlayerPosition { pos, yaw: self.body.yaw, pitch: self.body.pitch, teleport_id: id });
+    }
+    pub fn teleport_ack(&mut self, id: u32) {
+        if self.teleport_pending == Some(id) {
+            self.teleport_pending = None;
+        }
+    }
+
+    pub fn set_game_mode(&mut self, mode: GameMode) {
+        self.mode = mode;
+        let flying = self.abilities.flying;
+        self.abilities = abilities_for(mode);
+        self.abilities.flying = self.abilities.may_fly && (flying || mode == GameMode::Spectator);
+        self.out.push(S2C::GameModeChanged { mode });
+        self.send_abilities();
+    }
+
+    fn resync_block(&mut self, level: &Level, pos: BlockPos) {
+        if level.is_loaded(pos) {
+            self.out.push(S2C::BlockUpdate { pos, state: level.get(pos) });
+        }
+    }
+
+    // ------------------------------------------------------------ mouvement
+
+    /// `C2S::PlayerState` : accroupi / sprint / vol (le vol n'est accepté que si autorisé).
+    pub fn handle_player_state(&mut self, sneaking: bool, sprinting: bool, flying: bool) {
+        self.body.sneaking = sneaking && !self.abilities.flying;
+        self.body.sprinting = sprinting && (self.food > 6 || self.abilities.may_fly);
+        if flying && !self.abilities.may_fly {
+            self.send_abilities();
+        } else {
+            self.abilities.flying = flying && self.abilities.may_fly;
+        }
+    }
+
+    /// `C2S::Move` validé (vitesse, collisions comme `processPlayerMovement`).
+    pub fn handle_move(&mut self, level: &mut Level, pos: DVec3, yaw: f32, pitch: f32, on_ground: bool) {
+        if yaw.is_finite() {
+            self.body.yaw = yaw.rem_euclid(360.0);
+        }
+        if pitch.is_finite() {
+            self.body.pitch = pitch.clamp(-90.0, 90.0);
+        }
+        if self.dead || self.teleport_pending.is_some() || self.sleeping.is_some() {
+            return;
+        }
+        if !pos.is_finite() || pos.x.abs() > 3.0e7 || pos.z.abs() > 3.0e7 || pos.y.abs() > 1.0e4 {
+            let p = self.body.pos;
+            self.teleport(p);
+            return;
+        }
+        let old = self.body.pos;
+        let delta = pos - old;
+        if !level.is_loaded(BlockPos::from_vec(pos)) {
+            self.teleport(old);
+            return;
+        }
+        let spectator = self.mode == GameMode::Spectator;
+        let h = (delta.x * delta.x + delta.z * delta.z).sqrt();
+        let impulse = self.body.vel.length();
+        let (max_h, max_up) = if self.abilities.flying { (3.0, 1.5) } else { (1.6, 1.3) };
+        let too_fast = h > max_h + impulse || delta.y > max_up + impulse.max(0.0) || delta.y < -12.0;
+        if too_fast && !spectator {
+            log::warn!("{} s'est déplacé trop vite ({h:.2} b/tick)", self.name);
+            self.teleport(old);
+            return;
+        }
+        if !spectator {
+            // Re-simulation des collisions (« moved wrongly » si écart > 0.25 bloc).
+            let aabb = self.body.aabb();
+            let moved = physics::collide(level, &aabb, delta, physics::STEP_HEIGHT, self.body.on_ground || on_ground);
+            let new_box = Aabb::for_entity(pos, PlayerBody::WIDTH, self.body.height()).inflate(-1.0e-5, -1.0e-5, -1.0e-5);
+            let entered_block = !physics::no_collision(level, &new_box) && physics::no_collision(level, &aabb.inflate(-1.0e-5, -1.0e-5, -1.0e-5));
+            if (moved - delta).length_squared() > 0.0625 || entered_block {
+                log::debug!("{} : déplacement incorrect corrigé", self.name);
+                self.teleport(old);
+                return;
+            }
+        }
+        self.body.pos = pos;
+        // Sol vérifié côté serveur.
+        let feet = Aabb::for_entity(pos, PlayerBody::WIDTH, 0.1).offset(DVec3::new(0.0, -0.06, 0.0)).inflate(-1.0e-3, 0.0, -1.0e-3);
+        let ground = on_ground && !physics::no_collision(level, &feet);
+        let was_ground = self.body.on_ground;
+        self.body.on_ground = ground;
+        let in_water = physics::fluid_at(level, BlockPos::from_vec(pos)).map(|f| f.kind == FluidKind::Water).unwrap_or(false);
+        let climbing = physics::is_on_ladder(level, pos);
+        // Épuisement (sprint 0.1/m au sol, saut 0.05 / 0.2 en sprint).
+        if !self.abilities.flying {
+            if ground && self.body.sprinting {
+                self.add_exhaustion(0.1 * h as f32);
+            } else if in_water {
+                self.add_exhaustion(0.01 * delta.length() as f32);
+            }
+            if was_ground && !ground && delta.y > 0.0 && !climbing && !in_water {
+                self.add_exhaustion(if self.body.sprinting { 0.2 } else { 0.05 });
+            }
+        }
+        // Chute.
+        if self.abilities.flying || in_water || climbing || spectator {
+            self.body.fall_distance = 0.0;
+        } else if ground {
+            if self.body.fall_distance > 0.0 {
+                let mult = physics::landing_multiplier(level, pos, self.body.sneaking);
+                let dmg = ((self.body.fall_distance - 3.0) * mult).ceil();
+                if dmg > 0.0 {
+                    self.damage(level, dmg, DamageCause::Fall);
+                    let snd = if dmg > 4.0 { "entity.player.big_fall" } else { "entity.player.small_fall" };
+                    level.play_sound(pos, snd, SoundCategory::Players, 1.0, 1.0, None);
+                }
+            }
+            self.body.fall_distance = 0.0;
+        } else if delta.y < 0.0 {
+            self.body.fall_distance -= delta.y as f32;
+        }
+        // Anti-vol : plus de 80 ticks en l'air sans tomber en survie.
+        if ground || in_water || climbing || self.abilities.may_fly || delta.y < -0.03 {
+            self.floating_ticks = 0;
+            if ground {
+                self.last_ground = pos;
+            }
+        } else {
+            self.floating_ticks += 1;
+            if self.floating_ticks > 80 {
+                log::warn!("{} flotte depuis 80 ticks : correction", self.name);
+                self.floating_ticks = 0;
+                let g = self.last_ground;
+                self.teleport(g);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ casse
+
+    fn dig_context(&self, level: &Level) -> DigContext {
+        let eye = self.eye();
+        let eye_block = BlockPos::from_vec(eye);
+        let in_water = physics::fluid_at(level, eye_block)
+            .map(|f| f.kind == FluidKind::Water && eye.y < eye_block.y as f64 + physics::fluid_height(level, eye_block, &f) as f64)
+            .unwrap_or(false);
+        DigContext {
+            on_ground: self.body.on_ground || self.abilities.flying,
+            in_water,
+            aqua_affinity: self.inv.armor[3].enchantment_level("aqua_affinity") > 0,
+            haste: 0,
+            mining_fatigue: 0,
+        }
+    }
+
+    fn in_reach(&self, pos: BlockPos, range_sq: f64) -> bool {
+        let e = self.body.pos + DVec3::new(0.0, 1.5, 0.0);
+        e.distance_squared(pos.center()) <= range_sq
+    }
+
+    /// `C2S::Dig`.
+    pub fn handle_dig(&mut self, level: &mut Level, action: DigAction, pos: BlockPos, face: Direction) {
+        if self.dead || self.mode == GameMode::Spectator {
+            return;
+        }
+        match action {
+            DigAction::Abort => {
+                if let Some(d) = self.dig.take() {
+                    level.broadcast(d.pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos: d.pos, stage: 255 });
+                }
+            }
+            DigAction::Start => {
+                if !level.is_loaded(pos) || !self.in_reach(pos, DIG_RANGE_SQ) || self.mode == GameMode::Adventure {
+                    self.resync_block(level, pos);
+                    return;
+                }
+                // Clic gauche sur la face d'un feu : l'éteindre.
+                let fp = pos.relative(face);
+                if info(level.get(fp)).kind == Kind::Fire {
+                    level.set_block(fp, AIR, UPDATE_NEIGHBORS);
+                    level.play_sound(fp.center(), "block.fire.extinguish", SoundCategory::Blocks, 0.5, 2.6, None);
+                    return;
+                }
+                let state = level.get(pos);
+                if registry().is_air(state) {
+                    return;
+                }
+                if self.creative() {
+                    if matches!(items::tool_of(self.inv.held().item), Some((items::ToolKind::Sword, _))) {
+                        self.resync_block(level, pos);
+                        return;
+                    }
+                    self.break_block(level, pos);
+                    return;
+                }
+                let ctx = self.dig_context(level);
+                let p = items::break_progress_per_tick(self.inv.held(), state, &ctx);
+                if p >= 1.0 {
+                    self.break_block(level, pos);
+                } else if p <= 0.0 {
+                    self.resync_block(level, pos);
+                } else {
+                    self.dig = Some(DigState { pos, start_tick: level.time, state, pending_finish: false, last_stage: 255 });
+                }
+            }
+            DigAction::Finish => {
+                let Some(d) = self.dig.clone() else {
+                    self.resync_block(level, pos);
+                    return;
+                };
+                if d.pos != pos || level.get(pos) != d.state || !self.in_reach(pos, DIG_RANGE_SQ + 1.0) {
+                    self.dig = None;
+                    self.resync_block(level, pos);
+                    return;
+                }
+                let ctx = self.dig_context(level);
+                let p = items::break_progress_per_tick(self.inv.held(), d.state, &ctx);
+                let elapsed = (level.time - d.start_tick) as f32;
+                // Tolérance vanilla : 70 % de la durée suffit, sinon casse différée à 100 %.
+                if p * (elapsed + 1.0) >= 0.7 {
+                    self.dig = None;
+                    self.break_block(level, pos);
+                } else if let Some(dd) = self.dig.as_mut() {
+                    dd.pending_finish = true;
+                }
+            }
+        }
+    }
+
+    /// Progression de casse visible par les autres et casse différée.
+    fn tick_digging(&mut self, level: &mut Level) {
+        let Some(d) = self.dig.clone() else { return };
+        if level.get(d.pos) != d.state {
+            self.dig = None;
+            level.broadcast(d.pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos: d.pos, stage: 255 });
+            return;
+        }
+        let ctx = self.dig_context(level);
+        let p = items::break_progress_per_tick(self.inv.held(), d.state, &ctx);
+        let progress = p * ((level.time - d.start_tick) as f32 + 1.0);
+        if d.pending_finish && progress >= 1.0 {
+            self.dig = None;
+            self.break_block(level, d.pos);
+            return;
+        }
+        let stage = ((progress * 10.0) as i32).clamp(0, 9) as u8;
+        if stage != d.last_stage {
+            if let Some(dd) = self.dig.as_mut() {
+                dd.last_stage = stage;
+            }
+            level.broadcast(d.pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos: d.pos, stage });
+        }
+        if (level.time - d.start_tick) % 4 == 0 {
+            let s = info(d.state).sound;
+            level.play_sound(d.pos.center(), s.hit, SoundCategory::Blocks, (s.volume + 1.0) / 8.0, s.pitch * 0.5, Some(self.id));
+        }
+    }
+
+    /// Casse effective (outil usé, objets, XP, effets).
+    pub fn break_block(&mut self, level: &mut Level, pos: BlockPos) {
+        let state = level.get(pos);
+        if registry().is_air(state) {
+            return;
+        }
+        let r = registry();
+        let tool = self.inv.held().clone();
+        level.break_effects(pos, state, None);
+        level.broadcast(pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos, stage: 255 });
+        let mut new_state = AIR;
+        if !self.creative() {
+            self.add_exhaustion(0.005);
+            if level.rules.do_tile_drops {
+                let drops = loot::block_drops(state, &tool, &mut level.rng);
+                level.spawn_drops(pos, drops);
+                let xp = loot::block_xp(state, &tool, &mut level.rng);
+                if xp > 0 {
+                    level.entities.spawn_xp(pos.center(), xp);
+                }
+                level.drop_container_contents(pos);
+            }
+            new_state = blocks::state_after_removal(level, pos, state);
+            // Usure de l'outil (épée : 2 ; bloc instantané : 0).
+            if r.block_of(state).hardness > 0.0 && tool.is_damageable() {
+                let wear = if matches!(items::tool_of(tool.item), Some((items::ToolKind::Sword, _))) { 2 } else { 1 };
+                self.damage_held(level, wear);
+            }
+        } else if r.prop(state, "waterlogged") == Some("true") {
+            new_state = r.default_state("water");
+        }
+        // Créatif : casser le haut d'une porte/plante retire le bas sans objet (géré par la mise à jour).
+        level.set_block(pos, new_state, UPDATE_NEIGHBORS);
+    }
+
+    /// Use l'objet tenu de `n` points (Unbreaking non modélisé).
+    fn damage_held(&mut self, level: &mut Level, n: u16) {
+        if self.creative() {
+            return;
+        }
+        let held = self.inv.held_mut();
+        if !held.is_damageable() {
+            return;
+        }
+        held.damage = held.damage.saturating_add(n);
+        if held.damage >= held.max_damage() {
+            *held = ItemStack::EMPTY;
+            level.play_sound(self.body.pos, "entity.item.break", SoundCategory::Players, 0.8, 0.8, None);
+        }
+        let slot = 36 + self.inv.selected as i16;
+        let st = self.inv.held().clone();
+        self.out.push(S2C::SetSlot { window: 0, slot, stack: st });
+    }
+
+    // ------------------------------------------------------------ utilisation / placement
+
+    /// `C2S::UseItemOn` : interaction avec le bloc puis utilisation de l'objet (placement...).
+    /// `blockers` : boîtes des entités qui empêchent la pose (joueurs, mobs).
+    pub fn handle_use_item_on(&mut self, level: &mut Level, pos: BlockPos, face: Direction, cursor: Vec3, hand: Hand, blockers: &[Aabb]) {
+        if self.dead {
+            return;
+        }
+        let target = pos.relative(face);
+        if !level.is_loaded(pos) || !pos.in_height() || !self.in_reach(pos, USE_RANGE_SQ) {
+            self.resync_block(level, pos);
+            self.resync_block(level, target);
+            self.send_inventory();
+            return;
+        }
+        let state = level.get(pos);
+        let has_item = !self.inv.held().is_empty() || !self.inv.offhand.is_empty();
+        if self.mode != GameMode::Spectator && !(self.body.sneaking && has_item) && hand == Hand::Main {
+            match blocks::use_block(level, pos, state, Direction::from_yaw(self.body.yaw)) {
+                Interaction::Pass => {}
+                Interaction::Consumed => return,
+                Interaction::Open { ty, title, positions } => {
+                    self.open_window(level, ty, title, positions);
+                    return;
+                }
+                Interaction::Sleep(foot) => {
+                    self.try_sleep(level, foot);
+                    return;
+                }
+            }
+        }
+        if self.mode == GameMode::Spectator || self.mode == GameMode::Adventure {
+            return;
+        }
+        let stack = self.inv.hand(hand).clone();
+        if stack.is_empty() {
+            return;
+        }
+        let c = DVec3::new(cursor.x.clamp(0.0, 1.0) as f64, cursor.y.clamp(0.0, 1.0) as f64, cursor.z.clamp(0.0, 1.0) as f64);
+        let ok = match stack.name() {
+            "water_bucket" | "lava_bucket" => self.place_fluid(level, pos, face, hand, &stack),
+            "flint_and_steel" => self.ignite(level, pos, face),
+            n if n.ends_with("_hoe") => self.till(level, pos, face),
+            _ => self.place_block(level, pos, face, c, hand, &stack, blockers),
+        };
+        if !ok {
+            self.resync_block(level, pos);
+            self.resync_block(level, target);
+            self.send_inventory();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn place_block(&mut self, level: &mut Level, clicked: BlockPos, face: Direction, cursor: DVec3, hand: Hand, stack: &ItemStack, blockers: &[Aabb]) -> bool {
+        let r = registry();
+        let Some(block) = r.item_to_block(stack.item) else { return false };
+        let mut ctx = PlaceCtx {
+            clicked,
+            face,
+            cursor,
+            pos: clicked,
+            replace_clicked: false,
+            yaw: self.body.yaw,
+            pitch: self.body.pitch,
+            sneaking: self.body.sneaking,
+            item: stack.item,
+        };
+        let clicked_state = level.get(clicked);
+        if blocks::can_be_replaced(clicked_state, block, &ctx, true) {
+            ctx.replace_clicked = true;
+        } else {
+            ctx.pos = clicked.relative(face);
+            if !level.is_loaded(ctx.pos) || !ctx.pos.in_height() || !blocks::can_be_replaced(level.get(ctx.pos), block, &ctx, false) {
+                return false;
+            }
+        }
+        if !self.in_reach(ctx.pos, USE_RANGE_SQ) {
+            return false;
+        }
+        let Some(state) = blocks::placement_state(level, block, &ctx) else { return false };
+        // Pas d'entité dans le bloc posé.
+        let base = ctx.pos.as_dvec3();
+        for b in r.collision_shape(state) {
+            let bb = b.offset(base);
+            if blockers.iter().any(|e| e.intersects(&bb)) || level.entities.map.values().any(|e| matches!(e.data, crate::entity::EntityData::Mob(_)) && e.aabb().intersects(&bb)) {
+                return false;
+            }
+        }
+        if !level.set_block(ctx.pos, state, UPDATE_NEIGHBORS) {
+            return false;
+        }
+        blocks::on_placed(level, ctx.pos, state);
+        let s = info(state).sound;
+        level.play_sound(ctx.pos.center(), s.place, SoundCategory::Blocks, (s.volume + 1.0) / 2.0, s.pitch * 0.8, None);
+        if !self.creative() {
+            self.inv.hand_mut(hand).shrink(1);
+            self.send_hand(hand);
+        }
+        true
+    }
+
+    fn send_hand(&mut self, hand: Hand) {
+        let (slot, st) = match hand {
+            Hand::Main => (36 + self.inv.selected as i16, self.inv.held().clone()),
+            Hand::Off => (45, self.inv.offhand.clone()),
+        };
+        self.out.push(S2C::SetSlot { window: 0, slot, stack: st });
+    }
+
+    fn place_fluid(&mut self, level: &mut Level, pos: BlockPos, face: Direction, hand: Hand, stack: &ItemStack) -> bool {
+        let r = registry();
+        let water = stack.name() == "water_bucket";
+        let clicked = level.get(pos);
+        // Bloc immergeable cliqué (eau seulement) sinon bloc adjacent.
+        if water && r.prop(clicked, "waterlogged") == Some("false") {
+            level.set_block(pos, r.set_prop(clicked, "waterlogged", "true"), UPDATE_NEIGHBORS);
+        } else {
+            let target = if info(clicked).replaceable { pos } else { pos.relative(face) };
+            let ts = level.get(target);
+            if !level.is_loaded(target) || !(info(ts).replaceable || registry().is_air(ts)) {
+                return false;
+            }
+            if water && level.dimension == Dimension::Nether {
+                level.play_sound(target.center(), "block.fire.extinguish", SoundCategory::Blocks, 0.5, 2.6, None);
+            } else {
+                let fluid = r.default_state(if water { "water" } else { "lava" });
+                level.set_block(target, fluid, UPDATE_NEIGHBORS);
+            }
+        }
+        let snd = if water { "item.bucket.empty" } else { "item.bucket.empty_lava" };
+        level.play_sound(pos.center(), snd, SoundCategory::Blocks, 1.0, 1.0, None);
+        if !self.creative() {
+            *self.inv.hand_mut(hand) = ItemStack::of("bucket", 1);
+            self.send_hand(hand);
+        }
+        true
+    }
+
+    fn ignite(&mut self, level: &mut Level, pos: BlockPos, face: Direction) -> bool {
+        let r = registry();
+        let target = pos.relative(face);
+        if !registry().is_air(level.get(target)) {
+            return false;
+        }
+        let fire = r.default_state("fire");
+        if !blocks::can_survive(level, fire, target) {
+            return false;
+        }
+        level.set_block(target, fire, UPDATE_NEIGHBORS);
+        blocks::on_placed(level, target, fire);
+        level.play_sound(target.center(), "item.flintandsteel.use", SoundCategory::Blocks, 1.0, 1.0, None);
+        self.damage_held(level, 1);
+        true
+    }
+
+    fn till(&mut self, level: &mut Level, pos: BlockPos, face: Direction) -> bool {
+        let r = registry();
+        let s = level.get(pos);
+        let n = r.block_of(s).name.as_str();
+        if face == Direction::Down || !r.is_air(level.get(pos.up())) {
+            return false;
+        }
+        let new = match n {
+            "grass_block" | "grass_path" | "dirt" => r.default_state("farmland"),
+            "coarse_dirt" => r.default_state("dirt"),
+            _ => return false,
+        };
+        level.set_block(pos, new, UPDATE_NEIGHBORS);
+        level.play_sound(pos.center(), "item.hoe.till", SoundCategory::Blocks, 1.0, 1.0, None);
+        self.damage_held(level, 1);
+        true
+    }
+
+    /// `C2S::UseItem` (clic droit dans le vide) : manger, seau vide sur une source.
+    pub fn handle_use_item(&mut self, level: &mut Level, hand: Hand) {
+        if self.dead || self.mode == GameMode::Spectator {
+            return;
+        }
+        let stack = self.inv.hand(hand).clone();
+        if stack.is_empty() {
+            return;
+        }
+        if let Some(food) = registry().food(stack.item) {
+            let always = matches!(stack.name(), "golden_apple" | "enchanted_golden_apple" | "chorus_fruit" | "suspicious_stew");
+            if self.food < 20 || always || self.creative() {
+                let _ = food;
+                let ticks = if stack.name() == "dried_kelp" { 16 } else { 32 };
+                self.using = Some(Using { hand, ticks_left: ticks, item: stack.item });
+            }
+            return;
+        }
+        if stack.name() == "bucket" {
+            self.fill_bucket(level, hand);
+        }
+    }
+
+    pub fn handle_release_use(&mut self) {
+        self.using = None;
+    }
+
+    fn fill_bucket(&mut self, level: &mut Level, hand: Hand) {
+        let eye = self.eye();
+        let dir = self.body.look_dir();
+        let hit = voxel_core::raycast::raycast(level, eye, dir, 5.0, &mut |p, s, out| {
+            if physics::fluid_at(level, p).map(|f| f.source).unwrap_or(false) && registry().prop(s, "level").is_some() {
+                out.push(Aabb::UNIT);
+            } else {
+                out.extend_from_slice(registry().collision_shape(s));
+            }
+        });
+        let Some(h) = hit else { return };
+        let Some(f) = physics::fluid_at(level, h.pos) else { return };
+        if !f.source || registry().prop(h.state, "level").is_none() {
+            return;
+        }
+        level.set_block(h.pos, AIR, UPDATE_NEIGHBORS);
+        let (item, snd) = if f.kind == FluidKind::Water { ("water_bucket", "item.bucket.fill") } else { ("lava_bucket", "item.bucket.fill_lava") };
+        level.play_sound(h.pos.center(), snd, SoundCategory::Blocks, 1.0, 1.0, None);
+        if self.creative() {
+            let left = self.inv.add(ItemStack::of(item, 1));
+            let _ = left;
+        } else {
+            let st = self.inv.hand_mut(hand);
+            if st.count == 1 {
+                *st = ItemStack::of(item, 1);
+            } else {
+                st.shrink(1);
+                let left = self.inv.add(ItemStack::of(item, 1));
+                if !left.is_empty() {
+                    self.drop_stack(level, left, false);
+                }
+            }
+        }
+        self.send_inventory();
+    }
+
+    fn tick_using(&mut self, level: &mut Level) {
+        let Some(mut u) = self.using else { return };
+        let cur = self.inv.hand(u.hand).clone();
+        if cur.item != u.item || cur.is_empty() {
+            self.using = None;
+            return;
+        }
+        u.ticks_left = u.ticks_left.saturating_sub(1);
+        let elapsed = 32 - u.ticks_left.min(32);
+        if elapsed > 7 && u.ticks_left % 4 == 0 {
+            let pitch = 0.9 + level.rng.next_f32() * 0.2;
+            level.play_sound(self.body.pos, "entity.generic.eat", SoundCategory::Players, 0.5, pitch, None);
+            level.broadcast(ChunkPosOf::of(self.body.pos), None, S2C::EntityEvent { id: self.id, event: EntityEvent::EatingParticles });
+        }
+        if u.ticks_left == 0 {
+            self.using = None;
+            if let Some(f) = registry().food(u.item) {
+                self.food = (self.food as u32 + f.food_points as u32).min(20) as u8;
+                self.saturation = (self.saturation + f.saturation).min(self.food as f32);
+            }
+            level.play_sound(self.body.pos, "entity.player.burp", SoundCategory::Players, 0.5, level.rng.next_f32() * 0.1 + 0.9, None);
+            if !self.creative() {
+                let name = cur.name().to_string();
+                let st = self.inv.hand_mut(u.hand);
+                st.shrink(1);
+                if name.ends_with("_stew") || name == "beetroot_soup" {
+                    *st = ItemStack::of("bowl", 1);
+                } else if name == "honey_bottle" {
+                    *st = ItemStack::of("glass_bottle", 1);
+                }
+                self.send_hand(u.hand);
+            }
+        } else {
+            self.using = Some(u);
+        }
+    }
+
+    // ------------------------------------------------------------ inventaire
+
+    pub fn handle_select(&mut self, slot: u8) {
+        if slot < 9 {
+            self.inv.selected = slot;
+            self.dig = None;
+            self.using = None;
+        } else {
+            self.out.push(S2C::HeldSlot { slot: self.inv.selected });
+        }
+    }
+
+    pub fn handle_swap_hands(&mut self) {
+        if self.mode == GameMode::Spectator {
+            return;
+        }
+        let i = self.inv.selected as usize;
+        std::mem::swap(&mut self.inv.main[i], &mut self.inv.offhand);
+        self.send_hand(Hand::Main);
+        self.send_hand(Hand::Off);
+    }
+
+    /// Jette un objet devant le joueur (`dropItem(stack, false, true)`).
+    pub fn drop_stack(&mut self, level: &mut Level, stack: ItemStack, from_window: bool) {
+        if stack.is_empty() {
+            return;
+        }
+        let rng = &mut level.rng;
+        let pos = self.eye() - DVec3::new(0.0, 0.3, 0.0);
+        let (ys, yc) = (self.body.yaw.to_radians().sin() as f64, self.body.yaw.to_radians().cos() as f64);
+        let (ps, pc) = (self.body.pitch.to_radians().sin() as f64, self.body.pitch.to_radians().cos() as f64);
+        let a = rng.next_f64() * std::f64::consts::TAU;
+        let b = 0.02 * rng.next_f64();
+        let vel = DVec3::new(-ys * pc * 0.3 + a.cos() * b, -ps * 0.3 + 0.1 + (rng.next_f64() - rng.next_f64()) * 0.1, yc * pc * 0.3 + a.sin() * b);
+        let _ = from_window;
+        level.entities.spawn_item(pos, vel, stack, 40);
+    }
+
+    /// `C2S::DropHeld`.
+    pub fn handle_drop_held(&mut self, level: &mut Level, whole: bool) {
+        if self.dead || self.mode == GameMode::Spectator {
+            return;
+        }
+        let held = self.inv.held_mut();
+        if held.is_empty() {
+            return;
+        }
+        let n = if whole { held.count } else { 1 };
+        let st = held.split(n);
+        self.send_hand(Hand::Main);
+        self.drop_stack(level, st, false);
+    }
+
+    /// `C2S::CreativeSetSlot` (créatif uniquement, slot 1..=45 de la fenêtre 0, -1 = jeter).
+    pub fn handle_creative_set(&mut self, level: &mut Level, slot: i16, stack: ItemStack) {
+        if !self.creative() {
+            self.send_inventory();
+            return;
+        }
+        let mut st = stack;
+        let valid_item = st.is_empty() || registry().item(st.item).is_some();
+        if !valid_item || st.count > st.max_stack().max(1) || st.damage > st.max_damage() {
+            self.send_inventory();
+            return;
+        }
+        if let Some(t) = &mut st.tag {
+            if let Some(n) = &mut t.display_name {
+                n.truncate(64);
+            }
+            t.enchantments.truncate(16);
+            t.stored_enchantments.truncate(16);
+        }
+        if slot == -1 {
+            self.drop_stack(level, st, false);
+            return;
+        }
+        if !(1..=45).contains(&slot) {
+            self.send_inventory();
+            return;
+        }
+        let lay = inventory::layout(WindowType::Player);
+        match lay[slot as usize].storage {
+            inventory::Storage::Inv(k) => *self.inv.get_mut(k) = if st.is_empty() { ItemStack::EMPTY } else { st },
+            _ => self.send_inventory(),
+        }
+    }
+
+    fn open_window(&mut self, level: &mut Level, ty: WindowType, title: String, positions: Vec<BlockPos>) {
+        self.close_window(level);
+        self.next_window = self.next_window % 100 + 1;
+        let id = self.next_window;
+        let source = match ty {
+            WindowType::Crafting => WindowSource::CraftingTable { pos: positions[0], grid: vec![ItemStack::EMPTY; 9] },
+            _ => WindowSource::Blocks(positions.clone()),
+        };
+        let kind = match ty {
+            WindowType::Crafting => WindowKind::CraftingTable,
+            WindowType::Chest { rows } => WindowKind::Chest { rows },
+            WindowType::Furnace => match level.block_entity(positions[0]) {
+                Some(BlockEntity::Furnace { kind: FurnaceKind::Smoker, .. }) => WindowKind::Smoker,
+                Some(BlockEntity::Furnace { kind: FurnaceKind::BlastFurnace, .. }) => WindowKind::BlastFurnace,
+                _ => WindowKind::Furnace,
+            },
+            WindowType::Player => WindowKind::PlayerInventory,
+        };
+        if let WindowType::Chest { .. } = ty {
+            let snd = if registry().block_of(level.get(positions[0])).name == "barrel" { "block.barrel.open" } else { "block.chest.open" };
+            level.play_sound(positions[0].center(), snd, SoundCategory::Blocks, 0.5, level.rng.next_f32() * 0.1 + 0.9, None);
+        }
+        self.window = Some(OpenWindow { id, ty, source, last_props: [-1; 4] });
+        self.out.push(S2C::OpenWindow { window: id, kind, title });
+        self.send_window(level);
+    }
+
+    /// Contenu du conteneur externe de la fenêtre ouverte.
+    fn load_ext(&self, level: &Level) -> Option<Vec<ItemStack>> {
+        let w = self.window.as_ref()?;
+        match &w.source {
+            WindowSource::CraftingTable { grid, .. } => Some(grid.clone()),
+            WindowSource::Blocks(ps) => {
+                let mut v = Vec::new();
+                for p in ps {
+                    match level.block_entity(*p)? {
+                        BlockEntity::Container { items, .. } => {
+                            let mut it = items.clone();
+                            it.resize(27, ItemStack::EMPTY);
+                            v.extend(it);
+                        }
+                        BlockEntity::Furnace { items, .. } => v.extend(items.iter().cloned()),
+                        _ => return None,
+                    }
+                }
+                (v.len() == w.ty.ext_size()).then_some(v)
+            }
+        }
+    }
+
+    fn store_ext(&mut self, level: &mut Level, ext: Vec<ItemStack>) {
+        let Some(w) = self.window.as_mut() else { return };
+        match &mut w.source {
+            WindowSource::CraftingTable { grid, .. } => *grid = ext,
+            WindowSource::Blocks(ps) => {
+                let mut off = 0;
+                for p in ps.clone() {
+                    match level.block_entity_mut(p) {
+                        Some(BlockEntity::Container { items, .. }) => {
+                            let n = items.len().min(27);
+                            items[..n].clone_from_slice(&ext[off..off + n]);
+                            off += 27;
+                        }
+                        Some(BlockEntity::Furnace { items, cook_time, cook_total, kind, .. }) => {
+                            if items[0].item != ext[0].item {
+                                *cook_time = 0;
+                                *cook_total = smelting::cook_time((*kind).into());
+                            }
+                            items.clone_from_slice(&ext[off..off + 3]);
+                            off += 3;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Envoie le contenu complet de la fenêtre ouverte (ou de l'inventaire).
+    pub fn send_window(&mut self, level: &Level) {
+        let Some(w) = self.window.clone() else {
+            self.send_inventory();
+            return;
+        };
+        let Some(mut ext) = self.load_ext(level) else {
+            self.force_close(level);
+            return;
+        };
+        let mut inv = self.inv.clone();
+        let win = Window::new(w.ty, &mut inv, &mut ext, self.creative());
+        let slots = win.slots();
+        self.out.push(S2C::WindowItems { window: w.id, slots, carried: self.inv.carried.clone() });
+    }
+
+    fn force_close(&mut self, level: &Level) {
+        if let Some(w) = self.window.take() {
+            self.out.push(S2C::CloseWindow { window: w.id });
+            if let WindowSource::CraftingTable { grid, .. } = w.source {
+                for s in grid {
+                    let left = self.inv.add(s);
+                    let _ = left;
+                }
+            }
+            let _ = level;
+            self.send_inventory();
+        }
+    }
+
+    /// `C2S::ClickSlot`.
+    pub fn handle_click(&mut self, level: &mut Level, window: u8, slot: i16, button: u8, mode: ClickMode) {
+        if self.dead || self.mode == GameMode::Spectator {
+            self.send_window(level);
+            return;
+        }
+        let creative = self.creative();
+        let result = if window == 0 {
+            if self.window.is_some() {
+                // Clic sur l'inventaire alors qu'une autre fenêtre est ouverte : refus.
+                Err(inventory::InvalidClick)
+            } else {
+                inventory::click_player_window(&mut self.inv, creative, slot, button, mode, &mut self.drag)
+            }
+        } else {
+            match self.window.clone() {
+                Some(w) if w.id == window => match self.load_ext(level) {
+                    Some(mut ext) => {
+                        let mut drag = std::mem::take(&mut self.drag);
+                        let res = {
+                            let mut win = Window::new(w.ty, &mut self.inv, &mut ext, creative);
+                            win.click(slot, button, mode, &mut drag)
+                        };
+                        self.drag = drag;
+                        if res.is_ok() {
+                            self.store_ext(level, ext);
+                        }
+                        res
+                    }
+                    None => Err(inventory::InvalidClick),
+                },
+                _ => Err(inventory::InvalidClick),
+            }
+        };
+        match result {
+            Ok(out) => {
+                for d in out.drops {
+                    self.drop_stack(level, d, true);
+                }
+                if out.smelted_taken > 0 {
+                    self.take_furnace_xp(level);
+                }
+                if out.crafted > 0 {
+                    self.add_exhaustion(0.0);
+                }
+            }
+            Err(_) => log::debug!("{} : clic invalide (fenêtre {window}, slot {slot})", self.name),
+        }
+        // Resynchronisation complète après chaque transaction.
+        self.send_window(level);
+    }
+
+    fn take_furnace_xp(&mut self, level: &mut Level) {
+        let Some(WindowSource::Blocks(ps)) = self.window.as_ref().map(|w| w.source.clone()) else { return };
+        if let Some(BlockEntity::Furnace { xp, .. }) = level.block_entity_mut(ps[0]) {
+            let total = *xp;
+            *xp = 0.0;
+            let mut n = total.floor() as u32;
+            if level.rng.next_f32() < total.fract() {
+                n += 1;
+            }
+            if n > 0 {
+                level.entities.spawn_xp(self.body.pos, n);
+            }
+        }
+    }
+
+    /// `C2S::CloseWindow` : grilles rendues, curseur jeté.
+    pub fn close_window(&mut self, level: &mut Level) {
+        let mut give = Vec::new();
+        if let Some(w) = self.window.take() {
+            if let WindowSource::CraftingTable { grid, .. } = w.source {
+                give.extend(grid);
+            }
+            if matches!(w.ty, WindowType::Chest { .. }) {
+                if let WindowSource::Blocks(ps) = &w.source {
+                    level.play_sound(ps[0].center(), "block.chest.close", SoundCategory::Blocks, 0.5, level.rng.next_f32() * 0.1 + 0.9, None);
+                }
+            }
+        } else {
+            give.extend(self.inv.craft.iter_mut().map(std::mem::take));
+        }
+        let carried = std::mem::take(&mut self.inv.carried);
+        for s in give {
+            let left = self.inv.add(s);
+            self.drop_stack(level, left, true);
+        }
+        self.drop_stack(level, carried, true);
+        self.drag = DragState::default();
+        self.send_inventory();
+    }
+
+    fn tick_window(&mut self, level: &mut Level) {
+        let Some(w) = self.window.clone() else { return };
+        let pos = match &w.source {
+            WindowSource::CraftingTable { pos, .. } => *pos,
+            WindowSource::Blocks(ps) => ps[0],
+        };
+        let block_ok = match &w.source {
+            WindowSource::CraftingTable { .. } => info(level.get(pos)).kind == Kind::CraftingTable,
+            WindowSource::Blocks(ps) => ps.iter().all(|p| level.block_entity(*p).is_some()),
+        };
+        if !block_ok || self.body.pos.distance_squared(pos.center()) > 64.0 {
+            self.out.push(S2C::CloseWindow { window: w.id });
+            self.close_window(level);
+            return;
+        }
+        if let WindowSource::Blocks(ps) = &w.source {
+            if ps.iter().any(|p| level.be_dirty.contains(p)) {
+                self.send_window(level);
+            }
+            if w.ty == WindowType::Furnace {
+                if let Some(be) = level.block_entity(ps[0]) {
+                    let props = smelting::window_properties(be);
+                    for i in 0..4 {
+                        if props[i] != w.last_props[i] {
+                            self.out.push(S2C::WindowProperty { window: w.id, property: i as u16, value: props[i] });
+                        }
+                    }
+                    if let Some(ww) = self.window.as_mut() {
+                        ww.last_props = props;
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ survie
+
+    pub fn add_exhaustion(&mut self, v: f32) {
+        if matches!(self.mode, GameMode::Survival | GameMode::Adventure) {
+            self.exhaustion = (self.exhaustion + v).min(40.0);
+        }
+    }
+
+    /// Dégâts (`attackEntityFrom` simplifié : invulnérabilité 10 ticks, armure). Renvoie vrai si appliqués.
+    pub fn damage(&mut self, level: &mut Level, amount: f32, cause: DamageCause) -> bool {
+        if self.dead || amount <= 0.0 {
+            return false;
+        }
+        if !self.mode.takes_damage() && !matches!(cause, DamageCause::Void | DamageCause::Kill) {
+            return false;
+        }
+        let mut amount = amount;
+        if self.hurt_resistant > 10 {
+            if amount <= self.last_damage {
+                return false;
+            }
+            let diff = amount - self.last_damage;
+            self.last_damage = amount;
+            amount = diff;
+        } else {
+            self.last_damage = amount;
+            self.hurt_resistant = 20;
+        }
+        if !cause.bypasses_armor() {
+            let (armor, tough) = self.inv.armor.iter().map(|s| items::armor_points(s.item)).fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
+            let f = 2.0 + tough / 4.0;
+            let g = (armor - amount / f).clamp(armor * 0.2, 20.0);
+            amount *= 1.0 - g / 25.0;
+        }
+        self.add_exhaustion(0.1);
+        self.health = (self.health - amount).max(0.0);
+        let hurt_snd = match cause {
+            DamageCause::Drown => "entity.player.hurt_drown",
+            DamageCause::OnFire | DamageCause::InFire | DamageCause::Lava => "entity.player.hurt_on_fire",
+            _ => "entity.player.hurt",
+        };
+        level.play_sound(self.body.pos, hurt_snd, SoundCategory::Players, 1.0, 1.0, None);
+        level.broadcast(ChunkPosOf::of(self.body.pos), None, S2C::EntityEvent { id: self.id, event: EntityEvent::Hurt });
+        if self.health <= 0.0 {
+            self.die(level, cause);
+        }
+        true
+    }
+
+    pub fn die(&mut self, level: &mut Level, cause: DamageCause) {
+        if self.dead {
+            return;
+        }
+        self.dead = true;
+        self.health = 0.0;
+        self.dig = None;
+        self.using = None;
+        self.close_window(level);
+        let msg = cause.death_message(&self.name);
+        level.play_sound(self.body.pos, "entity.player.death", SoundCategory::Players, 1.0, 1.0, None);
+        level.broadcast(ChunkPosOf::of(self.body.pos), None, S2C::EntityEvent { id: self.id, event: EntityEvent::Death });
+        if !level.rules.keep_inventory {
+            for s in self.inv.drain_all() {
+                let p = self.body.pos + DVec3::new(0.0, 1.0, 0.0);
+                let a = level.rng.next_f64() * std::f64::consts::TAU;
+                let f = level.rng.next_f64() * 0.5;
+                level.entities.spawn_item(p, DVec3::new(-a.sin() * f, 0.2, a.cos() * f), s, 40);
+            }
+            let xp = (self.xp_level * 7).min(100);
+            if xp > 0 {
+                level.entities.spawn_xp(self.body.pos, xp);
+            }
+            self.xp_level = 0;
+            self.xp_progress = 0.0;
+            self.xp_total = 0;
+        }
+        self.out.push(S2C::Death { message: msg.clone() });
+        self.chat_out.push(msg);
+        self.sync_stats();
+    }
+
+    /// Réapparition (`C2S::Respawn`) au point donné.
+    pub fn respawn(&mut self, spawn_pos: DVec3) {
+        self.dead = false;
+        self.health = 20.0;
+        self.food = 20;
+        self.saturation = 5.0;
+        self.exhaustion = 0.0;
+        self.air = 300;
+        self.fire_ticks = 0;
+        self.hurt_resistant = 0;
+        self.body = PlayerBody::new(spawn_pos);
+        self.abilities = abilities_for(self.mode);
+        self.out.push(S2C::Respawn { dimension: self.dimension, mode: self.mode });
+        self.teleport(spawn_pos);
+        self.send_full_state();
+    }
+
+    pub fn add_xp(&mut self, n: u32) {
+        self.xp_total = self.xp_total.saturating_add(n);
+        self.xp_progress += n as f32 / xp_bar_cap(self.xp_level) as f32;
+        while self.xp_progress >= 1.0 {
+            self.xp_progress = (self.xp_progress - 1.0) * xp_bar_cap(self.xp_level) as f32;
+            self.xp_level += 1;
+            self.xp_progress /= xp_bar_cap(self.xp_level) as f32;
+        }
+    }
+
+    fn try_sleep(&mut self, level: &mut Level, foot: BlockPos) {
+        let t = level.day_time % 24000;
+        let night = (12541..=23458).contains(&t);
+        if level.dimension != Dimension::Overworld {
+            self.out.push(S2C::Chat { text: "You can't sleep here".into(), kind: ChatKind::ActionBar });
+            return;
+        }
+        // Le point de réapparition est défini même de jour (1.16).
+        self.spawn = Some(foot);
+        if !night {
+            self.out.push(S2C::Chat { text: "You can only sleep at night".into(), kind: ChatKind::ActionBar });
+            return;
+        }
+        if self.body.pos.distance_squared(foot.center()) > 9.0 {
+            self.out.push(S2C::Chat { text: "You may not rest now; the bed is too far away".into(), kind: ChatKind::ActionBar });
+            return;
+        }
+        self.sleeping = Some(foot);
+        self.sleep_ticks = 0;
+        self.body.pos = DVec3::new(foot.x as f64 + 0.5, foot.y as f64 + 0.5625, foot.z as f64 + 0.5);
+        self.out.push(S2C::Chat { text: "Respawn point set".into(), kind: ChatKind::System });
+    }
+
+    pub fn wake_up(&mut self) {
+        if self.sleeping.take().is_some() {
+            self.sleep_ticks = 0;
+            let p = self.body.pos + DVec3::new(0.0, 0.5, 0.0);
+            self.teleport(p);
+        }
+    }
+
+    /// Tick serveur du joueur (faim, régénération, noyade, lave, vide, casse, fenêtre).
+    pub fn tick(&mut self, level: &mut Level) {
+        self.ticks += 1;
+        self.attack_ticks = self.attack_ticks.saturating_add(1);
+        if self.hurt_resistant > 0 {
+            self.hurt_resistant -= 1;
+        }
+        if self.sleeping.is_some() {
+            self.sleep_ticks += 1;
+        }
+        if !self.dead {
+            self.tick_digging(level);
+            self.tick_using(level);
+            self.tick_window(level);
+            self.tick_environment(level);
+            self.tick_food(level);
+        }
+        self.sync_stats();
+    }
+
+    fn tick_environment(&mut self, level: &mut Level) {
+        let pos = self.body.pos;
+        // Vide.
+        if pos.y < -64.0 {
+            self.damage(level, 4.0, DamageCause::Void);
+        }
+        // Noyade.
+        let eye = self.eye();
+        let eb = BlockPos::from_vec(eye);
+        let eyes_in_water = physics::fluid_at(level, eb)
+            .map(|f| f.kind == FluidKind::Water && eye.y < eb.y as f64 + physics::fluid_height(level, eb, &f) as f64)
+            .unwrap_or(false);
+        if eyes_in_water && self.mode.takes_damage() {
+            self.air -= 1;
+            if self.air <= -20 {
+                self.air = 0;
+                self.damage(level, 2.0, DamageCause::Drown);
+            }
+        } else if self.air < 300 {
+            self.air = (self.air + 4).min(300);
+        }
+        // Lave / feu / cactus (blocs touchés).
+        let bb = self.aabb().inflate(-0.001, -0.001, -0.001);
+        let mut lava = false;
+        let mut fire = false;
+        let mut water = false;
+        let mut cactus = false;
+        for x in bb.min.x.floor() as i32..=bb.max.x.floor() as i32 {
+            for y in bb.min.y.floor() as i32..=bb.max.y.floor() as i32 {
+                for z in bb.min.z.floor() as i32..=bb.max.z.floor() as i32 {
+                    let p = BlockPos::new(x, y, z);
+                    let s = level.get(p);
+                    match info(s).kind {
+                        Kind::Lava => lava = true,
+                        Kind::Fire => fire = true,
+                        _ => {}
+                    }
+                    if registry().has_flag(s, voxel_core::registry::flags::WATER) {
+                        water = true;
+                    }
+                }
+            }
+        }
+        let cb = self.aabb().inflate(0.01, 0.0, 0.01);
+        for x in cb.min.x.floor() as i32..=cb.max.x.floor() as i32 {
+            for y in cb.min.y.floor() as i32..=cb.max.y.floor() as i32 {
+                for z in cb.min.z.floor() as i32..=cb.max.z.floor() as i32 {
+                    if info(level.get(BlockPos::new(x, y, z))).kind == Kind::Cactus {
+                        cactus = true;
+                    }
+                }
+            }
+        }
+        if lava {
+            self.fire_ticks = self.fire_ticks.max(300);
+            self.damage(level, 4.0, DamageCause::Lava);
+        } else if fire {
+            self.fire_ticks = self.fire_ticks.max(160);
+            self.damage(level, 1.0, DamageCause::InFire);
+        }
+        if cactus {
+            self.damage(level, 1.0, DamageCause::Cactus);
+        }
+        if water && self.fire_ticks > 0 {
+            self.fire_ticks = 0;
+        }
+        if self.fire_ticks > 0 {
+            if self.fire_ticks % 20 == 0 && !lava && !fire {
+                self.damage(level, 1.0, DamageCause::OnFire);
+            }
+            self.fire_ticks -= 1;
+        }
+    }
+
+    /// `FoodStats.tick` 1.16.5 (+ régénération en paisible).
+    fn tick_food(&mut self, level: &mut Level) {
+        if !self.mode.takes_damage() {
+            return;
+        }
+        let diff = level.difficulty;
+        let natural = level.rules.natural_regeneration;
+        if diff == Difficulty::Peaceful && natural {
+            if self.health < 20.0 && self.ticks % 20 == 0 {
+                self.health = (self.health + 1.0).min(20.0);
+            }
+            if self.food < 20 && self.ticks % 10 == 0 {
+                self.food += 1;
+            }
+        }
+        if self.exhaustion > 4.0 {
+            self.exhaustion -= 4.0;
+            if self.saturation > 0.0 {
+                self.saturation = (self.saturation - 1.0).max(0.0);
+            } else if diff != Difficulty::Peaceful {
+                self.food = self.food.saturating_sub(1);
+            }
+        }
+        let should_heal = self.health > 0.0 && self.health < 20.0;
+        if natural && self.saturation > 0.0 && should_heal && self.food >= 20 {
+            self.food_timer += 1;
+            if self.food_timer >= 10 {
+                let f = self.saturation.min(6.0);
+                self.health = (self.health + f / 6.0).min(20.0);
+                self.add_exhaustion(f);
+                self.food_timer = 0;
+            }
+        } else if natural && self.food >= 18 && should_heal {
+            self.food_timer += 1;
+            if self.food_timer >= 80 {
+                self.health = (self.health + 1.0).min(20.0);
+                self.add_exhaustion(6.0);
+                self.food_timer = 0;
+            }
+        } else if self.food == 0 {
+            self.food_timer += 1;
+            if self.food_timer >= 80 {
+                if self.health > 10.0 || diff == Difficulty::Hard || (self.health > 1.0 && diff == Difficulty::Normal) {
+                    self.damage(level, 1.0, DamageCause::Starve);
+                }
+                self.food_timer = 0;
+            }
+        } else {
+            self.food_timer = 0;
+        }
+    }
+
+    /// Ramasse les objets et orbes proches (`onCollideWithPlayer`).
+    pub fn pickup(&mut self, level: &mut Level) {
+        if self.dead || self.mode == GameMode::Spectator {
+            return;
+        }
+        let area = self.aabb().inflate(1.0, 0.5, 1.0);
+        let mut ids: Vec<EntityId> = level.entities.map.iter().filter(|(_, e)| !e.removed && e.aabb().intersects(&area)).map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        let mut changed = false;
+        for id in ids {
+            let Some(e) = level.entities.map.get_mut(&id) else { continue };
+            match &mut e.data {
+                crate::entity::EntityData::Item { stack, pickup_delay, .. } => {
+                    if *pickup_delay != 0 {
+                        continue;
+                    }
+                    let before = stack.count;
+                    let left = self.inv.add(stack.clone());
+                    let taken = before - left.count;
+                    if taken == 0 {
+                        continue;
+                    }
+                    changed = true;
+                    level.entities.collected.push((id, self.id, taken));
+                    if left.is_empty() {
+                        e.removed = true;
+                    } else {
+                        *stack = left;
+                        e.moved = true;
+                    }
+                    let pitch = ((level.rng.next_f32() - level.rng.next_f32()) * 0.7 + 1.0) * 2.0;
+                    level.play_sound(self.body.pos, "entity.item.pickup", SoundCategory::Players, 0.2, pitch, None);
+                }
+                crate::entity::EntityData::XpOrb { value, .. } => {
+                    let v = *value as u32;
+                    e.removed = true;
+                    level.entities.collected.push((id, self.id, 1));
+                    self.add_xp(v);
+                    let pitch = (level.rng.next_f32() - level.rng.next_f32()) * 0.35 + 0.9;
+                    level.play_sound(self.body.pos, "entity.experience_orb.pickup", SoundCategory::Players, 0.1, pitch, None);
+                }
+                _ => {}
+            }
+        }
+        // Les entités ramassées sont retirées au prochain tick ; on retire tout de suite les vides.
+        let gone: Vec<EntityId> = level.entities.map.iter().filter(|(_, e)| e.removed).map(|(id, _)| *id).collect();
+        for id in gone {
+            level.entities.remove(id);
+        }
+        if changed {
+            if self.window.is_some() {
+                self.send_window(level);
+            } else {
+                self.send_inventory();
+            }
+        }
+    }
+}
+
+/// Raccourci : chunk d'une position monde.
+struct ChunkPosOf;
+impl ChunkPosOf {
+    fn of(p: DVec3) -> voxel_core::ChunkPos {
+        voxel_core::ChunkPos::from_world(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use voxel_core::{Chunk, ChunkPos};
+
+    fn level() -> Level {
+        let mut l = Level::new(Dimension::Overworld, 1);
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                let mut c = Chunk::new(ChunkPos::new(cx, cz));
+                for x in 0..16 {
+                    for z in 0..16 {
+                        for y in 0..64 {
+                            c.set(x, y, z, 1);
+                        }
+                    }
+                }
+                c.status = voxel_core::chunk::ChunkStatus::Full;
+                l.chunks.insert(c.pos, Box::new(c));
+            }
+        }
+        l
+    }
+
+    fn player(mode: GameMode) -> PlayerState {
+        let mut p = PlayerState::new(1, "Steve", PlayerSave { pos: [0.5, 64.0, 0.5], game_mode: mode, ..Default::default() });
+        p.body.on_ground = true;
+        p
+    }
+
+    #[test]
+    fn survival_break_requires_time_and_drops_with_tool() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        let pos = BlockPos::new(1, 63, 0);
+        // Pierre à la main : 150 ticks, aucun objet.
+        p.handle_dig(&mut l, DigAction::Start, pos, Direction::Up);
+        for _ in 0..10 {
+            l.time += 1;
+            p.tick(&mut l);
+        }
+        p.handle_dig(&mut l, DigAction::Finish, pos, Direction::Up);
+        assert_eq!(l.get(pos), 1, "fin trop tôt : refusée (casse différée)");
+        // Pioche en pierre : 1.5*1.5/4 s = 12 ticks.
+        p.handle_dig(&mut l, DigAction::Abort, pos, Direction::Up);
+        p.inv.main[0] = ItemStack::of("stone_pickaxe", 1);
+        p.handle_dig(&mut l, DigAction::Start, pos, Direction::Up);
+        for _ in 0..12 {
+            l.time += 1;
+            p.tick(&mut l);
+        }
+        p.handle_dig(&mut l, DigAction::Finish, pos, Direction::Up);
+        assert!(registry().is_air(l.get(pos)));
+        assert_eq!(p.inv.main[0].damage, 1, "outil usé");
+        let drop = l.entities.map.values().find_map(|e| match &e.data {
+            crate::entity::EntityData::Item { stack, .. } => Some(stack.clone()),
+            _ => None,
+        });
+        assert_eq!(drop.unwrap().name(), "cobblestone");
+        // Ramassage après le délai de 10 ticks.
+        let ticking = [ChunkPos::new(0, 0)].into_iter().collect();
+        for _ in 0..30 {
+            l.tick(&ticking);
+            p.pickup(&mut l);
+        }
+        assert_eq!(p.inv.count(registry().item_id("cobblestone")), 1);
+    }
+
+    #[test]
+    fn out_of_range_and_creative() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        let far = BlockPos::new(9, 63, 0);
+        p.handle_dig(&mut l, DigAction::Start, far, Direction::Up);
+        assert!(p.dig.is_none(), "hors de portée refusé");
+        assert!(p.out.iter().any(|m| matches!(m, S2C::BlockUpdate { pos, .. } if *pos == far)));
+        p.inv.main[0] = ItemStack::of("dirt", 5);
+        p.handle_use_item_on(&mut l, BlockPos::new(12, 63, 0), Direction::Up, Vec3::new(0.5, 1.0, 0.5), Hand::Main, &[p.aabb()]);
+        assert!(registry().is_air(l.get(BlockPos::new(12, 64, 0))));
+        assert_eq!(p.inv.main[0].count, 5);
+        // Placement valide, mais pas dans le joueur.
+        p.handle_use_item_on(&mut l, BlockPos::new(2, 63, 0), Direction::Up, Vec3::new(0.5, 1.0, 0.5), Hand::Main, &[p.aabb()]);
+        assert_eq!(registry().block_of(l.get(BlockPos::new(2, 64, 0))).name, "dirt");
+        assert_eq!(p.inv.main[0].count, 4);
+        p.handle_use_item_on(&mut l, BlockPos::new(0, 63, 0), Direction::Up, Vec3::new(0.5, 1.0, 0.5), Hand::Main, &[p.aabb()]);
+        assert!(registry().is_air(l.get(BlockPos::new(0, 64, 0))), "pas de bloc dans le joueur");
+        // Créatif : casse instantanée sans objet, pas de consommation.
+        let mut c = player(GameMode::Creative);
+        c.handle_dig(&mut l, DigAction::Start, BlockPos::new(1, 63, 1), Direction::Up);
+        assert!(registry().is_air(l.get(BlockPos::new(1, 63, 1))));
+    }
+
+    #[test]
+    fn move_validation_rejects_teleport_and_noclip() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        p.handle_move(&mut l, DVec3::new(0.7, 64.0, 0.5), 0.0, 0.0, true);
+        assert!(p.teleport_pending.is_none());
+        p.handle_move(&mut l, DVec3::new(20.0, 64.0, 0.5), 0.0, 0.0, true);
+        let id = p.teleport_pending.expect("trop rapide : corrigé");
+        assert!((p.body.pos.x - 0.7).abs() < 1e-9);
+        p.teleport_ack(id);
+        // Dans un mur : refusé.
+        l.set_block(BlockPos::new(1, 64, 0), 1, 0);
+        l.set_block(BlockPos::new(1, 65, 0), 1, 0);
+        p.handle_move(&mut l, DVec3::new(1.5, 64.0, 0.5), 0.0, 0.0, true);
+        assert!(p.teleport_pending.is_some());
+    }
+
+    #[test]
+    fn fall_damage_and_food() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        p.body.on_ground = false;
+        let mut y = 74.0;
+        p.body.pos.y = y;
+        while y > 64.0 {
+            y = (y - 0.9f64).max(64.0);
+            p.handle_move(&mut l, DVec3::new(0.5, y, 0.5), 0.0, 0.0, y <= 64.0);
+        }
+        assert!((p.health - 13.0).abs() < 1e-3, "chute de 10 blocs = 7 dégâts : {}", p.health);
+        // Régénération rapide : saturation > 0 et faim 20 -> soin toutes les 10 ticks.
+        p.food = 20;
+        p.saturation = 5.0;
+        let h = p.health;
+        for _ in 0..10 {
+            p.tick(&mut l);
+        }
+        assert!(p.health > h);
+        // Manger : 32 ticks.
+        p.food = 10;
+        p.inv.main[0] = ItemStack::of("bread", 2);
+        p.handle_use_item(&mut l, Hand::Main);
+        for _ in 0..32 {
+            p.tick(&mut l);
+        }
+        assert_eq!(p.food, 15);
+        assert_eq!(p.inv.main[0].count, 1);
+    }
+
+    #[test]
+    fn crafting_table_window_and_chest_persistence() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        let r = registry();
+        l.set_block(BlockPos::new(1, 64, 0), r.default_state("chest"), UPDATE_NEIGHBORS);
+        p.inv.main[0] = ItemStack::of("diamond", 3);
+        p.handle_use_item_on(&mut l, BlockPos::new(1, 64, 0), Direction::Up, Vec3::new(0.5, 1.0, 0.5), Hand::Main, &[]);
+        let id = p.window.as_ref().expect("coffre ouvert").id;
+        // Shift-clic depuis la barre (slot 27 + 27 = 54) vers le coffre.
+        p.handle_click(&mut l, id, 54, 0, ClickMode::QuickMove);
+        match l.block_entity(BlockPos::new(1, 64, 0)) {
+            Some(BlockEntity::Container { items, .. }) => assert_eq!(items[0].count, 3),
+            other => panic!("{other:?}"),
+        }
+        assert!(p.inv.main[0].is_empty());
+        p.close_window(&mut l);
+        // Casser le coffre lâche son contenu.
+        p.mode = GameMode::Creative;
+        l.destroy_block(BlockPos::new(1, 64, 0), true, None);
+        let n: u32 = l
+            .entities
+            .map
+            .values()
+            .filter_map(|e| match &e.data {
+                crate::entity::EntityData::Item { stack, .. } if stack.name() == "diamond" => Some(stack.count as u32),
+                _ => None,
+            })
+            .sum();
+        assert_eq!(n, 3);
+    }
+}
