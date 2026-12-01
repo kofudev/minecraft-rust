@@ -2554,7 +2554,9 @@ dependencies = [
  "log",
  "rustc-hash 2.1.3",
  "serde",
+ "serde_json",
  "voxel-core",
+ "voxel-net",
  "voxel-world",
 ]
 

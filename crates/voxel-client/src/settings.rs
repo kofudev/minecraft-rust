@@ -29,6 +29,12 @@ pub struct Settings {
     pub keys: std::collections::BTreeMap<String, String>,
     pub language: String,
     pub show_debug: bool,
+    /// Indicateur d'attaque : 0 désactivé, 1 réticule, 2 barre d'action.
+    pub attack_indicator: u8,
+    /// Dernière adresse saisie en connexion directe.
+    pub last_server: String,
+    /// Difficulté proposée à la création d'un monde.
+    pub default_difficulty: String,
 }
 
 impl Default for Settings {
@@ -56,6 +62,9 @@ impl Default for Settings {
             keys: Default::default(),
             language: "fr_fr".into(),
             show_debug: false,
+            attack_indicator: 1,
+            last_server: String::new(),
+            default_difficulty: "normal".into(),
         }
     }
 }
@@ -71,6 +80,11 @@ impl Settings {
                 let _ = std::fs::rename(&tmp, path);
             }
         }
+    }
+    /// Volume effectif d'une catégorie (maître × catégorie), 0..1.
+    pub fn volume(&self, category: &str) -> f32 {
+        let c = if category == "music" { self.music_volume } else { self.sound_volumes.get(category).copied().unwrap_or(1.0) };
+        (self.master_volume * c).clamp(0.0, 1.0)
     }
     pub fn render_settings(&self) -> RenderSettings {
         RenderSettings {

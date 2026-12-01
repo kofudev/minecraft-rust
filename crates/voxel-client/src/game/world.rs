@@ -49,6 +49,11 @@ pub struct ClientEntity {
     pub limb_swing_amount: f32,
     pub prev_limb_swing_amount: f32,
     pub age: u32,
+    /// Interpolation réseau en cours (ticks restants, `bodyTrackingIncrements` vanilla).
+    pub interp_steps: u8,
+    pub target_yaw: f32,
+    pub target_pitch: f32,
+    pub target_head_yaw: f32,
 }
 
 impl ClientEntity {
@@ -76,6 +81,10 @@ impl ClientEntity {
             limb_swing_amount: 0.0,
             prev_limb_swing_amount: 0.0,
             age: 0,
+            interp_steps: 0,
+            target_yaw: yaw,
+            target_pitch: pitch,
+            target_head_yaw: head_yaw,
         }
     }
     /// Position interpolée pour le rendu (`partial` ∈ [0,1]).
@@ -95,6 +104,10 @@ pub struct ClientWorld {
     pub thunder: f32,
     /// Progression de casse des autres joueurs : (pos -> stage 0..9).
     pub break_progress: FxHashMap<BlockPos, (EntityId, u8)>,
+    /// Entités de bloc (JSON de `voxel_core::BlockEntity`) reçues du serveur.
+    pub block_entities: FxHashMap<BlockPos, String>,
+    /// Évènements de bloc (coffre qui s'ouvre...) à consommer par le rendu : (pos, type, paramètre).
+    pub block_events: Vec<(BlockPos, u8, u8)>,
     events: Vec<RenderEvent>,
     dirty: FxHashSet<SectionPos>,
 }
@@ -110,6 +123,8 @@ impl ClientWorld {
             rain: 0.0,
             thunder: 0.0,
             break_progress: FxHashMap::default(),
+            block_entities: FxHashMap::default(),
+            block_events: Vec::new(),
             events: Vec::new(),
             dirty: FxHashSet::default(),
         }
@@ -149,6 +164,8 @@ impl ClientWorld {
         }
         self.entities.clear();
         self.break_progress.clear();
+        self.block_entities.clear();
+        self.block_events.clear();
     }
 
     /// Marque la section contenant `pos` et ses voisines touchées comme sales.

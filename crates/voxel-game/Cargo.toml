@@ -8,7 +8,9 @@ license.workspace = true
 [dependencies]
 voxel-core.workspace = true
 voxel-world.workspace = true
+voxel-net.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 rustc-hash.workspace = true
 log.workspace = true
 glam.workspace = true

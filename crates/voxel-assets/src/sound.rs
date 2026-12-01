@@ -21,3 +21,43 @@ impl SoundLibrary {
         self.events.get(event).map(|v| v.as_slice()).unwrap_or(&[])
     }
 }
+
+/// Complète la bibliothèque avec des sons originaux synthétisés (WAV en mémoire) pour
+/// chaque évènement 1.16.5 absent et couvert par [`crate::texgen::sfx::synth`].
+/// Les évènements non couverts restent sans variante : silence explicite côté client.
+pub fn fill_missing(lib: &mut SoundLibrary) {
+    for event in crate::texgen::sfx::event_names() {
+        if lib.events.get(&event).is_some_and(|v| !v.is_empty()) {
+            continue;
+        }
+        let n = crate::texgen::sfx::variant_count(&event);
+        let variants: Vec<SoundVariant> = (0..n)
+            .filter_map(|i| crate::texgen::sfx::synth(&event, i))
+            .map(|data| SoundVariant { data: Arc::new(data), volume: 1.0, pitch: 1.0, weight: 1 })
+            .collect();
+        if !variants.is_empty() {
+            lib.events.insert(event, variants);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bibliotheque_originale() {
+        let mut lib = SoundLibrary::default();
+        fill_missing(&mut lib);
+        assert!(lib.variants("block.stone.step").len() >= 3);
+        assert!(!lib.variants("entity.cow.ambient").is_empty());
+        assert!(lib.variants("music.game").is_empty()); // pas de musique : silence explicite
+        assert!(lib.events.len() > 300, "{}", lib.events.len());
+        // Ne remplace pas un son existant (pack importé).
+        let mut lib2 = SoundLibrary::default();
+        let mine = SoundVariant { data: Arc::new(vec![1, 2, 3]), volume: 0.5, pitch: 1.0, weight: 1 };
+        lib2.events.insert("ui.button.click".into(), vec![mine]);
+        fill_missing(&mut lib2);
+        assert_eq!(lib2.variants("ui.button.click").len(), 1);
+    }
+}

@@ -3,9 +3,26 @@
 //! CONTRAT app/gameplay -> rendu : chaque frame, l'app appelle `prepare` puis `render`
 //! avec une `RenderView` décrivant la caméra et l'état visible. Le rendu ne modifie
 //! jamais la simulation.
-use crate::gfx::Gfx;
+pub mod atlas_gpu;
+pub mod blockinfo;
+pub mod camera;
+pub mod chunks;
+pub mod env;
+pub mod gpu;
+pub mod mesher;
+pub mod sky;
+
 use crate::game::world::ClientWorld;
-use glam::DVec3;
+use crate::gfx::Gfx;
+use atlas_gpu::AtlasGpu;
+use blockinfo::BlockTables;
+use camera::Camera;
+use chunks::{ChunkRenderer, TerrainStats};
+use glam::{DVec3, Mat4, Vec3};
+use gpu::{DepthMode, GpuCtx, Globals};
+use mesher::{FluidSprites, MeshContext, MeshOptions, TerrainVertex};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use voxel_assets::Assets;
 use voxel_core::{BlockPos, Dimension, ItemStack};
 
@@ -66,36 +83,411 @@ pub struct RenderView {
     pub settings: RenderSettings,
 }
 
-pub struct WorldRenderer {}
+impl Default for RenderView {
+    fn default() -> Self {
+        RenderView {
+            eye: DVec3::new(0.5, 80.0, 0.5),
+            yaw: 0.0,
+            pitch: 0.0,
+            partial_tick: 0.0,
+            dimension: Dimension::Overworld,
+            eye_in_water: false,
+            eye_in_lava: false,
+            target: None,
+            breaking: None,
+            held_item: ItemStack::EMPTY,
+            swing_progress: 0.0,
+            walk_dist: 0.0,
+            bob_amount: 0.0,
+            third_person: 0,
+            local_entity: None,
+            hide_hand: true,
+            settings: RenderSettings::default(),
+        }
+    }
+}
+
+/// Statistiques détaillées (écran F3, mesures).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RenderStats {
+    pub terrain: TerrainStats,
+    /// Durée CPU de `prepare` + `render` de la dernière frame (ms).
+    pub cpu_frame_ms: f64,
+    pub animated_sprites: usize,
+}
+
+struct TerrainGpu {
+    layout: wgpu::BindGroupLayout,
+    group: wgpu::BindGroup,
+    pipelines: [wgpu::RenderPipeline; 4],
+    atlas_sampler: wgpu::Sampler,
+    lightmap_sampler: wgpu::Sampler,
+}
+
+pub struct WorldRenderer {
+    g: GpuCtx,
+    atlas: AtlasGpu,
+    lightmap: wgpu::Texture,
+    lightmap_view: wgpu::TextureView,
+    terrain: TerrainGpu,
+    chunks: ChunkRenderer,
+    sky: sky::SkyRenderer,
+    tables: Arc<BlockTables>,
+    fluids: FluidSprites,
+    // État par tick (20 Hz) indépendant de la simulation.
+    last_tick: Instant,
+    tick_acc: Duration,
+    pub ticks: u64,
+    torch_flicker: f32,
+    torch_flicker_dx: f32,
+    rng: u64,
+    counter_in_water: u32,
+    applied: Option<RenderSettings>,
+    dimension: Dimension,
+    camera: Option<Camera>,
+    clear: [f32; 3],
+    stats: RenderStats,
+    frame_start: Instant,
+}
+
+const LIGHTMAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 impl WorldRenderer {
-    pub fn new(_gfx: &Gfx, _assets: &Assets) -> Self {
-        WorldRenderer {}
+    pub fn new(gfx: &Gfx, assets: &Assets) -> Self {
+        let g = GpuCtx::new(gfx);
+        let settings = RenderSettings::default();
+        let atlas = AtlasGpu::new(gfx, &assets.atlas, settings.mipmap_levels);
+        let lightmap = gfx.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("lightmap"),
+            size: wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: LIGHTMAP_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let lightmap_view = lightmap.create_view(&Default::default());
+        let terrain = Self::terrain_gpu(gfx, &g, &atlas, &lightmap_view);
+        let tables = Arc::new(BlockTables::new(&assets.block_models));
+        let fluids = fluid_sprites(assets);
+        let ctx = Arc::new(MeshContext::new(tables.clone(), fluids.clone()));
+        let chunks = ChunkRenderer::new(ctx, MeshOptions { smooth: settings.smooth_lighting, fancy: settings.fancy, nether: false });
+        let sky = sky::SkyRenderer::new(gfx, &g, assets);
+        let now = Instant::now();
+        WorldRenderer {
+            g,
+            atlas,
+            lightmap,
+            lightmap_view,
+            terrain,
+            chunks,
+            sky,
+            tables,
+            fluids,
+            last_tick: now,
+            tick_acc: Duration::ZERO,
+            ticks: 0,
+            torch_flicker: 0.0,
+            torch_flicker_dx: 0.0,
+            rng: 0x9E3779B97F4A7C15,
+            counter_in_water: 0,
+            applied: None,
+            dimension: Dimension::Overworld,
+            camera: None,
+            clear: [0.0; 3],
+            stats: RenderStats::default(),
+            frame_start: now,
+        }
     }
+
+    fn terrain_gpu(gfx: &Gfx, g: &GpuCtx, atlas: &AtlasGpu, lightmap: &wgpu::TextureView) -> TerrainGpu {
+        let d = &gfx.device;
+        let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        };
+        let samp_entry = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
+        let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("terrain"), entries: &[tex_entry(0), samp_entry(1), tex_entry(2), samp_entry(3)] });
+        // Atlas : GL_NEAREST_MIPMAP_LINEAR / GL_NEAREST (vanilla) ; lightmap : linéaire, bornée.
+        let atlas_sampler = d.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("atlas"),
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let lightmap_sampler = d.create_sampler(&wgpu::SamplerDescriptor { label: Some("lightmap"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let group = Self::terrain_group(gfx, &layout, atlas, &atlas_sampler, lightmap, &lightmap_sampler);
+        let shader = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("terrain"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/terrain.wgsl").into()) });
+        let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("terrain"), bind_group_layouts: &[&g.globals_layout, &layout], push_constant_ranges: &[] });
+        let vbufs = [
+            wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<TerrainVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Sint16x4, 1 => Unorm16x2, 2 => Unorm8x4, 3 => Uint8x4],
+            },
+            wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![4 => Float32x3] },
+        ];
+        let translucent_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+        };
+        let cull = Some(wgpu::Face::Back);
+        let pipelines = [
+            gpu::pipeline(gfx, &pl, &shader, "vs_main", "fs_solid", &vbufs, None, DepthMode::TestWrite, cull),
+            gpu::pipeline(gfx, &pl, &shader, "vs_main", "fs_cutout_mipped", &vbufs, None, DepthMode::TestWrite, cull),
+            gpu::pipeline(gfx, &pl, &shader, "vs_main", "fs_cutout", &vbufs, None, DepthMode::TestWrite, cull),
+            gpu::pipeline(gfx, &pl, &shader, "vs_main", "fs_translucent", &vbufs, Some(translucent_blend), DepthMode::TestWrite, cull),
+        ];
+        TerrainGpu { layout, group, pipelines, atlas_sampler, lightmap_sampler }
+    }
+
+    fn terrain_group(gfx: &Gfx, layout: &wgpu::BindGroupLayout, atlas: &AtlasGpu, a_s: &wgpu::Sampler, lightmap: &wgpu::TextureView, l_s: &wgpu::Sampler) -> wgpu::BindGroup {
+        gfx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("terrain"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&atlas.view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(a_s) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(lightmap) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(l_s) },
+            ],
+        })
+    }
+
+    /// Recharge l'atlas, les modèles et les textures (changement de pack) et remaille tout.
+    pub fn reload_assets(&mut self, gfx: &Gfx, assets: &Assets, world: &ClientWorld) {
+        let levels = self.applied.as_ref().map(|s| s.mipmap_levels).unwrap_or(4);
+        self.atlas = AtlasGpu::new(gfx, &assets.atlas, levels);
+        self.rebuild_terrain_group(gfx);
+        self.tables = Arc::new(BlockTables::new(&assets.block_models));
+        self.fluids = fluid_sprites(assets);
+        self.chunks.set_context(Arc::new(MeshContext::new(self.tables.clone(), self.fluids.clone())));
+        self.sky = sky::SkyRenderer::new(gfx, &self.g, assets);
+        self.chunks.mark_all(world);
+    }
+
+    fn rebuild_terrain_group(&mut self, gfx: &Gfx) {
+        let t = &self.terrain;
+        self.terrain.group = Self::terrain_group(gfx, &t.layout, &self.atlas, &t.atlas_sampler, &self.lightmap_view, &t.lightmap_sampler);
+    }
+
+    fn random(&mut self) -> f64 {
+        // xorshift64* (équivalent de Math.random pour le scintillement des torches).
+        self.rng ^= self.rng >> 12;
+        self.rng ^= self.rng << 25;
+        self.rng ^= self.rng >> 27;
+        (self.rng.wrapping_mul(0x2545F4914F6CDD1D) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// Un tick client (50 ms) : animations d'atlas, scintillement (`LightTexture.tick`), adaptation à l'eau.
+    fn tick(&mut self, gfx: &Gfx, view: &RenderView) {
+        self.ticks += 1;
+        self.atlas.tick(gfx);
+        let r = (self.random() - self.random()) * self.random() * self.random() * 0.1;
+        self.torch_flicker_dx = ((self.torch_flicker_dx as f64 + r) * 0.9) as f32;
+        self.torch_flicker += self.torch_flicker_dx - self.torch_flicker;
+        if view.eye_in_water {
+            self.counter_in_water = (self.counter_in_water + 1).min(600);
+        } else {
+            self.counter_in_water = self.counter_in_water.saturating_sub(10);
+        }
+    }
+
+    /// `ClientPlayerEntity.getWaterBrightness`.
+    fn water_brightness(&self, in_water: bool) -> f32 {
+        if !in_water {
+            return 0.0;
+        }
+        let c = self.counter_in_water as f32;
+        if c >= 600.0 {
+            return 1.0;
+        }
+        let f2 = (c / 100.0).clamp(0.0, 1.0);
+        let f3 = if c < 100.0 { 0.0 } else { ((c - 100.0) / 500.0).clamp(0.0, 1.0) };
+        f2 * 0.6 + f3 * 0.4
+    }
+
     /// Traite les évènements du monde (maillage asynchrone, envois GPU).
-    pub fn prepare(&mut self, _gfx: &Gfx, world: &mut ClientWorld, _view: &RenderView) {
-        let _ = world.take_render_events();
+    pub fn prepare(&mut self, gfx: &Gfx, world: &mut ClientWorld, view: &RenderView) {
+        self.frame_start = Instant::now();
+        let now = Instant::now();
+        self.tick_acc += now - self.last_tick;
+        self.last_tick = now;
+        let mut n = 0;
+        while self.tick_acc >= Duration::from_millis(50) && n < 10 {
+            self.tick_acc -= Duration::from_millis(50);
+            self.tick(gfx, view);
+            n += 1;
+        }
+        if n == 10 {
+            self.tick_acc = Duration::ZERO;
+        }
+        // Options graphiques : remaillage complet si nécessaire.
+        let s = &view.settings;
+        let nether = view.dimension == Dimension::Nether;
+        let opts = MeshOptions { smooth: s.smooth_lighting, fancy: s.fancy, nether };
+        let remesh = opts != self.chunks.opts || view.dimension != self.dimension;
+        if self.atlas.mips != s.mipmap_levels.min(4) + 1 {
+            self.atlas.set_mip_levels(gfx, s.mipmap_levels.min(4));
+            self.rebuild_terrain_group(gfx);
+        }
+        self.applied = Some(s.clone());
+        self.dimension = view.dimension;
+        self.chunks.opts = opts;
+        let events = world.take_render_events();
+        if remesh {
+            self.chunks.mark_all(world);
+        }
+        self.chunks.handle_events(world, events);
+        self.chunks.update(gfx, world, view.eye, s.render_distance);
+        self.update_frame(gfx, world, view);
     }
+
+    fn update_frame(&mut self, gfx: &Gfx, world: &ClientWorld, view: &RenderView) {
+        let s = &view.settings;
+        let dim = view.dimension;
+        let pt = view.partial_tick;
+        let angle = env::celestial_angle(world.day_time, pt, dim);
+        let (w, h) = gfx.size();
+        let mut fov = s.fov_degrees;
+        if view.eye_in_water {
+            fov = fov * 60.0 / 70.0;
+        }
+        let bob = if s.view_bobbing { bob_matrix(view.walk_dist, view.bob_amount) } else { Mat4::IDENTITY };
+        let cam = Camera::new(view.eye, view.yaw, view.pitch, fov, w as f32 / h.max(1) as f32, bob);
+        let reg = voxel_core::registry();
+        let eye_block = BlockPos::from_vec(view.eye);
+        let biome = reg.biome(world.biome_at(eye_block.offset(0, 0, 0)));
+        let (bname, temp) = biome.map(|b| (b.name.as_str(), b.temperature)).unwrap_or(("plains", 0.8));
+        let sky = if dim == Dimension::Overworld { env::sky_color(env::biome_sky_color(temp), angle, world.rain, world.thunder) } else { [0.0; 3] };
+        let wb = self.water_brightness(view.eye_in_water);
+        let fog_in = env::FogInput {
+            dim,
+            angle,
+            rain: world.rain,
+            thunder: world.thunder,
+            render_distance: s.render_distance,
+            sky,
+            biome_fog: env::biome_fog_color(bname, dim),
+            water_fog: env::biome_water_fog_color(bname),
+            in_water: view.eye_in_water,
+            in_lava: view.eye_in_lava,
+            view_dir: cam.forward.into(),
+            eye_y: view.eye.y,
+            water_brightness: wb,
+        };
+        let fog = env::fog_color(&fog_in);
+        self.clear = fog;
+        // FogRenderer.setupFog : distances du ciel et du terrain.
+        let far = (s.render_distance * 16) as f32;
+        let near_fog = dim == Dimension::Nether;
+        let terrain_far = (far - 16.0).max(32.0);
+        let (fog_params, sky_end) = if view.eye_in_water {
+            let mut dens = 0.05 - wb * wb * 0.03;
+            if biome.map(|b| b.category == "swamp").unwrap_or(false) {
+                dens += 0.005;
+            }
+            ([0.0, 1.0, 1.0, dens], far)
+        } else if view.eye_in_lava {
+            ([0.25, 1.0, 0.0, 0.0], 1.0)
+        } else if near_fog {
+            ([terrain_far * 0.05, terrain_far.min(192.0) * 0.5, 0.0, 0.0], far.min(192.0) * 0.5)
+        } else {
+            ([terrain_far * 0.75, terrain_far, 0.0, 0.0], far)
+        };
+        let globals = Globals {
+            view_proj: cam.view_proj.to_cols_array_2d(),
+            inv_view_proj: cam.view_proj.inverse().to_cols_array_2d(),
+            fog_color: [fog[0], fog[1], fog[2], 1.0],
+            fog: fog_params,
+            sky_color: [sky[0], sky[1], sky[2], 1.0],
+            misc: [sky_end, (view.eye.y - 63.0) as f32, self.ticks as f32 / 20.0, 0.0],
+        };
+        gfx.queue.write_buffer(&self.g.globals_buffer, 0, bytemuck::bytes_of(&globals));
+        // Lightmap (LightTexture) recalculée à chaque frame : jour/nuit sans remaillage.
+        let sun = env::sun_brightness(env::celestial_angle(world.day_time, 1.0, dim), world.rain, world.thunder);
+        let lm = env::lightmap(dim, sun, self.torch_flicker, s.brightness, 0.0);
+        gfx.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &self.lightmap, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &lm,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: Some(16) },
+            wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
+        );
+        self.sky.prepare(gfx, &sky::SkyFrame { dim, angle, rain: world.rain, moon_phase: env::moon_phase(world.day_time, dim) });
+        self.chunks.cull(gfx, &cam, s.render_distance);
+        self.camera = Some(cam);
+    }
+
     /// Dessine le monde dans `target` (efface couleur + profondeur).
     pub fn render(&mut self, gfx: &Gfx, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, _world: &ClientWorld, _view: &RenderView) {
-        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        let c = self.clear;
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("monde"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.47, g: 0.65, b: 1.0, a: 1.0 }), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: c[0] as f64, g: c[1] as f64, b: c[2] as f64, a: 1.0 }), store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &gfx.depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+        if self.camera.is_none() {
+            return;
+        }
+        self.sky.draw(&mut pass, &self.g.globals);
+        pass.set_bind_group(0, &self.g.globals, &[]);
+        pass.set_bind_group(1, &self.terrain.group, &[]);
+        for layer in 0..3 {
+            pass.set_pipeline(&self.terrain.pipelines[layer]);
+            self.chunks.draw_layer(&mut pass, layer);
+        }
+        pass.set_pipeline(&self.terrain.pipelines[mesher::TRANSLUCENT]);
+        self.chunks.draw_layer(&mut pass, mesher::TRANSLUCENT);
+        drop(pass);
+        self.stats.terrain = self.chunks.stats;
+        self.stats.animated_sprites = self.atlas.animated_count();
+        self.stats.cpu_frame_ms = self.frame_start.elapsed().as_secs_f64() * 1000.0;
     }
+
     /// Statistiques pour l'écran F3 : (sections rendues, sections totales, tâches en attente).
     pub fn stats(&self) -> (usize, usize, usize) {
-        (0, 0, 0)
+        let t = &self.chunks.stats;
+        (t.visible_sections, t.built_sections, t.pending + t.in_flight)
     }
+
+    /// Statistiques détaillées (draw calls, quads, temps de maillage moyen...).
+    pub fn detailed_stats(&self) -> RenderStats {
+        self.stats
+    }
+}
+
+fn fluid_sprites(assets: &Assets) -> FluidSprites {
+    let a = &assets.atlas;
+    FluidSprites {
+        water_still: a.sprite("block/water_still").clone(),
+        water_flow: a.sprite("block/water_flow").clone(),
+        lava_still: a.sprite("block/lava_still").clone(),
+        lava_flow: a.sprite("block/lava_flow").clone(),
+        water_overlay: a.sprite("block/water_overlay").clone(),
+    }
+}
+
+/// `GameRenderer.applyBobbing` : `walk` = distanceWalkedModified interpolée, `amount` = cameraYaw interpolé.
+pub fn bob_matrix(walk: f32, amount: f32) -> Mat4 {
+    if amount == 0.0 {
+        return Mat4::IDENTITY;
+    }
+    let f1 = -walk * std::f32::consts::PI;
+    Mat4::from_translation(Vec3::new(f1.sin() * amount * 0.5, -(f1.cos() * amount).abs(), 0.0))
+        * Mat4::from_rotation_z((f1.sin() * amount * 3.0).to_radians())
+        * Mat4::from_rotation_x(((f1 - 0.2).cos() * amount).abs().to_radians() * 5.0)
 }

@@ -2,7 +2,7 @@
 use crate::args::Args;
 use crate::game::world::ClientWorld;
 use crate::gfx::Gfx;
-use crate::gui::Gui;
+use crate::gui::GuiRenderer;
 use crate::paths::GamePaths;
 use crate::render::{RenderView, WorldRenderer};
 use crate::settings::Settings;
@@ -38,7 +38,7 @@ pub struct Ctx {
     pub gfx: Gfx,
     pub assets: Arc<Assets>,
     pub renderer: WorldRenderer,
-    pub gui: Gui,
+    pub gui: GuiRenderer,
     pub settings: Settings,
     pub paths: GamePaths,
     pub frame: u64,
@@ -64,7 +64,7 @@ impl App {
         let assets = Arc::new(Assets::load(&LoadOptions { imported_root: imported }));
         log::info!("ressources chargées ({:?}) en {:.0} ms", assets.source, t.elapsed().as_secs_f64() * 1000.0);
         let renderer = WorldRenderer::new(&gfx, &assets);
-        let gui = Gui::new(&gfx, &assets);
+        let gui = GuiRenderer::new(&gfx, assets.clone());
         let mut test_world = None;
         let mut test_camera = (DVec3::new(0.5, 80.0, 0.5), 0.0, 20.0);
         if self.args.render_test {

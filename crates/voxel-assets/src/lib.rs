@@ -15,6 +15,7 @@ pub mod font;
 pub mod import;
 pub mod model;
 pub mod sound;
+pub mod texgen;
 
 pub use atlas::{AtlasSprite, SpriteAnimation, TextureAtlas};
 pub use font::FontMetrics;
