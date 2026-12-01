@@ -18,3 +18,7 @@
   erreur d'emprunt WIP dans client/audio.rs). Reprise des 6 agents.
 - 2026-12-01 14:52 UTC : 3e limite d'usage (4 agents actifs). Checkpoint (+10,9 kLoC : serveur net/storage/genpool, écrans
   client, app). voxel-game WIP avec 4 erreurs d'emprunt (agent sim). Reprise des 4 agents (world, sim, render, ui).
+- 2026-12-01 21:40 UTC : livrés et vérifiés — monde+lumière (b9f157a), assets+modèles (a7b761d), simulation+serveur (6d4a2f6),
+  UI/client jouable bout-en-bout (vérifié par le chef : création monde, casse, inventaire, rechargement persistant),
+  structures (1a6ba33), rendu 3D (ed851ee). En cours : entities-ai (mobs), fluids+redstone (Sonnet), security-reviewer (Sonnet, lecture seule).
+  Chef : câblage particules/frappes de minage dans app.rs/session.rs/player.rs (à compiler quand voxel-game WIP compile).
