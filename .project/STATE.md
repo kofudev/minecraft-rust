@@ -8,3 +8,9 @@
   sim (voxel-game + voxel-server), client-render, client-ui.
 - Prochaine action : intégrer les retours de la vague 1, lancer le client sous Xvfb, capture réelle.
 - Blocages : aucun.
+
+## Journal
+- 2026-12-01 : vague 1 lancée (6 agents). Interruption : limite d'usage 5 h atteinte par les 6 agents simultanément
+  (travail partiel conservé : physique vanilla 18 tests, texgen blocs, gui draw/text/item, model_def). Reprise des 6 agents
+  après réinitialisation avec consigne d'économie de tokens et de tranche verticale d'abord.
+- Leçon : 6 agents Opus en parallèle épuisent le quota vite ; garder ≤ 4 agents lourds par vague ensuite.
