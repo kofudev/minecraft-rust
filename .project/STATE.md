@@ -22,3 +22,6 @@
   UI/client jouable bout-en-bout (vérifié par le chef : création monde, casse, inventaire, rechargement persistant),
   structures (1a6ba33), rendu 3D (ed851ee). En cours : entities-ai (mobs), fluids+redstone (Sonnet), security-reviewer (Sonnet, lecture seule).
   Chef : câblage particules/frappes de minage dans app.rs/session.rs/player.rs (à compiler quand voxel-game WIP compile).
+- 2026-12-01 ~23:00 UTC : audit sécurité (Sonnet) → corrections H1-H5/M1-M3 par le chef (437a94b) ; fluides+redstone livrés
+  (0f4c558) ; correctifs météo initiale et vue 3e personne (7ccf4fe) ; README rédigé. En cours : entities-ai, dimensions
+  (Sonnet), fidelity-reviewer (Sonnet, lecture seule → docs/PARITY.md).
