@@ -4,7 +4,7 @@
 use crate::biome::{self, id};
 use crate::layers::BiomeLayers;
 use crate::noise::{wrap, NormalNoise, PerlinNoise, PerlinSimplexNoise, SimplexNoise};
-use crate::rng::{clamped_lerp, lerp, lcg_next, JavaRandom};
+use crate::rng::{clamped_lerp, lcg_next, lerp, JavaRandom};
 use voxel_core::chunk::Chunk;
 use voxel_core::{registry, BlockStateId, ChunkPos};
 
@@ -340,7 +340,8 @@ impl NoiseGen {
             }
             if i < 8 {
                 if let Some(n) = self.main.octave(i) {
-                    f += n.noise(wrap(x * xz_factor * g), wrap(y * y_factor * g), wrap(z * xz_factor * g), y_factor * g, y * y_factor * g) / g;
+                    f += n.noise(wrap(x * xz_factor * g), wrap(y * y_factor * g), wrap(z * xz_factor * g), y_factor * g, y * y_factor * g)
+                        / g;
                 }
             }
             g /= 2.0;

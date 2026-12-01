@@ -153,12 +153,26 @@ pub fn depth_scale(b: i32) -> (f32, f32) {
         OCEAN | DEEP_OCEAN | WARM_OCEAN | LUKEWARM_OCEAN | COLD_OCEAN | FROZEN_OCEAN | DEEP_WARM_OCEAN | DEEP_LUKEWARM_OCEAN
         | DEEP_COLD_OCEAN | DEEP_FROZEN_OCEAN => 0.1,
         PLAINS | SUNFLOWER_PLAINS | DESERT | SNOWY_TUNDRA | SAVANNA => 0.05,
-        DESERT_HILLS | WOODED_HILLS | TAIGA_HILLS | SNOWY_MOUNTAINS | JUNGLE_HILLS | BIRCH_FOREST_HILLS | SNOWY_TAIGA_HILLS
-        | GIANT_TREE_TAIGA_HILLS | BAMBOO_JUNGLE_HILLS | MODIFIED_WOODED_BADLANDS_PLATEAU | MODIFIED_BADLANDS_PLATEAU => 0.3,
+        DESERT_HILLS
+        | WOODED_HILLS
+        | TAIGA_HILLS
+        | SNOWY_MOUNTAINS
+        | JUNGLE_HILLS
+        | BIRCH_FOREST_HILLS
+        | SNOWY_TAIGA_HILLS
+        | GIANT_TREE_TAIGA_HILLS
+        | BAMBOO_JUNGLE_HILLS
+        | MODIFIED_WOODED_BADLANDS_PLATEAU
+        | MODIFIED_BADLANDS_PLATEAU => 0.3,
         DESERT_LAKES => 0.25,
         MOUNTAINS | WOODED_MOUNTAINS | GRAVELLY_MOUNTAINS | MODIFIED_GRAVELLY_MOUNTAINS => 0.5,
         MOUNTAIN_EDGE => 0.3,
-        FLOWER_FOREST | TAIGA_MOUNTAINS | MODIFIED_JUNGLE | MODIFIED_JUNGLE_EDGE | TALL_BIRCH_FOREST | DARK_FOREST_HILLS
+        FLOWER_FOREST
+        | TAIGA_MOUNTAINS
+        | MODIFIED_JUNGLE
+        | MODIFIED_JUNGLE_EDGE
+        | TALL_BIRCH_FOREST
+        | DARK_FOREST_HILLS
         | SNOWY_TAIGA_MOUNTAINS => 0.4,
         SWAMP => 0.1,
         SWAMP_HILLS => 0.3,
@@ -333,7 +347,9 @@ mod tests {
     #[test]
     fn biome_ids_match_registry() {
         let r = registry();
-        for (name, b) in [("plains", PLAINS), ("deep_frozen_ocean", DEEP_FROZEN_OCEAN), ("ice_spikes", ICE_SPIKES), ("basalt_deltas", BASALT_DELTAS)] {
+        for (name, b) in
+            [("plains", PLAINS), ("deep_frozen_ocean", DEEP_FROZEN_OCEAN), ("ice_spikes", ICE_SPIKES), ("basalt_deltas", BASALT_DELTAS)]
+        {
             assert_eq!(r.biome_id(name) as i32, b, "{name}");
         }
         assert_eq!(category(DEEP_OCEAN), CAT_OCEAN);

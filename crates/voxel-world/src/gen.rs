@@ -192,7 +192,8 @@ impl WorldGen {
 
     fn decorations(&self, d: ChunkPos) -> Arc<Writes> {
         self.deco_cache.get_or(d, || {
-            let ts: Vec<Arc<Terrain>> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| self.terrain(d.offset(dx, dz))).collect();
+            let ts: Vec<Arc<Terrain>> =
+                (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| self.terrain(d.offset(dx, dz))).collect();
             let refs: [&Terrain; 9] = std::array::from_fn(|i| ts[i].as_ref());
             let mut region = GenRegion::new(d, refs, self.zoom_seed);
             match self.dim {
@@ -231,7 +232,10 @@ impl WorldGen {
                 }
                 if biome::is_cold_at(bio, x, m, z) && is_air(c.get(lx, m, lz)) {
                     let below = c.get(lx, m - 1, lz);
-                    let ok = below != k.ice && below != k.packed_ice && name(below) != "barrier" && (reg.is_full_cube(below) || is_leaves(below));
+                    let ok = below != k.ice
+                        && below != k.packed_ice
+                        && name(below) != "barrier"
+                        && (reg.is_full_cube(below) || is_leaves(below));
                     if ok {
                         c.set_raw(lx, m, lz, k.snow);
                         if let Some(s) = reg.with_prop(below, "snowy", "true") {

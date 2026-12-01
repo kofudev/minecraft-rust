@@ -6,7 +6,13 @@ use crate::rng::JavaRandom;
 use voxel_core::{BlockPos, BlockStateId};
 
 /// Place un lac ; `biome_at(x, z)` sert au gel de surface et au choix herbe/mycélium.
-pub fn place_lake(w: &mut dyn TreeWorld, r: &mut JavaRandom, mut pos: BlockPos, fluid: BlockStateId, biome_at: &dyn Fn(i32, i32) -> i32) -> bool {
+pub fn place_lake(
+    w: &mut dyn TreeWorld,
+    r: &mut JavaRandom,
+    mut pos: BlockPos,
+    fluid: BlockStateId,
+    biome_at: &dyn Fn(i32, i32) -> i32,
+) -> bool {
     let c = b();
     while pos.y > 5 && is_air(w.get_block(pos)) {
         pos = pos.down();

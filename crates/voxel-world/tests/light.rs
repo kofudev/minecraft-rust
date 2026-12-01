@@ -189,7 +189,8 @@ fn lighting_is_order_independent_and_updates_match_full_relight() {
     }
     // Modifications incrémentales, puis comparaison avec un recalcul complet.
     let mut w = a;
-    let top = |w: &World, x: i32, z: i32| w.chunks[&BlockPos::new(x, 0, z).chunk()].height(x.rem_euclid(16) as usize, z.rem_euclid(16) as usize);
+    let top =
+        |w: &World, x: i32, z: i32| w.chunks[&BlockPos::new(x, 0, z).chunk()].height(x.rem_euclid(16) as usize, z.rem_euclid(16) as usize);
     let (x0, z0) = (6 * 16 + 15, 13 * 16 + 15);
     let h = top(&w, x0, z0);
     for d in 1..12 {
@@ -210,7 +211,14 @@ fn lighting_is_order_independent_and_updates_match_full_relight() {
         let (sa, sb) = (light_signature(&w, p), light_signature(&fresh, p));
         if sa != sb {
             let i = sa.iter().zip(sb.iter()).position(|(a, b)| a != b).unwrap();
-            panic!("chunk {p} : incrémental {:?} != recalcul {:?} à l'index {i} (y={}, z={}, x={})", sa[i], sb[i], i >> 8, (i >> 4) & 15, i & 15);
+            panic!(
+                "chunk {p} : incrémental {:?} != recalcul {:?} à l'index {i} (y={}, z={}, x={})",
+                sa[i],
+                sb[i],
+                i >> 8,
+                (i >> 4) & 15,
+                i & 15
+            );
         }
     }
 }

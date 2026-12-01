@@ -126,7 +126,10 @@ pub fn is_solid(s: BlockStateId) -> bool {
 /// Plante remplaçable (`Material.REPLACEABLE_PLANT`) : herbes, fougères, buissons morts, lianes.
 #[inline]
 pub fn is_replaceable_plant(s: BlockStateId) -> bool {
-    matches!(name(s), "grass" | "fern" | "dead_bush" | "vine" | "tall_grass" | "large_fern" | "crimson_roots" | "warped_roots" | "nether_sprouts")
+    matches!(
+        name(s),
+        "grass" | "fern" | "dead_bush" | "vine" | "tall_grass" | "large_fern" | "crimson_roots" | "warped_roots" | "nether_sprouts"
+    )
 }
 /// `Feature.isDirt` (dirt, coarse_dirt, podzol, grass_block, mycelium).
 #[inline]

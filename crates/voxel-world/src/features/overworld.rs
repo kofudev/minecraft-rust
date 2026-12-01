@@ -34,7 +34,9 @@ fn trees_for(bio: i32) -> Option<Trees> {
         TAIGA | TAIGA_HILLS | TAIGA_MOUNTAINS | SNOWY_TAIGA | SNOWY_TAIGA_HILLS | SNOWY_TAIGA_MOUNTAINS => {
             t(&[(Pine, 0.33333334)], Spruce, 10, 0.1)
         }
-        GIANT_TREE_TAIGA | GIANT_TREE_TAIGA_HILLS => t(&[(MegaSpruce, 0.025641026), (MegaPine, 0.30769232), (Pine, 0.33333334)], Spruce, 10, 0.1),
+        GIANT_TREE_TAIGA | GIANT_TREE_TAIGA_HILLS => {
+            t(&[(MegaSpruce, 0.025641026), (MegaPine, 0.30769232), (Pine, 0.33333334)], Spruce, 10, 0.1)
+        }
         GIANT_SPRUCE_TAIGA | GIANT_SPRUCE_TAIGA_HILLS => t(&[(MegaSpruce, 0.33333334), (Pine, 0.33333334)], Spruce, 10, 0.1),
         MOUNTAINS | GRAVELLY_MOUNTAINS | MOUNTAIN_EDGE => t(&[(Spruce, 0.666), (FancyOak, 0.1)], Oak, 0, 0.1),
         WOODED_MOUNTAINS | MODIFIED_GRAVELLY_MOUNTAINS => t(&[(Spruce, 0.666), (FancyOak, 0.1)], Oak, 3, 0.1),
@@ -151,7 +153,12 @@ pub fn decorate(w: &mut GenRegion, seed: i64) {
     }
     if matches!(
         bio,
-        BADLANDS | BADLANDS_PLATEAU | WOODED_BADLANDS_PLATEAU | ERODED_BADLANDS | MODIFIED_BADLANDS_PLATEAU | MODIFIED_WOODED_BADLANDS_PLATEAU
+        BADLANDS
+            | BADLANDS_PLATEAU
+            | WOODED_BADLANDS_PLATEAU
+            | ERODED_BADLANDS
+            | MODIFIED_BADLANDS_PLATEAU
+            | MODIFIED_WOODED_BADLANDS_PLATEAU
     ) {
         feature(&mut r, &mut idx, STEP_ORES);
         run_ore(w, &mut r, origin, &ore::BADLANDS_GOLD);
@@ -229,7 +236,14 @@ pub fn decorate(w: &mut GenRegion, seed: i64) {
         FOREST | WOODED_HILLS => (2, 1),
         BIRCH_FOREST | BIRCH_FOREST_HILLS | TALL_BIRCH_FOREST | TALL_BIRCH_HILLS | DARK_FOREST | DARK_FOREST_HILLS => (2, 1),
         SWAMP | SWAMP_HILLS => (1, 0),
-        SAVANNA | SAVANNA_PLATEAU | SHATTERED_SAVANNA | SHATTERED_SAVANNA_PLATEAU | JUNGLE | JUNGLE_HILLS | MODIFIED_JUNGLE | BAMBOO_JUNGLE => (4, 0),
+        SAVANNA
+        | SAVANNA_PLATEAU
+        | SHATTERED_SAVANNA
+        | SHATTERED_SAVANNA_PLATEAU
+        | JUNGLE
+        | JUNGLE_HILLS
+        | MODIFIED_JUNGLE
+        | BAMBOO_JUNGLE => (4, 0),
         _ if ocean || river || matches!(bio, DESERT | DESERT_HILLS | DESERT_LAKES | BEACH | SNOWY_BEACH | STONE_SHORE) => (0, 0),
         _ if biome::category(bio) == biome::category(BADLANDS) || biome::category(bio) == biome::category(MUSHROOM_FIELDS) => (0, 0),
         _ => (2, 0),
@@ -250,18 +264,27 @@ pub fn decorate(w: &mut GenRegion, seed: i64) {
     let plains_noise = biome::biome_info_noise((origin.x + 8) as f64 / 200.0, (origin.z + 8) as f64 / 200.0) < -0.8;
     let grass = match bio {
         PLAINS | SUNFLOWER_PLAINS => (if plains_noise { 5 } else { 10 }, 0, false),
-        FOREST | WOODED_HILLS | FLOWER_FOREST | BIRCH_FOREST | BIRCH_FOREST_HILLS | TALL_BIRCH_FOREST | TALL_BIRCH_HILLS | DARK_FOREST | DARK_FOREST_HILLS => {
-            (2, 0, false)
-        }
+        FOREST | WOODED_HILLS | FLOWER_FOREST | BIRCH_FOREST | BIRCH_FOREST_HILLS | TALL_BIRCH_FOREST | TALL_BIRCH_HILLS | DARK_FOREST
+        | DARK_FOREST_HILLS => (2, 0, false),
         TAIGA | TAIGA_HILLS | TAIGA_MOUNTAINS | SNOWY_TAIGA | SNOWY_TAIGA_HILLS | SNOWY_TAIGA_MOUNTAINS => (7, 5, true),
         GIANT_TREE_TAIGA | GIANT_TREE_TAIGA_HILLS | GIANT_SPRUCE_TAIGA | GIANT_SPRUCE_TAIGA_HILLS => (7, 5, true),
-        JUNGLE | JUNGLE_HILLS | MODIFIED_JUNGLE | JUNGLE_EDGE | MODIFIED_JUNGLE_EDGE | BAMBOO_JUNGLE | BAMBOO_JUNGLE_HILLS => (25, 4, false),
+        JUNGLE | JUNGLE_HILLS | MODIFIED_JUNGLE | JUNGLE_EDGE | MODIFIED_JUNGLE_EDGE | BAMBOO_JUNGLE | BAMBOO_JUNGLE_HILLS => {
+            (25, 4, false)
+        }
         SAVANNA | SAVANNA_PLATEAU | SHATTERED_SAVANNA | SHATTERED_SAVANNA_PLATEAU => (20, 0, false),
         SWAMP | SWAMP_HILLS => (5, 0, false),
-        BADLANDS | BADLANDS_PLATEAU | ERODED_BADLANDS | WOODED_BADLANDS_PLATEAU | MODIFIED_BADLANDS_PLATEAU | MODIFIED_WOODED_BADLANDS_PLATEAU => {
-            (0, 0, false)
-        }
-        _ if ocean || matches!(bio, DESERT | DESERT_HILLS | DESERT_LAKES | BEACH | SNOWY_BEACH | STONE_SHORE | MUSHROOM_FIELDS | MUSHROOM_FIELD_SHORE) => {
+        BADLANDS
+        | BADLANDS_PLATEAU
+        | ERODED_BADLANDS
+        | WOODED_BADLANDS_PLATEAU
+        | MODIFIED_BADLANDS_PLATEAU
+        | MODIFIED_WOODED_BADLANDS_PLATEAU => (0, 0, false),
+        _ if ocean
+            || matches!(
+                bio,
+                DESERT | DESERT_HILLS | DESERT_LAKES | BEACH | SNOWY_BEACH | STONE_SHORE | MUSHROOM_FIELDS | MUSHROOM_FIELD_SHORE
+            ) =>
+        {
             (0, 0, false)
         }
         _ => (1, 0, false),
@@ -303,7 +326,12 @@ pub fn decorate(w: &mut GenRegion, seed: i64) {
             f(&mut r);
             veg::cactus(w, &mut r, origin, 10);
         }
-        BADLANDS | BADLANDS_PLATEAU | ERODED_BADLANDS | WOODED_BADLANDS_PLATEAU | MODIFIED_BADLANDS_PLATEAU | MODIFIED_WOODED_BADLANDS_PLATEAU => {
+        BADLANDS
+        | BADLANDS_PLATEAU
+        | ERODED_BADLANDS
+        | WOODED_BADLANDS_PLATEAU
+        | MODIFIED_BADLANDS_PLATEAU
+        | MODIFIED_WOODED_BADLANDS_PLATEAU => {
             f(&mut r);
             veg::dead_bushes(w, &mut r, origin, 20);
             f(&mut r);

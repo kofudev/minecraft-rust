@@ -73,8 +73,20 @@ impl Surfaces {
         let nether_deco = PerlinNoise::from_range(&mut JavaRandom::new(seed), -3, 0);
         let nether_forest = PerlinNoise::from_range(&mut JavaRandom::new(seed), 0, 0);
         let mut r = JavaRandom::new(seed.wrapping_add(17));
-        let capped = [PerlinNoise::from_range(&mut r, -4, 0), PerlinNoise::from_range(&mut r, -4, 0), PerlinNoise::from_range(&mut r, -4, 0)];
-        Self { clay_bands: bands, clay_band_offset, pillar, pillar_roof, iceberg, iceberg_roof, nether_deco, nether_forest, capped, sea_level }
+        let capped =
+            [PerlinNoise::from_range(&mut r, -4, 0), PerlinNoise::from_range(&mut r, -4, 0), PerlinNoise::from_range(&mut r, -4, 0)];
+        Self {
+            clay_bands: bands,
+            clay_band_offset,
+            pillar,
+            pillar_roof,
+            iceberg,
+            iceberg_roof,
+            nether_deco,
+            nether_forest,
+            capped,
+            sea_level,
+        }
     }
 
     fn band(&self, x: i32, y: i32, z: i32) -> BlockStateId {
@@ -84,7 +96,18 @@ impl Surfaces {
 
     /// Applique le surface builder du biome `bio` à la colonne (x, z monde), depuis `height` vers le bas.
     #[allow(clippy::too_many_arguments)]
-    pub fn build(&self, c: &mut Chunk, r: &mut JavaRandom, bio: i32, x: i32, z: i32, height: i32, noise: f64, def: BlockStateId, fluid: BlockStateId) {
+    pub fn build(
+        &self,
+        c: &mut Chunk,
+        r: &mut JavaRandom,
+        bio: i32,
+        x: i32,
+        z: i32,
+        height: i32,
+        noise: f64,
+        def: BlockStateId,
+        fluid: BlockStateId,
+    ) {
         let k = b();
         match biome::surface(bio) {
             Surface::Default(t, u, w) => self.default(c, r, bio, x, z, height, noise, def, fluid, st(t), st(u), st(w)),
@@ -140,7 +163,9 @@ impl Surfaces {
                 }
                 self.default(c, r, bio, x, z, height, noise, def, fluid, k.grass_block, k.dirt, k.gravel)
             }
-            Surface::Badlands | Surface::WoodedBadlands | Surface::ErodedBadlands => self.badlands(c, r, bio, x, z, height, noise, def, fluid),
+            Surface::Badlands | Surface::WoodedBadlands | Surface::ErodedBadlands => {
+                self.badlands(c, r, bio, x, z, height, noise, def, fluid)
+            }
             Surface::FrozenOcean => self.frozen_ocean(c, r, bio, x, z, height, noise, def, fluid),
             Surface::Nether => self.nether(c, r, x, z, noise, def, fluid),
             Surface::NetherForest(t, u, w) => self.nether_forest(c, r, x, z, noise, def, fluid, st(t), st(u), st(w)),
@@ -213,7 +238,18 @@ impl Surfaces {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn badlands(&self, c: &mut Chunk, r: &mut JavaRandom, bio: i32, x: i32, z: i32, height: i32, noise: f64, def: BlockStateId, _fluid: BlockStateId) {
+    fn badlands(
+        &self,
+        c: &mut Chunk,
+        r: &mut JavaRandom,
+        bio: i32,
+        x: i32,
+        z: i32,
+        height: i32,
+        noise: f64,
+        def: BlockStateId,
+        _fluid: BlockStateId,
+    ) {
         let k = b();
         let sea = self.sea_level;
         let kind = biome::surface(bio);
@@ -293,7 +329,18 @@ impl Surfaces {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn frozen_ocean(&self, c: &mut Chunk, r: &mut JavaRandom, bio: i32, x: i32, z: i32, height: i32, noise: f64, def: BlockStateId, fluid: BlockStateId) {
+    fn frozen_ocean(
+        &self,
+        c: &mut Chunk,
+        r: &mut JavaRandom,
+        bio: i32,
+        x: i32,
+        z: i32,
+        height: i32,
+        noise: f64,
+        def: BlockStateId,
+        fluid: BlockStateId,
+    ) {
         let k = b();
         let sea = self.sea_level;
         let mut d = 0.0;
@@ -328,6 +375,8 @@ impl Surfaces {
         let mut t = height.max(d as i32 + 1);
         while t >= 0 {
             let cur = c.get(lx, t, lz);
+            // Deux branches identiques comme vanilla : le tirage aléatoire diffère.
+            #[allow(clippy::if_same_then_else)]
             if is_air(cur) && t < d as i32 && r.next_double() > 0.01 {
                 c.set_raw(lx, t, lz, k.packed_ice);
             } else if crate::blocks::is_water(cur) && t > e as i32 && t < sea && e != 0.0 && r.next_double() > 0.15 {
@@ -471,7 +520,18 @@ impl Surfaces {
 
     /// `NetherCappedSurfaceBuilder` (vallée des âmes, deltas de basalte) : sols et plafonds.
     #[allow(clippy::too_many_arguments)]
-    fn capped(&self, c: &mut Chunk, r: &mut JavaRandom, x: i32, z: i32, noise: f64, def: BlockStateId, fluid: BlockStateId, states: [BlockStateId; 2], patch: BlockStateId) {
+    fn capped(
+        &self,
+        c: &mut Chunk,
+        r: &mut JavaRandom,
+        x: i32,
+        z: i32,
+        noise: f64,
+        def: BlockStateId,
+        fluid: BlockStateId,
+        states: [BlockStateId; 2],
+        patch: BlockStateId,
+    ) {
         let i = self.sea_level + 1;
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
         let l = (noise / 3.0 + 3.0 + r.next_double() * 0.25) as i32;
@@ -490,13 +550,11 @@ impl Surfaces {
         for n in (0..127).rev() {
             let cur = c.get(lx, n, lz);
             if above == def && (is_air(cur) || cur == fluid) {
-                let mut y = n + 1;
-                for _ in 0..l {
+                for y in n + 1..n + 1 + l {
                     if c.get(lx, y, lz) != def {
                         break;
                     }
                     c.set_raw(lx, y, lz, ceil);
-                    y += 1;
                 }
             }
             if (is_air(above) || above == fluid) && cur == def {

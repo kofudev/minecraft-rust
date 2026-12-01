@@ -64,7 +64,12 @@ fn place_spike(w: &mut dyn TreeWorld, s: &Spike) {
                         let st = reg
                             .state_with(
                                 "iron_bars",
-                                &[("north", t(bl4 && k != -2)), ("south", t(bl4 && k != 2)), ("west", t(bl5 && j != -2)), ("east", t(bl5 && j != 2))],
+                                &[
+                                    ("north", t(bl4 && k != -2)),
+                                    ("south", t(bl4 && k != 2)),
+                                    ("west", t(bl5 && j != -2)),
+                                    ("east", t(bl5 && j != 2)),
+                                ],
                             )
                             .unwrap_or(0);
                         w.set_block(BlockPos::new(s.x + j, s.height + l, s.z + k), st);
@@ -136,7 +141,16 @@ pub fn chorus_plant(w: &mut dyn TreeWorld, r: &mut JavaRandom, pos: BlockPos, ma
 }
 
 #[allow(clippy::too_many_arguments)]
-fn grow(w: &mut dyn TreeWorld, r: &mut JavaRandom, pos: BlockPos, root: BlockPos, max_dist: i32, depth: i32, plants: &mut Vec<BlockPos>, flowers: &mut Vec<BlockPos>) {
+fn grow(
+    w: &mut dyn TreeWorld,
+    r: &mut JavaRandom,
+    pos: BlockPos,
+    root: BlockPos,
+    max_dist: i32,
+    depth: i32,
+    plants: &mut Vec<BlockPos>,
+    flowers: &mut Vec<BlockPos>,
+) {
     let plant: BlockStateId = st("chorus_plant");
     let mut i = r.next_int_bounded(4) + 1;
     if depth == 0 {

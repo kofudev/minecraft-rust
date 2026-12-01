@@ -218,11 +218,7 @@ impl Layer {
             _ => {
                 // Transformations à voisinage (offset 1) : Castle, Bishop, RegionHills.
                 let p = Grid { x: x - 1, z: z - 1, w: w + 2, v: parent().get(x - 1, z - 1, w + 2, h + 2) };
-                let p2 = if self.kind == Kind::RegionHills {
-                    Some(self.parent2.as_ref().expect("collines").get(x, z, w, h))
-                } else {
-                    None
-                };
+                let p2 = if self.kind == Kind::RegionHills { Some(self.parent2.as_ref().expect("collines").get(x, z, w, h)) } else { None };
                 for oz in 0..h as i32 {
                     for ox in 0..w as i32 {
                         let (cx, cz) = (x + ox, z + oz);
@@ -609,7 +605,12 @@ fn region_hills(ctx: &mut Ctx, p: &Grid, x: i32, z: i32, i: i32, j: i32) -> i32 
 fn is_mesa(i: i32) -> bool {
     matches!(
         i,
-        BADLANDS | WOODED_BADLANDS_PLATEAU | BADLANDS_PLATEAU | ERODED_BADLANDS | MODIFIED_WOODED_BADLANDS_PLATEAU | MODIFIED_BADLANDS_PLATEAU
+        BADLANDS
+            | WOODED_BADLANDS_PLATEAU
+            | BADLANDS_PLATEAU
+            | ERODED_BADLANDS
+            | MODIFIED_WOODED_BADLANDS_PLATEAU
+            | MODIFIED_BADLANDS_PLATEAU
     )
 }
 
@@ -691,7 +692,9 @@ pub struct BiomeLayers {
 impl BiomeLayers {
     pub fn new(seed: i64) -> Self {
         let noise = Arc::new(ImprovedNoise::new(&mut JavaRandom::new(seed)));
-        let mk = |kind: Kind, salt: i64, p: Option<Arc<Layer>>| Arc::new(Layer { kind, seed: mix_seed(seed, salt), parent: p, parent2: None, noise: None });
+        let mk = |kind: Kind, salt: i64, p: Option<Arc<Layer>>| {
+            Arc::new(Layer { kind, seed: mix_seed(seed, salt), parent: p, parent2: None, noise: None })
+        };
         let mk2 = |kind: Kind, salt: i64, p: Arc<Layer>, p2: Arc<Layer>| {
             Arc::new(Layer { kind, seed: mix_seed(seed, salt), parent: Some(p), parent2: Some(p2), noise: None })
         };

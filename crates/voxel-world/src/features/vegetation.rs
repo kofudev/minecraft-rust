@@ -85,14 +85,17 @@ pub fn can_survive(w: &dyn TreeWorld, s: BlockStateId, p: BlockPos) -> bool {
                 crate::blocks::is_water(q) || name(q) == "frosted_ice"
             })
         }
-        "dead_bush" => bn == "sand" || bn == "red_sand" || bn.ends_with("terracotta") || bn == "dirt" || bn == "coarse_dirt" || bn == "podzol",
+        "dead_bush" => {
+            bn == "sand" || bn == "red_sand" || bn.ends_with("terracotta") || bn == "dirt" || bn == "coarse_dirt" || bn == "podzol"
+        }
         "lily_pad" => is_water_block(below) || bn == "ice",
         "brown_mushroom" | "red_mushroom" => {
             if bn == "mycelium" || bn == "podzol" {
                 return true;
             }
             // Lumière < 13 : approximée par un couvert opaque au-dessus (grottes, sous-bois).
-            registry().is_opaque(below) && (1..=24).any(|dy| registry().is_opaque(w.get_block(p.offset(0, dy, 0))) || is_leafy(w.get_block(p.offset(0, dy, 0))))
+            registry().is_opaque(below)
+                && (1..=24).any(|dy| registry().is_opaque(w.get_block(p.offset(0, dy, 0))) || is_leafy(w.get_block(p.offset(0, dy, 0))))
         }
         "pumpkin" | "melon" => !is_air(below) && blocks_motion(below),
         "crimson_fungus" | "warped_fungus" | "crimson_roots" | "warped_roots" | "nether_sprouts" => {
@@ -199,7 +202,8 @@ pub fn flower_for(bio: i32, r: &mut JavaRandom, p: BlockPos) -> BlockStateId {
             st(F[(d * F.len() as f64) as usize])
         }
         SWAMP | SWAMP_HILLS => st("blue_orchid"),
-        FOREST | WOODED_HILLS | BIRCH_FOREST | BIRCH_FOREST_HILLS | TALL_BIRCH_FOREST | TALL_BIRCH_HILLS | DARK_FOREST | DARK_FOREST_HILLS => {
+        FOREST | WOODED_HILLS | BIRCH_FOREST | BIRCH_FOREST_HILLS | TALL_BIRCH_FOREST | TALL_BIRCH_HILLS | DARK_FOREST
+        | DARK_FOREST_HILLS => {
             // DEFAULT + muguet / bleuet des forêts (1.14+).
             match r.next_int_bounded(5) {
                 0 => st("lily_of_the_valley"),
@@ -287,7 +291,15 @@ pub fn double_plants(w: &mut dyn TreeWorld, r: &mut JavaRandom, origin: BlockPos
 }
 
 /// Patch générique avec origine `HEIGHTMAP_DOUBLE_SQUARE` (y = nextInt(2h)).
-pub fn patch_double_square(w: &mut dyn TreeWorld, r: &mut JavaRandom, origin: BlockPos, s: BlockStateId, cfg: &Patch, placer: Placer, count: i32) {
+pub fn patch_double_square(
+    w: &mut dyn TreeWorld,
+    r: &mut JavaRandom,
+    origin: BlockPos,
+    s: BlockStateId,
+    cfg: &Patch,
+    placer: Placer,
+    count: i32,
+) {
     for _ in 0..count {
         let x = origin.x + r.next_int_bounded(16);
         let z = origin.z + r.next_int_bounded(16);
@@ -545,7 +557,17 @@ pub fn ice_patch(w: &mut dyn TreeWorld, r: &mut JavaRandom, mut pos: BlockPos, r
 }
 
 /// `DiskReplaceFeature` (sable, argile, gravier sous l'eau).
-pub fn disk(w: &mut dyn TreeWorld, r: &mut JavaRandom, origin: BlockPos, state: BlockStateId, radius: (i32, i32), half: i32, targets: &[&str], count: i32) {
+#[allow(clippy::too_many_arguments)]
+pub fn disk(
+    w: &mut dyn TreeWorld,
+    r: &mut JavaRandom,
+    origin: BlockPos,
+    state: BlockStateId,
+    radius: (i32, i32),
+    half: i32,
+    targets: &[&str],
+    count: i32,
+) {
     for _ in 0..count {
         let x = origin.x + r.next_int_bounded(16);
         let z = origin.z + r.next_int_bounded(16);

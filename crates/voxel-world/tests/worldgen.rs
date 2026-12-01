@@ -133,7 +133,10 @@ fn overworld_structure_is_vanilla_like() {
                     if r.block_of(c.get(x, 62, z)).name == "water" {
                         water += 1;
                     }
-                    assert!(!r.block_of(c.get(x, 63, z)).name.eq("water") || r.prop(c.get(x, 63, z), "level") != Some("0"), "eau au-dessus du niveau de la mer");
+                    assert!(
+                        !r.block_of(c.get(x, 63, z)).name.eq("water") || r.prop(c.get(x, 63, z), "level") != Some("0"),
+                        "eau au-dessus du niveau de la mer"
+                    );
                 }
             }
             ores += count(&c, |n| n.ends_with("_ore"));
@@ -258,7 +261,11 @@ fn gen_timing() {
             }
         }
         let dt = t.elapsed();
-        println!("{dim:?} : {n} chunks en {:.0} ms => {:.2} ms/chunk (cache chaud, voisins amortis)", dt.as_secs_f64() * 1000.0, dt.as_secs_f64() * 1000.0 / n as f64);
+        println!(
+            "{dim:?} : {n} chunks en {:.0} ms => {:.2} ms/chunk (cache chaud, voisins amortis)",
+            dt.as_secs_f64() * 1000.0,
+            dt.as_secs_f64() * 1000.0 / n as f64
+        );
         let fresh = WorldGen::new(dim, 77);
         let t = std::time::Instant::now();
         std::hint::black_box(fresh.generate(ChunkPos::new(50, 50)));
@@ -272,7 +279,12 @@ fn gen_timing() {
 fn stats() {
     let env = |k: &str, d: i64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let (seed, x0, z0) = (env("WG_SEED", 1), env("WG_X", 0) as i32, env("WG_Z", 0) as i32);
-    let g = WorldGen::new(Dimension::Overworld, seed);
+    let dim = match env("WG_DIM", 0) {
+        1 => Dimension::Nether,
+        2 => Dimension::End,
+        _ => Dimension::Overworld,
+    };
+    let g = WorldGen::new(dim, seed);
     let r = registry();
     let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
     let mut biomes: std::collections::BTreeMap<String, usize> = Default::default();
@@ -316,7 +328,8 @@ fn deco_timing() {
     use voxel_world::features::{ore, overworld, vegetation as veg, GenRegion};
     let g = WorldGen::new(Dimension::Overworld, 1);
     let center = ChunkPos::new(5, 13);
-    let ts: Vec<_> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| g.build_terrain(center.offset(dx, dz))).collect();
+    let ts: Vec<_> =
+        (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| g.build_terrain(center.offset(dx, dz))).collect();
     let refs: [&voxel_world::features::Terrain; 9] = std::array::from_fn(|i| &ts[i]);
     let n = 20;
     let time = |label: &str, f: &dyn Fn(&mut GenRegion, &mut voxel_world::JavaRandom)| {
@@ -372,7 +385,13 @@ fn surface_map() {
                     hist[(y / 10).clamp(0, 25) as usize] += 1;
                     let ch = match n {
                         "water" => '~',
-                        "grass_block" => if r.block_of(above).name == "snow" { '*' } else { ',' },
+                        "grass_block" => {
+                            if r.block_of(above).name == "snow" {
+                                '*'
+                            } else {
+                                ','
+                            }
+                        }
                         "sand" | "red_sand" => ':',
                         "stone" | "andesite" | "granite" | "diorite" => '#',
                         "gravel" => '%',

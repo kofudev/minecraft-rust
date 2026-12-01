@@ -88,9 +88,9 @@ impl Dimension {
             Dimension::End => "DIM1",
         }
     }
-    /// Lumière du ciel présente (pas dans le Nether).
+    /// Lumière du ciel présente : DimensionType 1.16.5 `has_skylight` vrai seulement pour l'Overworld.
     pub fn has_skylight(self) -> bool {
-        self != Dimension::Nether
+        self == Dimension::Overworld
     }
     /// Plafond de bedrock (Nether).
     pub fn has_ceiling(self) -> bool {

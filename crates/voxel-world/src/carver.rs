@@ -183,7 +183,19 @@ fn carve_canyon(ctx: &mut CarveCtx, r: &mut JavaRandom, chunk_x: i32, chunk_z: i
 }
 
 #[allow(clippy::too_many_arguments)]
-fn gen_canyon(ctx: &mut CarveCtx, seed: i64, mut x: f64, mut y: f64, mut z: f64, thick: f32, mut yaw: f32, mut pitch: f32, branch: i32, count: i32, y_scale: f64) {
+fn gen_canyon(
+    ctx: &mut CarveCtx,
+    seed: i64,
+    mut x: f64,
+    mut y: f64,
+    mut z: f64,
+    thick: f32,
+    mut yaw: f32,
+    mut pitch: f32,
+    branch: i32,
+    count: i32,
+    y_scale: f64,
+) {
     let mut r = JavaRandom::new(seed);
     let mut f = 1.0f32;
     for i in 0..256 {

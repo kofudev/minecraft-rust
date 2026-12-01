@@ -24,7 +24,15 @@ impl Target {
 }
 
 /// `OreFeature.place` ; `no_surface` : variante `NO_SURFACE_ORE` (débris antiques).
-pub fn place_ore(w: &mut dyn TreeWorld, r: &mut JavaRandom, pos: BlockPos, size: i32, state: BlockStateId, target: Target, no_surface: bool) -> bool {
+pub fn place_ore(
+    w: &mut dyn TreeWorld,
+    r: &mut JavaRandom,
+    pos: BlockPos,
+    size: i32,
+    state: BlockStateId,
+    target: Target,
+    no_surface: bool,
+) -> bool {
     if no_surface {
         return place_no_surface(w, r, pos, size, state, target);
     }
@@ -54,7 +62,19 @@ pub fn place_ore(w: &mut dyn TreeWorld, r: &mut JavaRandom, pos: BlockPos, size:
 }
 
 #[allow(clippy::too_many_arguments)]
-fn do_place(w: &mut dyn TreeWorld, r: &mut JavaRandom, size: i32, state: BlockStateId, target: Target, c: [f64; 6], j: i32, k: i32, l: i32, m: i32, n: i32) -> bool {
+fn do_place(
+    w: &mut dyn TreeWorld,
+    r: &mut JavaRandom,
+    size: i32,
+    state: BlockStateId,
+    target: Target,
+    c: [f64; 6],
+    j: i32,
+    k: i32,
+    l: i32,
+    m: i32,
+    n: i32,
+) -> bool {
     let [d, e, f, g, h, i] = c;
     let mut placed = 0;
     let (mu, nu) = (m as usize + 1, n as usize + 1);
@@ -144,7 +164,9 @@ fn place_no_surface(w: &mut dyn TreeWorld, r: &mut JavaRandom, pos: BlockPos, si
         let dz = r.next_int_bounded(s) - r.next_int_bounded(s);
         let p = pos.offset(dx, dy, dz);
         if target.test(w.get_block(p)) {
-            let exposed = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)].iter().any(|&(a, b, c)| is_air(w.get_block(p.offset(a, b, c))));
+            let exposed = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+                .iter()
+                .any(|&(a, b, c)| is_air(w.get_block(p.offset(a, b, c))));
             if !exposed {
                 w.set_block(p, state);
             }
@@ -205,15 +227,29 @@ pub const DEFAULT_ORES: [OreSpec; 6] = [
     OreSpec { state: "gold_ore", size: 9, count: 2, range: u(32), target: Target::NaturalStone, no_surface: false },
     OreSpec { state: "redstone_ore", size: 8, count: 8, range: u(16), target: Target::NaturalStone, no_surface: false },
     OreSpec { state: "diamond_ore", size: 8, count: 1, range: u(16), target: Target::NaturalStone, no_surface: false },
-    OreSpec { state: "lapis_ore", size: 7, count: 1, range: Range::DepthAverage { baseline: 16, spread: 16 }, target: Target::NaturalStone, no_surface: false },
+    OreSpec {
+        state: "lapis_ore",
+        size: 7,
+        count: 1,
+        range: Range::DepthAverage { baseline: 16, spread: 16 },
+        target: Target::NaturalStone,
+        no_surface: false,
+    },
 ];
 
 /// `addExtraGold` (badlands) : or entre y=32 et y=79.
-pub const BADLANDS_GOLD: OreSpec =
-    OreSpec { state: "gold_ore", size: 9, count: 20, range: Range::Uniform { bottom: 32, top: 32, max: 80 }, target: Target::NaturalStone, no_surface: false };
+pub const BADLANDS_GOLD: OreSpec = OreSpec {
+    state: "gold_ore",
+    size: 9,
+    count: 20,
+    range: Range::Uniform { bottom: 32, top: 32, max: 80 },
+    target: Target::NaturalStone,
+    no_surface: false,
+};
 
 /// Pierre infestée (montagnes).
-pub const INFESTED: OreSpec = OreSpec { state: "infested_stone", size: 9, count: 7, range: u(64), target: Target::NaturalStone, no_surface: false };
+pub const INFESTED: OreSpec =
+    OreSpec { state: "infested_stone", size: 9, count: 7, range: u(64), target: Target::NaturalStone, no_surface: false };
 
 /// `EmeraldOreFeature` + décorateur `EMERALD_ORE` : 3 à 8 blocs isolés entre y=4 et y=31.
 pub fn emeralds(w: &mut dyn TreeWorld, r: &mut JavaRandom, origin: BlockPos) {
@@ -232,11 +268,60 @@ pub fn emeralds(w: &mut dyn TreeWorld, r: &mut JavaRandom, origin: BlockPos) {
 
 /// Minerais du Nether 1.16.5 (quartz, or, magma, gravier, blackstone, débris antiques).
 pub const NETHER_ORES: [OreSpec; 7] = [
-    OreSpec { state: "nether_quartz_ore", size: 14, count: 16, range: Range::Uniform { bottom: 10, top: 20, max: 128 }, target: Target::Netherrack, no_surface: false },
-    OreSpec { state: "nether_gold_ore", size: 10, count: 10, range: Range::Uniform { bottom: 10, top: 20, max: 128 }, target: Target::Netherrack, no_surface: false },
-    OreSpec { state: "magma_block", size: 33, count: 4, range: Range::Uniform { bottom: 27, top: 0, max: 10 }, target: Target::Netherrack, no_surface: false },
-    OreSpec { state: "gravel", size: 33, count: 2, range: Range::Uniform { bottom: 5, top: 0, max: 37 }, target: Target::Netherrack, no_surface: false },
-    OreSpec { state: "blackstone", size: 33, count: 2, range: Range::Uniform { bottom: 5, top: 10, max: 37 }, target: Target::Netherrack, no_surface: false },
-    OreSpec { state: "ancient_debris", size: 3, count: 1, range: Range::DepthAverage { baseline: 16, spread: 8 }, target: Target::NetherStone, no_surface: true },
-    OreSpec { state: "ancient_debris", size: 2, count: 1, range: Range::Uniform { bottom: 8, top: 16, max: 128 }, target: Target::NetherStone, no_surface: true },
+    OreSpec {
+        state: "nether_quartz_ore",
+        size: 14,
+        count: 16,
+        range: Range::Uniform { bottom: 10, top: 20, max: 128 },
+        target: Target::Netherrack,
+        no_surface: false,
+    },
+    OreSpec {
+        state: "nether_gold_ore",
+        size: 10,
+        count: 10,
+        range: Range::Uniform { bottom: 10, top: 20, max: 128 },
+        target: Target::Netherrack,
+        no_surface: false,
+    },
+    OreSpec {
+        state: "magma_block",
+        size: 33,
+        count: 4,
+        range: Range::Uniform { bottom: 27, top: 0, max: 10 },
+        target: Target::Netherrack,
+        no_surface: false,
+    },
+    OreSpec {
+        state: "gravel",
+        size: 33,
+        count: 2,
+        range: Range::Uniform { bottom: 5, top: 0, max: 37 },
+        target: Target::Netherrack,
+        no_surface: false,
+    },
+    OreSpec {
+        state: "blackstone",
+        size: 33,
+        count: 2,
+        range: Range::Uniform { bottom: 5, top: 10, max: 37 },
+        target: Target::Netherrack,
+        no_surface: false,
+    },
+    OreSpec {
+        state: "ancient_debris",
+        size: 3,
+        count: 1,
+        range: Range::DepthAverage { baseline: 16, spread: 8 },
+        target: Target::NetherStone,
+        no_surface: true,
+    },
+    OreSpec {
+        state: "ancient_debris",
+        size: 2,
+        count: 1,
+        range: Range::Uniform { bottom: 8, top: 16, max: 128 },
+        target: Target::NetherStone,
+        no_surface: true,
+    },
 ];

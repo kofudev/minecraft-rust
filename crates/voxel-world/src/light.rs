@@ -62,8 +62,11 @@ impl Win {
         Win { center, chunks, active, changed: FxHashSet::default(), reg: registry() }
     }
     fn restore<W: LightWorld + ?Sized>(self, w: &mut W) -> Vec<SectionPos> {
-        let mut out: Vec<SectionPos> =
-            self.changed.iter().map(|&(ci, sy)| SectionPos::new(self.center.x + ci as i32 % 3 - 1, sy as i32, self.center.z + ci as i32 / 3 - 1)).collect();
+        let mut out: Vec<SectionPos> = self
+            .changed
+            .iter()
+            .map(|&(ci, sy)| SectionPos::new(self.center.x + ci as i32 % 3 - 1, sy as i32, self.center.z + ci as i32 / 3 - 1))
+            .collect();
         out.sort();
         for (i, c) in self.chunks.into_iter().enumerate() {
             if let Some(c) = c {

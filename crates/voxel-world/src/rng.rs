@@ -116,7 +116,11 @@ impl JavaRandom {
     }
     /// `WorldgenRandom.setLargeFeatureWithSalt` (placement de structures).
     pub fn set_large_feature_with_salt(&mut self, seed: i64, rx: i32, rz: i32, salt: i32) {
-        let s = (rx as i64).wrapping_mul(341873128712).wrapping_add((rz as i64).wrapping_mul(132897987541)).wrapping_add(seed).wrapping_add(salt as i64);
+        let s = (rx as i64)
+            .wrapping_mul(341873128712)
+            .wrapping_add((rz as i64).wrapping_mul(132897987541))
+            .wrapping_add(seed)
+            .wrapping_add(salt as i64);
         self.set_seed(s);
     }
 }

@@ -23,7 +23,13 @@ fn floors(w: &GenRegion, x: i32, z: i32) -> Vec<i32> {
     out
 }
 
-fn multilayer(w: &mut GenRegion, r: &mut JavaRandom, origin: BlockPos, count: i32, f: &mut dyn FnMut(&mut GenRegion, &mut JavaRandom, BlockPos)) {
+fn multilayer(
+    w: &mut GenRegion,
+    r: &mut JavaRandom,
+    origin: BlockPos,
+    count: i32,
+    f: &mut dyn FnMut(&mut GenRegion, &mut JavaRandom, BlockPos),
+) {
     for _ in 0..count {
         let x = origin.x + r.next_int_bounded(16);
         let z = origin.z + r.next_int_bounded(16);
@@ -45,7 +51,11 @@ fn glowstone(w: &mut GenRegion, r: &mut JavaRandom, pos: BlockPos) {
     }
     w.set_block(pos, c.glowstone);
     for _ in 0..1500 {
-        let p = pos.offset(r.next_int_bounded(8) - r.next_int_bounded(8), -r.next_int_bounded(12), r.next_int_bounded(8) - r.next_int_bounded(8));
+        let p = pos.offset(
+            r.next_int_bounded(8) - r.next_int_bounded(8),
+            -r.next_int_bounded(12),
+            r.next_int_bounded(8) - r.next_int_bounded(8),
+        );
         if is_air(w.get_block(p)) {
             let mut j = 0;
             for (dx, dy, dz) in [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)] {
@@ -84,7 +94,11 @@ pub fn huge_fungus(w: &mut dyn TreeWorld, r: &mut JavaRandom, pos: BlockPos, war
     w.set_block(pos, 0);
     let replaceable = |s: BlockStateId, plant: bool| {
         let n = name(s);
-        is_air(s) || n == "water" || n == "lava" || matches!(n, "crimson_roots" | "warped_roots" | "nether_sprouts") || (plant && matches!(n, "crimson_fungus" | "warped_fungus"))
+        is_air(s)
+            || n == "water"
+            || n == "lava"
+            || matches!(n, "crimson_roots" | "warped_roots" | "nether_sprouts")
+            || (plant && matches!(n, "crimson_fungus" | "warped_fungus"))
     };
     let j: i32 = if big { 1 } else { 0 };
     for k in -j..=j {
@@ -129,9 +143,9 @@ pub fn huge_fungus(w: &mut dyn TreeWorld, r: &mut JavaRandom, pos: BlockPos, war
                             w.set_block(p, hat);
                             if wart && r.next_int_bounded(11) == 0 {
                                 {
-                                let len = 1 + r.next_int_bounded(3);
-                                weeping(w, r, p.down(), len);
-                            }
+                                    let len = 1 + r.next_int_bounded(3);
+                                    weeping(w, r, p.down(), len);
+                                }
                             }
                         }
                     }
@@ -202,7 +216,11 @@ fn nylium_vegetation(w: &mut GenRegion, r: &mut JavaRandom, pos: BlockPos, pick:
         return;
     }
     for _ in 0..64 {
-        let p = pos.offset(r.next_int_bounded(8) - r.next_int_bounded(8), r.next_int_bounded(4) - r.next_int_bounded(4), r.next_int_bounded(8) - r.next_int_bounded(8));
+        let p = pos.offset(
+            r.next_int_bounded(8) - r.next_int_bounded(8),
+            r.next_int_bounded(4) - r.next_int_bounded(4),
+            r.next_int_bounded(8) - r.next_int_bounded(8),
+        );
         let s = pick(r);
         if p.y > 0 && is_air(w.get_block(p)) && can_survive(w, s, p) {
             w.set_block(p, s);
@@ -306,7 +324,11 @@ pub fn decorate(w: &mut GenRegion, seed: i64) {
         let fs = fire;
         let p = BlockPos::new(x, y, z);
         for _ in 0..cfg.tries {
-            let q = p.offset(r.next_int_bounded(8) - r.next_int_bounded(8), r.next_int_bounded(4) - r.next_int_bounded(4), r.next_int_bounded(8) - r.next_int_bounded(8));
+            let q = p.offset(
+                r.next_int_bounded(8) - r.next_int_bounded(8),
+                r.next_int_bounded(4) - r.next_int_bounded(4),
+                r.next_int_bounded(8) - r.next_int_bounded(8),
+            );
             if (1..127).contains(&q.y) && is_air(w.get_block(q)) && name(w.get_block(q.down())) == base {
                 w.set_block(q, fs);
             }

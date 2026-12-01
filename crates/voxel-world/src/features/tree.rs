@@ -124,11 +124,21 @@ fn config(kind: TreeKind) -> Config {
         TallBirch => base("birch_log", "birch_leaves", Trunk::Straight(5, 2, 6), blob),
         Spruce => Config {
             size: MinSize::Two(2, 0, 2),
-            ..base("spruce_log", "spruce_leaves", Trunk::Straight(5, 2, 1), Foliage::Spruce { radius: u(2, 1), offset: u(0, 2), trunk_height: u(1, 1) })
+            ..base(
+                "spruce_log",
+                "spruce_leaves",
+                Trunk::Straight(5, 2, 1),
+                Foliage::Spruce { radius: u(2, 1), offset: u(0, 2), trunk_height: u(1, 1) },
+            )
         },
         Pine => Config {
             size: MinSize::Two(2, 0, 2),
-            ..base("spruce_log", "spruce_leaves", Trunk::Straight(6, 4, 0), Foliage::Pine { radius: u(1, 0), offset: u(1, 0), height: u(3, 1) })
+            ..base(
+                "spruce_log",
+                "spruce_leaves",
+                Trunk::Straight(6, 4, 0),
+                Foliage::Pine { radius: u(1, 0), offset: u(1, 0), height: u(3, 1) },
+            )
         },
         Jungle => Config {
             decorators: &[Deco::Cocoa, Deco::TrunkVine, Deco::LeaveVine],
@@ -139,19 +149,34 @@ fn config(kind: TreeKind) -> Config {
             size: MinSize::Two(1, 1, 2),
             decorators: &[Deco::TrunkVine, Deco::LeaveVine],
             ignore_vines: false,
-            ..base("jungle_log", "jungle_leaves", Trunk::MegaJungle(10, 2, 19), Foliage::MegaJungle { radius: u(2, 0), offset: u(0, 0), height: 2 })
+            ..base(
+                "jungle_log",
+                "jungle_leaves",
+                Trunk::MegaJungle(10, 2, 19),
+                Foliage::MegaJungle { radius: u(2, 0), offset: u(0, 0), height: 2 },
+            )
         },
         MegaSpruce => Config {
             size: MinSize::Two(1, 1, 2),
             decorators: &[Deco::Podzol],
             ignore_vines: false,
-            ..base("spruce_log", "spruce_leaves", Trunk::Giant(13, 2, 14), Foliage::MegaPine { radius: u(0, 0), offset: u(0, 0), crown: u(13, 4) })
+            ..base(
+                "spruce_log",
+                "spruce_leaves",
+                Trunk::Giant(13, 2, 14),
+                Foliage::MegaPine { radius: u(0, 0), offset: u(0, 0), crown: u(13, 4) },
+            )
         },
         MegaPine => Config {
             size: MinSize::Two(1, 1, 2),
             decorators: &[Deco::Podzol],
             ignore_vines: false,
-            ..base("spruce_log", "spruce_leaves", Trunk::Giant(13, 2, 14), Foliage::MegaPine { radius: u(0, 0), offset: u(0, 0), crown: u(3, 4) })
+            ..base(
+                "spruce_log",
+                "spruce_leaves",
+                Trunk::Giant(13, 2, 14),
+                Foliage::MegaPine { radius: u(0, 0), offset: u(0, 0), crown: u(3, 4) },
+            )
         },
         Acacia => Config {
             size: MinSize::Two(1, 0, 2),
@@ -317,7 +342,10 @@ fn max_free_height(w: &dyn TreeWorld, h: i32, pos: BlockPos, cfg: &Config) -> i3
 
 fn foliage_height(f: Foliage, r: &mut JavaRandom, trunk: i32) -> i32 {
     match f {
-        Foliage::Blob { height, .. } | Foliage::Fancy { height, .. } | Foliage::Bush { height, .. } | Foliage::MegaJungle { height, .. } => height,
+        Foliage::Blob { height, .. }
+        | Foliage::Fancy { height, .. }
+        | Foliage::Bush { height, .. }
+        | Foliage::MegaJungle { height, .. } => height,
         Foliage::Spruce { trunk_height, .. } => 4.max(trunk - trunk_height.sample(r)),
         Foliage::Pine { height, .. } => height.sample(r),
         Foliage::Acacia { .. } => 0,
@@ -522,7 +550,10 @@ fn fancy_trunk(c: &mut Ctx, r: &mut JavaRandom, height: i32, pos: BlockPos) -> V
             make_limb(c, bp, fp, true);
         }
     }
-    list.into_iter().filter(|(_, by)| trim_branches(j, by - pos.y)).map(|(p, _)| Att { pos: p, radius_offset: 0, double_trunk: false }).collect()
+    list.into_iter()
+        .filter(|(_, by)| trim_branches(j, by - pos.y))
+        .map(|(p, _)| Att { pos: p, radius_offset: 0, double_trunk: false })
+        .collect()
 }
 
 fn trim_branches(h: i32, y: i32) -> bool {
