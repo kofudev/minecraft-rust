@@ -23,11 +23,25 @@ pub const ITEM_LIFETIME: i32 = 6000;
 
 #[derive(Clone, Debug)]
 pub enum EntityData {
-    Item { stack: ItemStack, pickup_delay: i16, age: i32 },
-    FallingBlock { state: BlockStateId, time: u32 },
-    XpOrb { value: u16, age: i32 },
+    Item {
+        stack: ItemStack,
+        pickup_delay: i16,
+        age: i32,
+    },
+    FallingBlock {
+        state: BlockStateId,
+        time: u32,
+    },
+    XpOrb {
+        value: u16,
+        age: i32,
+    },
     Mob(Box<crate::mob::Mob>),
     Arrow(Box<crate::projectile::Arrow>),
+    /// TNT amorcée (`TNTEntity`), mèche en ticks.
+    Tnt {
+        fuse: i32,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -57,6 +71,7 @@ impl Entity {
             EntityData::XpOrb { .. } => (0.5, 0.5),
             EntityData::Mob(m) => m.size(),
             EntityData::Arrow(_) => (0.5, 0.5),
+            EntityData::Tnt { .. } => (0.98, 0.98),
         }
     }
     pub fn aabb(&self) -> Aabb {
@@ -74,6 +89,10 @@ impl Entity {
             EntityData::XpOrb { value, .. } => (EntityKind::ExperienceOrb { value: *value }, EntityMeta::default()),
             EntityData::Mob(m) => (EntityKind::Typed { type_name: m.kind.type_name().to_string() }, m.meta()),
             EntityData::Arrow(_) => (EntityKind::Typed { type_name: "arrow".to_string() }, EntityMeta::default()),
+            // Mèche restante dans `variant`.
+            EntityData::Tnt { fuse } => {
+                (EntityKind::Typed { type_name: "tnt".to_string() }, EntityMeta { variant: (*fuse).max(0) as u32, ..Default::default() })
+            }
         };
         EntitySpawn { id: self.id, kind, pos: self.pos, vel: self.vel, yaw: self.yaw, pitch: self.pitch, head_yaw: self.head_yaw, meta }
     }
@@ -91,7 +110,7 @@ impl Entity {
             EntityData::Mob(_) => 160.0,
             EntityData::Arrow(_) => 64.0,
             EntityData::Item { .. } | EntityData::XpOrb { .. } => 96.0,
-            EntityData::FallingBlock { .. } => 160.0,
+            EntityData::FallingBlock { .. } | EntityData::Tnt { .. } => 160.0,
         }
     }
 }
@@ -203,6 +222,7 @@ pub fn tick_entities(level: &mut Level) {
             EntityData::XpOrb { .. } => tick_orb(level, &mut e),
             EntityData::Mob(_) => crate::mob::tick_mob(level, &mut e, &mut map),
             EntityData::Arrow(_) => crate::projectile::tick_arrow(level, &mut e, &mut map),
+            EntityData::Tnt { .. } => crate::explosion::tick_tnt(level, &mut e, &mut map),
         }
         if (e.pos - before.0).length_squared() > 1e-8 || e.yaw != before.1 || e.pitch != before.2 || e.head_yaw != before.3 {
             e.moved = true;
@@ -537,6 +557,10 @@ fn save_one(e: &Entity) -> Option<SavedEntity> {
             s.kind = "arrow".into();
             s.arrow = Some(SavedArrow { damage: a.damage, in_ground: a.in_ground, ticks_in_ground: a.ticks_in_ground });
         }
+        EntityData::Tnt { fuse } => {
+            s.kind = "tnt".into();
+            s.age = *fuse;
+        }
         EntityData::FallingBlock { .. } => return None,
     }
     Some(s)
@@ -591,6 +615,7 @@ pub fn load_chunk_entities(level: &mut Level, data: &[u8]) -> usize {
                 }
                 _ => continue,
             },
+            "tnt" => EntityData::Tnt { fuse: s.age.clamp(0, 32767) },
             "experience_orb" => EntityData::XpOrb { value: s.xp.max(1), age: s.age.clamp(0, 6000) },
             "arrow" => {
                 let a = s.arrow.unwrap_or_default();

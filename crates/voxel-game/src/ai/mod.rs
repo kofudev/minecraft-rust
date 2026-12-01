@@ -1269,10 +1269,10 @@ fn tick_selector(goals: &mut [Goal], c: &mut Ctx) {
         if !preemptible || !goals[i].can_use(c) {
             continue;
         }
-        for j in 0..goals.len() {
-            if j != i && goals[j].running && goals[j].flags & flags != 0 {
-                goals[j].stop(c);
-                goals[j].running = false;
+        for (j, g) in goals.iter_mut().enumerate() {
+            if j != i && g.running && g.flags & flags != 0 {
+                g.stop(c);
+                g.running = false;
             }
         }
         goals[i].start(c);

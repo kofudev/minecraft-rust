@@ -987,14 +987,12 @@ fn tick_inner(level: &mut Level, e: &mut Entity, m: &mut Mob, others: &mut FxHas
                 m.egg_timer = level.rng.next_int(6000) + 6000;
             }
         }
-        MobKind::Zombie | MobKind::Skeleton => {
-            // `isInDaylight` → `setFire(8)`.
-            if is_daytime(level) {
-                let bp = BlockPos::new(e.pos.x.floor() as i32, (e.pos.y + m.eye_height()).floor() as i32, e.pos.z.floor() as i32);
-                let f = brightness(level, bp);
-                if f > 0.5 && level.rng.next_f32() * 30.0 < (f - 0.4) * 2.0 && can_see_sky(level, bp) {
-                    set_fire(m, 8);
-                }
+        // `isInDaylight` → `setFire(8)`.
+        MobKind::Zombie | MobKind::Skeleton if is_daytime(level) => {
+            let bp = BlockPos::new(e.pos.x.floor() as i32, (e.pos.y + m.eye_height()).floor() as i32, e.pos.z.floor() as i32);
+            let f = brightness(level, bp);
+            if f > 0.5 && level.rng.next_f32() * 30.0 < (f - 0.4) * 2.0 && can_see_sky(level, bp) {
+                set_fire(m, 8);
             }
         }
         _ => {}
@@ -1026,9 +1024,8 @@ fn tick_inner(level: &mut Level, e: &mut Entity, m: &mut Mob, others: &mut FxHas
     let fluid_jump = if m.eye_height() < 0.4 { 0.0 } else { 0.4 };
     if m.jumping {
         let in_water = wh > 0.0;
-        if lh > 0.0 && (!e.on_ground || lh > fluid_jump) {
-            e.vel.y += 0.04;
-        } else if in_water && !(e.on_ground && wh <= fluid_jump) {
+        // `handleFluidJump` (lave ou eau) sinon saut au sol.
+        if (lh > 0.0 && (!e.on_ground || lh > fluid_jump)) || (in_water && !(e.on_ground && wh <= fluid_jump)) {
             e.vel.y += 0.04;
         } else if (e.on_ground || (in_water && wh <= fluid_jump)) && m.jump_ticks == 0 {
             e.vel.y = crate::physics::JUMP_POWER * jump_factor(level, e);
@@ -1172,7 +1169,8 @@ fn tick_creeper(level: &mut Level, e: &mut Entity, m: &mut Mob, others: &mut FxH
         let pos = e.pos;
         e.removed = true;
         m.health = 0.0;
-        crate::explosion::explode(level, others, Some(e.id), pos, 3.0, mode_destroy);
+        let mode = if mode_destroy { crate::explosion::Mode::Destroy } else { crate::explosion::Mode::None };
+        crate::explosion::explode(level, others, Some(e.id), pos, 3.0, mode);
     }
 }
 

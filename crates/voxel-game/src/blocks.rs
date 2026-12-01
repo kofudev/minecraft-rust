@@ -469,6 +469,7 @@ pub fn update_shape(
 pub fn neighbor_changed(level: &mut Level, pos: BlockPos, state: BlockStateId, from: BlockPos) {
     crate::fluid::neighbor_changed(level, pos, state);
     crate::redstone::neighbor_changed(level, pos, state, from);
+    crate::explosion::tnt_redstone_check(level, pos, state);
     match info(state).kind {
         Kind::Falling => level.schedule_tick(pos, 2),
         Kind::Leaves => level.schedule_tick(pos, 1),
@@ -868,6 +869,7 @@ fn chest_placement(level: &Level, block: BlockId, ctx: &PlaceCtx) -> BlockStateI
 
 /// Actions après placement (`onBlockPlacedBy`) : seconde moitié des portes, lits, plantes hautes.
 pub fn on_placed(level: &mut Level, pos: BlockPos, state: BlockStateId) {
+    crate::explosion::tnt_redstone_check(level, pos, state);
     match info(state).kind {
         Kind::Door { .. } | Kind::TallPlant => {
             let up = waterlog(level, pos.up(), with(state, "half", "upper"));

@@ -59,7 +59,7 @@ fn ticking(l: &Level) -> FxHashSet<ChunkPos> {
     l.chunks.keys().copied().collect()
 }
 
-fn mob<'a>(l: &'a Level, id: EntityId) -> Option<(&'a crate::entity::Entity, &'a Mob)> {
+fn mob(l: &Level, id: EntityId) -> Option<(&crate::entity::Entity, &Mob)> {
     let e = l.entities.map.get(&id)?;
     match &e.data {
         EntityData::Mob(m) => Some((e, m)),
@@ -703,4 +703,37 @@ fn tick_cost_with_100_mobs() {
     let mobs = l.entities.map.values().filter(|e| matches!(e.data, EntityData::Mob(_))).count();
     println!("tick avec {mobs} mobs (+ entités {}) : moyenne {:?}, pire {:?}", l.entities.map.len(), avg, worst);
     assert!(mobs >= 50);
+}
+
+#[test]
+fn tnt_primed_by_redstone_explodes_and_breaks_blocks() {
+    let mut l = flat(1, "stone");
+    player_at(&mut l, DVec3::new(30.5, 64.0, 0.5));
+    let p = BlockPos::new(4, 64, 4);
+    set(&mut l, 4, 64, 4, "tnt");
+    // Bloc de redstone posé à côté : `neighborChanged` → amorçage.
+    l.set_block(BlockPos::new(5, 64, 4), registry().default_state("redstone_block"), crate::level::UPDATE_NEIGHBORS);
+    assert!(registry().is_air(l.get(p)), "bloc TNT retiré à l'amorçage");
+    let tnt = l.entities.map.iter().find(|(_, e)| matches!(e.data, EntityData::Tnt { .. })).map(|(id, _)| *id).expect("TNT amorcée");
+    let t = ticking(&l);
+    for _ in 0..79 {
+        l.tick(&t);
+    }
+    assert!(l.entities.map.contains_key(&tnt), "mèche de 80 ticks");
+    l.tick(&t);
+    l.tick(&t);
+    assert!(!l.entities.map.contains_key(&tnt));
+    let air = registry().default_state("air");
+    assert_eq!(l.get(BlockPos::new(4, 63, 4)), air, "pierre sous la TNT détruite");
+    let cobble = registry().item_by_name("cobblestone").unwrap().id;
+    let n: u32 = l
+        .entities
+        .map
+        .values()
+        .filter_map(|e| match &e.data {
+            EntityData::Item { stack, .. } if stack.item == cobble => Some(stack.count as u32),
+            _ => None,
+        })
+        .sum();
+    assert!(n >= 5, "mode BREAK : tous les blocs lâchés ({n})");
 }

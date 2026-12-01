@@ -482,6 +482,30 @@ impl Session {
                 e.1 -= 1;
             }
         }
+        // Joueur local répliqué comme entité (rendu à la 3e personne ; ignoré par le rendu en 1re personne).
+        {
+            let body = &self.player.body;
+            let (pos, yaw, pitch, sneaking) = (body.pos, self.player.yaw, self.player.pitch, body.sneaking);
+            let held = self.held().clone();
+            let e = self.world.entities.entry(self.entity_id).or_insert_with(|| {
+                ClientEntity::new(
+                    self.entity_id,
+                    voxel_net::EntityKind::Player { name: self.username.clone() },
+                    pos,
+                    yaw,
+                    pitch,
+                    yaw,
+                    voxel_net::EntityMeta { health: 20.0, max_health: 20.0, ..Default::default() },
+                )
+            });
+            e.target_pos = pos;
+            e.target_yaw = yaw;
+            e.target_pitch = pitch;
+            e.target_head_yaw = yaw;
+            e.interp_steps = 1;
+            e.meta.sneaking = sneaking;
+            e.equipment[0] = held;
+        }
         let mut dead_items = Vec::new();
         for e in self.world.entities.values_mut() {
             e.prev_pos = e.pos;

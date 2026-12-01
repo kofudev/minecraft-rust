@@ -104,15 +104,25 @@ pub fn exposure(level: &Level, center: DVec3, bb: &Aabb) -> f32 {
     }
 }
 
-/// Explosion complète. `others` : entités (hors exploseur) ; `destroy` : `Explosion.Mode.DESTROY`.
+/// `Explosion.Mode` : NONE (aucun bloc), BREAK (tous les objets lâchés, TNT), DESTROY (objets avec
+/// probabilité 1/puissance, creeper).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    None,
+    Break,
+    Destroy,
+}
+
+/// Explosion complète. `others` : entités (hors exploseur).
 pub fn explode(
     level: &mut Level,
     others: &mut FxHashMap<EntityId, Entity>,
     exploder: Option<EntityId>,
     pos: DVec3,
     power: f32,
-    destroy: bool,
+    mode: Mode,
 ) {
+    let destroy = mode != Mode::None;
     let blocks = affected_blocks(level, pos, power);
     let f2 = power as f64 * 2.0;
     let area =
@@ -146,12 +156,8 @@ pub fn explode(
             EntityData::Mob(_) => {
                 crate::mob::hurt_entity(level, e, dmg, Src::Explosion { from: Some(pos) });
             }
-            EntityData::Item { .. } | EntityData::XpOrb { .. } => {
-                // `ItemEntity.health` = 5.
-                if dmg >= 5.0 {
-                    e.removed = true;
-                }
-            }
+            // `ItemEntity.health` = 5.
+            EntityData::Item { .. } | EntityData::XpOrb { .. } if dmg >= 5.0 => e.removed = true,
             _ => {}
         }
         e.vel += d * d10;
@@ -218,15 +224,24 @@ pub fn explode(
         order.swap(i, j);
     }
     let mut drops: Vec<(BlockPos, ItemStack)> = Vec::new();
+    let explosion_tool = ItemStack::of("netherite_pickaxe", 1);
     for bp in order {
         let s = level.get(bp);
         if registry().is_air(s) {
             continue;
         }
+        // `TNTBlock.onExplosionDestroy` : amorçage avec mèche courte.
+        if registry().block_of(s).name == "tnt" {
+            let fuse = level.rng.next_int(20) + 10;
+            prime_tnt(level, bp, fuse, false);
+            continue;
+        }
         if level.rules.do_tile_drops {
-            let items = crate::loot::block_drops(s, &ItemStack::EMPTY, &mut level.rng);
+            // Les tables de butin n'exigent pas l'outil (seul le joueur en a besoin) : outil neutre
+            // capable de récolter tout bloc, sans enchantement (`TOOL = EMPTY` vanilla + `survives_explosion`).
+            let items = crate::loot::block_drops(s, &explosion_tool, &mut level.rng);
             for it in items {
-                if level.rng.next_f32() <= 1.0 / power {
+                if mode == Mode::Break || level.rng.next_f32() <= 1.0 / power {
                     // `handleExplosionDrops` : fusion par position.
                     if let Some((_, st)) =
                         drops.iter_mut().find(|(p, st)| *p == bp && st.can_stack_with(&it) && st.count as u32 + it.count as u32 <= 64)
@@ -243,5 +258,68 @@ pub fn explode(
     }
     for (bp, it) in drops {
         level.spawn_drops(bp, vec![it]);
+    }
+}
+
+// ------------------------------------------------------------------ TNT
+
+/// Mèche par défaut (`TNTEntity.fuse` = 80 ticks).
+pub const TNT_FUSE: i32 = 80;
+
+/// `TNTBlock.explode` : retire le bloc et crée une TNT amorcée.
+pub fn prime_tnt(level: &mut Level, pos: BlockPos, fuse: i32, sound: bool) -> EntityId {
+    level.set_block(pos, voxel_core::registry::AIR, UPDATE_NEIGHBORS);
+    let a = level.rng.next_f64() * std::f64::consts::TAU;
+    let vel = DVec3::new(-a.sin() * 0.02, 0.2f32 as f64, -a.cos() * 0.02);
+    let e = crate::entity::Entities::new_entity(
+        DVec3::new(pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5),
+        vel,
+        EntityData::Tnt { fuse },
+    );
+    if sound {
+        level.play_sound(e.pos, "entity.tnt.primed", SoundCategory::Blocks, 1.0, 1.0, None);
+    }
+    level.entities.insert(e)
+}
+
+/// Bloc TNT alimenté par la redstone (`onBlockAdded`/`neighborChanged`) : amorçage.
+pub fn tnt_redstone_check(level: &mut Level, pos: BlockPos, state: voxel_core::BlockStateId) {
+    if registry().block_of(state).name == "tnt" && crate::redstone::is_block_powered(level, pos) {
+        prime_tnt(level, pos, TNT_FUSE, true);
+    }
+}
+
+/// `TNTEntity.tick` : gravité 0.04, frottement 0.98 (0.7 au sol, rebond -0.5), explosion de puissance 4.
+pub fn tick_tnt(level: &mut Level, e: &mut Entity, others: &mut FxHashMap<EntityId, Entity>) {
+    let EntityData::Tnt { fuse } = &mut e.data else { return };
+    *fuse -= 1;
+    let f = *fuse;
+    e.vel.y -= 0.04;
+    let o = crate::physics::move_aabb(level, &e.aabb(), e.vel, 0.0, e.on_ground);
+    e.pos += o.moved;
+    e.on_ground = o.on_ground;
+    if o.collided_x {
+        e.vel.x = 0.0;
+    }
+    if o.collided_z {
+        e.vel.z = 0.0;
+    }
+    if o.vertical_collision && !o.on_ground {
+        e.vel.y = 0.0;
+    }
+    e.vel *= 0.98;
+    if e.on_ground {
+        e.vel *= DVec3::new(0.7, -0.5, 0.7);
+    }
+    if f <= 0 {
+        e.removed = true;
+        let p = e.pos + DVec3::new(0.0, 0.98 * 0.0625, 0.0);
+        explode(level, others, Some(e.id), p, 4.0, Mode::Break);
+    } else if f % 5 == 0 {
+        level.broadcast(
+            e.chunk(),
+            None,
+            S2C::Particles { kind: ParticleKind::Smoke, pos: e.pos + DVec3::new(0.0, 0.5, 0.0), spread: Vec3::ZERO, speed: 0.0, count: 1 },
+        );
     }
 }

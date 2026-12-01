@@ -155,6 +155,8 @@ pub struct PlayerState {
     pub ticks: u64,
     sent_health: (f32, u8, f32),
     sent_xp: (u32, f32),
+    /// Dernière réserve d'air envoyée (`S2C::Air`).
+    sent_air: i32,
     pub last_cause: &'static str,
 }
 
@@ -272,6 +274,7 @@ impl PlayerState {
             ticks: 0,
             sent_health: (-1.0, 255, -1.0),
             sent_xp: (u32::MAX, -1.0),
+            sent_air: i32::MIN,
             last_cause: "",
         }
     }
@@ -319,6 +322,7 @@ impl PlayerState {
         self.send_inventory();
         self.sent_health = (-1.0, 255, -1.0);
         self.sent_xp = (u32::MAX, -1.0);
+        self.sent_air = i32::MIN;
         self.sync_stats();
     }
     pub fn send_abilities(&mut self) {
@@ -345,6 +349,10 @@ impl PlayerState {
         if x != self.sent_xp {
             self.sent_xp = x;
             self.out.push(S2C::Experience { progress: self.xp_progress, level: self.xp_level, total: self.xp_total });
+        }
+        if self.air != self.sent_air {
+            self.sent_air = self.air;
+            self.out.push(S2C::Air { air: self.air.clamp(-20, 300) as i16 });
         }
     }
 
@@ -841,6 +849,12 @@ impl PlayerState {
 
     fn ignite(&mut self, level: &mut Level, pos: BlockPos, face: Direction) -> bool {
         let r = registry();
+        // `TNTBlock.onBlockActivated` : briquet sur la TNT → amorçage.
+        if r.block_of(level.get(pos)).name == "tnt" {
+            crate::explosion::prime_tnt(level, pos, crate::explosion::TNT_FUSE, true);
+            self.damage_held(level, 1);
+            return true;
+        }
         let target = pos.relative(face);
         if !registry().is_air(level.get(target)) {
             return false;

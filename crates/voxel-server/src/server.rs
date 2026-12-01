@@ -197,7 +197,16 @@ impl Server {
             level.time = meta.world_age;
             level.day_time = meta.day_time;
             level.raining = meta.raining;
-            worlds.insert(dim, World { level, cache: FxHashMap::default(), keep: FxHashSet::default(), wanted_dirty: true, ent_chunks: FxHashSet::default() });
+            worlds.insert(
+                dim,
+                World {
+                    level,
+                    cache: FxHashMap::default(),
+                    keep: FxHashSet::default(),
+                    wanted_dirty: true,
+                    ent_chunks: FxHashSet::default(),
+                },
+            );
         }
         if !meta.spawn_set {
             let sp = gens[&Dimension::Overworld].find_spawn();
@@ -550,7 +559,9 @@ impl Server {
                     C2S::Move { pos, yaw, pitch, on_ground } => s.p.handle_move(level, pos, yaw, pitch, on_ground),
                     C2S::TeleportAck { id } => s.p.teleport_ack(id),
                     C2S::PlayerState { sneaking, sprinting, flying } => s.p.handle_player_state(sneaking, sprinting, flying),
-                    C2S::Dig { pos, .. } | C2S::UseItemOn { pos, .. } | C2S::PickBlock { pos } | C2S::UpdateSign { pos, .. } if !pos.is_sane() => {
+                    C2S::Dig { pos, .. } | C2S::UseItemOn { pos, .. } | C2S::PickBlock { pos } | C2S::UpdateSign { pos, .. }
+                        if !pos.is_sane() =>
+                    {
                         log::warn!("{} : position hors limites ignorée", s.p.name);
                     }
                     C2S::Dig { action, pos, face } => s.p.handle_dig(level, action, pos, face),
@@ -634,12 +645,16 @@ impl Server {
         // Cycle météo naturel (simplifié de `ServerWorld.tick`).
         if self.meta.rules.do_daylight_cycle {
             let rng_val = (self.tick.wrapping_mul(6364136223846793005) >> 33) as i32;
-            self.meta.rain_time -= 1;
+            // `ServerWorld.tick` 1.16.5 : un minuteur nul est d'abord initialisé (sans changer la météo) ;
+            // la météo ne bascule qu'à l'expiration d'un minuteur en cours. Un monde neuf commence donc au sec.
             if self.meta.rain_time <= 0 {
-                self.meta.raining = !self.meta.raining && self.meta.rain_time > -1_000_000;
-                self.meta.rain_time =
-                    if self.meta.raining { 12000 + rng_val.rem_euclid(12000) } else { 12000 + rng_val.rem_euclid(168000) };
-                self.send_weather();
+                self.meta.rain_time = if self.meta.raining { 12000 + rng_val.rem_euclid(12000) } else { 12000 + rng_val.rem_euclid(168000) };
+            } else {
+                self.meta.rain_time -= 1;
+                if self.meta.rain_time <= 0 {
+                    self.meta.raining = !self.meta.raining;
+                    self.send_weather();
+                }
             }
         }
         for w in self.worlds.values_mut() {

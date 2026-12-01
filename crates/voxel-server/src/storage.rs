@@ -337,6 +337,9 @@ impl RegionFile {
 
 const ENTRY_V2_MAGIC: &[u8; 4] = b"FCE2";
 
+/// Chunk en attente d'écriture et ses entités (JSON), `None` = aucune.
+type Pending = (Arc<Chunk>, Option<Arc<Vec<u8>>>);
+
 /// Sépare une entrée de région en (bloc chunk, entités JSON éventuelles).
 fn split_entry(blob: &[u8]) -> Result<(&[u8], Option<Vec<u8>>), StorageError> {
     if blob.len() < 8 || &blob[..4] != ENTRY_V2_MAGIC {
@@ -398,7 +401,7 @@ pub fn encode_chunk(c: &Chunk) -> Vec<u8> {
 pub struct RegionStore {
     dir: PathBuf,
     /// Chunks en attente d'écriture (consultés en priorité par les lectures), avec leurs entités.
-    pending: Mutex<FxHashMap<ChunkPos, (Arc<Chunk>, Option<Arc<Vec<u8>>>)>>,
+    pending: Mutex<FxHashMap<ChunkPos, Pending>>,
     /// Entités lues avec un chunk, en attente de réclamation par le serveur (`take_entities`).
     loaded_entities: Mutex<FxHashMap<ChunkPos, Vec<u8>>>,
     file_lock: Mutex<()>,
@@ -465,11 +468,11 @@ impl RegionStore {
     }
     /// Écrit tous les chunks en attente (regroupés par région, écriture atomique).
     pub fn flush(&self) -> Result<usize, StorageError> {
-        let batch: Vec<(Arc<Chunk>, Option<Arc<Vec<u8>>>)> = self.pending.lock().values().cloned().collect();
+        let batch: Vec<Pending> = self.pending.lock().values().cloned().collect();
         if batch.is_empty() {
             return Ok(0);
         }
-        let mut by_region: FxHashMap<(i32, i32), Vec<(Arc<Chunk>, Option<Arc<Vec<u8>>>)>> = FxHashMap::default();
+        let mut by_region: FxHashMap<(i32, i32), Vec<Pending>> = FxHashMap::default();
         for c in &batch {
             by_region.entry(c.0.pos.region()).or_default().push(c.clone());
         }
@@ -784,7 +787,11 @@ mod tests {
         });
         assert_eq!(sheep, Some(11), "mouton nommé rechargé avec sa couleur");
         let emerald = registry().item_by_name("emerald").unwrap().id;
-        assert!(level.entities.map.values().any(|e| matches!(&e.data, EntityData::Item { stack, .. } if stack.item == emerald && stack.count == 5)));
+        assert!(level
+            .entities
+            .map
+            .values()
+            .any(|e| matches!(&e.data, EntityData::Item { stack, .. } if stack.item == emerald && stack.count == 5)));
         srv.shutdown();
         drop(srv);
         let _ = fs::remove_dir_all(&d);
