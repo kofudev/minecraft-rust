@@ -435,10 +435,8 @@ fn mine_chest(c: &mut Ctx, x: i32, z: i32) {
         c.bp.set(p.x, p.y, p.z, s);
         let seed = c.rng.next_long();
         let items = super::loot::fill_container(&ABANDONED_MINESHAFT, seed, 27);
-        c.bp.block_entities.insert(
-            p,
-            BlockEntity::Container { kind: voxel_core::block_entity::ContainerKind::Chest, items, custom_name: None },
-        );
+        c.bp.block_entities
+            .insert(p, BlockEntity::Container { kind: voxel_core::block_entity::ContainerKind::Chest, items, custom_name: None });
     }
 }
 

@@ -153,7 +153,13 @@ fn jungle(c: &mut Ctx) {
     for _ in 0..40 {
         let x = c.rng.next_int_bounded(12);
         let y = 1 + c.rng.next_int_bounded(3);
-        c.chance_place(0.5, stp("vine", &[("south", "true"), ("north", "false"), ("east", "false"), ("west", "false"), ("up", "false")]), x, y, -1);
+        c.chance_place(
+            0.5,
+            stp("vine", &[("south", "true"), ("north", "false"), ("east", "false"), ("west", "false"), ("up", "false")]),
+            x,
+            y,
+            -1,
+        );
     }
 }
 
@@ -175,8 +181,18 @@ fn hut(c: &mut Ctx) {
     c.place(st("crafting_table"), 3, 2, 6);
     c.place(stp("cauldron", &[("level", "0")]), 4, 2, 6);
     c.place(st("potted_red_mushroom"), 1, 2, 1);
-    c.place(stp("spruce_door", &[("facing", "south"), ("half", "lower"), ("hinge", "left"), ("open", "false"), ("powered", "false")]), 3, 2, 2);
-    c.place(stp("spruce_door", &[("facing", "south"), ("half", "upper"), ("hinge", "left"), ("open", "false"), ("powered", "false")]), 3, 3, 2);
+    c.place(
+        stp("spruce_door", &[("facing", "south"), ("half", "lower"), ("hinge", "left"), ("open", "false"), ("powered", "false")]),
+        3,
+        2,
+        2,
+    );
+    c.place(
+        stp("spruce_door", &[("facing", "south"), ("half", "upper"), ("hinge", "left"), ("open", "false"), ("powered", "false")]),
+        3,
+        3,
+        2,
+    );
     c.place(stairs("spruce_stairs", "north"), 3, 1, 0);
     for x in 1..=5 {
         c.place(stairs("spruce_stairs", "north"), x, 5, 2);

@@ -1,3 +1,4 @@
+#![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::manual_strip)]
 //! Structures vanilla 1.16.5 générées par code (aucun template NBT).
 //!
 //! Principe (pur, indépendant de l'ordre des chunks) :
@@ -74,7 +75,15 @@ fn potential_chunk(r: &mut JavaRandom, seed: i64, spacing: i32, sep: i32, salt: 
 }
 
 fn is_mesa(b: i32) -> bool {
-    matches!(b, BADLANDS | BADLANDS_PLATEAU | WOODED_BADLANDS_PLATEAU | ERODED_BADLANDS | MODIFIED_BADLANDS_PLATEAU | MODIFIED_WOODED_BADLANDS_PLATEAU)
+    matches!(
+        b,
+        BADLANDS
+            | BADLANDS_PLATEAU
+            | WOODED_BADLANDS_PLATEAU
+            | ERODED_BADLANDS
+            | MODIFIED_BADLANDS_PLATEAU
+            | MODIFIED_WOODED_BADLANDS_PLATEAU
+    )
 }
 
 /// Le chunk (cx, cz) est-il un départ valide de `kind` (hors strongholds) ?
@@ -160,6 +169,11 @@ impl Default for Structures {
 impl Structures {
     pub fn new() -> Self {
         Self { cache: Mutex::new(FxHashMap::default()), strongholds: Mutex::new(stronghold::Rings::default()) }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn strongholds_for_test(&self, env: &dyn Env) -> Vec<(i32, i32)> {
+        self.strongholds.lock().map(|mut g| g.near(env, 0, 0, 400)).unwrap_or_default()
     }
 
     fn stronghold_near(&self, env: &dyn Env, cx: i32, cz: i32, rad: i32) -> Vec<(i32, i32)> {

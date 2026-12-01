@@ -228,7 +228,15 @@ pub fn transform_state(s: BlockStateId, mirror: bool, rot: u8) -> BlockStateId {
     for _ in 0..rot {
         apply(&mut out, &|_, k, v| match k {
             "facing" => Some((k.into(), rot_dir(v).into())),
-            "axis" => Some((k.into(), match v { "x" => "z", "z" => "x", o => o }.into())),
+            "axis" => Some((
+                k.into(),
+                match v {
+                    "x" => "z",
+                    "z" => "x",
+                    o => o,
+                }
+                .into(),
+            )),
             "shape" => Some((k.into(), if is_rail { rot_rail(v) } else { v.into() })),
             "rotation" => v.parse::<i32>().ok().map(|r| (k.into(), ((r + 4) % 16).to_string())),
             "north" | "east" | "south" | "west" if has_conn => Some((rot_dir(k).into(), v.into())),
@@ -374,7 +382,19 @@ impl<'a> Ctx<'a> {
     }
     /// `generateMaybeBox` : chaque bloc intérieur remplacé avec probabilité `chance`.
     #[allow(clippy::too_many_arguments)]
-    pub fn maybe_box(&mut self, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, chance: f32, edge: BlockStateId, fill: BlockStateId, skip_air: bool) {
+    pub fn maybe_box(
+        &mut self,
+        x0: i32,
+        y0: i32,
+        z0: i32,
+        x1: i32,
+        y1: i32,
+        z1: i32,
+        chance: f32,
+        edge: BlockStateId,
+        fill: BlockStateId,
+        skip_air: bool,
+    ) {
         for y in y0..=y1 {
             for x in x0..=x1 {
                 for z in z0..=z1 {
@@ -425,7 +445,9 @@ impl<'a> Ctx<'a> {
         let seed = self.rng.next_long();
         let items = super::loot::fill_container(table, seed, 27);
         let p = self.pos(x, y, z);
-        self.bp.block_entities.insert(p, BlockEntity::Container { kind: voxel_core::block_entity::ContainerKind::Chest, items, custom_name: None });
+        self.bp
+            .block_entities
+            .insert(p, BlockEntity::Container { kind: voxel_core::block_entity::ContainerKind::Chest, items, custom_name: None });
         true
     }
     pub fn spawner(&mut self, x: i32, y: i32, z: i32, entity: &str) {
