@@ -16,3 +16,5 @@
 - Leçon : 6 agents Opus en parallèle épuisent le quota vite ; garder ≤ 4 agents lourds par vague ensuite.
 - 2026-12-01 09:51 UTC : 2e limite d'usage atteinte par les 6 agents (~38,7 kLoC écrites). Checkpoint 2cbec18 (compile sauf
   erreur d'emprunt WIP dans client/audio.rs). Reprise des 6 agents.
+- 2026-12-01 14:52 UTC : 3e limite d'usage (4 agents actifs). Checkpoint (+10,9 kLoC : serveur net/storage/genpool, écrans
+  client, app). voxel-game WIP avec 4 erreurs d'emprunt (agent sim). Reprise des 4 agents (world, sim, render, ui).
