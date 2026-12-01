@@ -19,6 +19,7 @@ pub mod layers;
 pub mod light;
 pub mod noise;
 pub mod rng;
+pub mod structures;
 pub mod surface;
 pub mod terrain;
 

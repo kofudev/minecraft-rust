@@ -89,7 +89,16 @@ impl Default for Hud {
 
 impl Hud {
     pub fn new() -> Self {
-        Hud { ticks: 0, last_health: 20, render_health: 20, last_check_ms: 0, heart_jump_end: 0, held_fade: 0, last_held: ItemStack::EMPTY, vignette: 0.0 }
+        Hud {
+            ticks: 0,
+            last_health: 20,
+            render_health: 20,
+            last_check_ms: 0,
+            heart_jump_end: 0,
+            held_fade: 0,
+            last_held: ItemStack::EMPTY,
+            vignette: 0.0,
+        }
     }
 
     /// Tick HUD (20 Hz).
@@ -113,7 +122,17 @@ impl Hud {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn render(&mut self, ui: &mut Ui, s: &Session, settings: &Settings, now_ms: u64, show_debug: bool, third_person: bool, debug: &DebugInfo, show_player_list: bool) {
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        s: &Session,
+        settings: &Settings,
+        now_ms: u64,
+        show_debug: bool,
+        third_person: bool,
+        debug: &DebugInfo,
+        show_player_list: bool,
+    ) {
         let (w, h) = (ui.w(), ui.h());
         if settings.fancy_graphics && ui.assets.textures.contains_key("misc/vignette") {
             let t = ui.tex("misc/vignette");
@@ -130,18 +149,38 @@ impl Hud {
                 let t = ui.tex("misc/underwater");
                 let ox = -s.player.yaw / 64.0;
                 let oy = s.player.pitch / 64.0;
-                ui.d.blit_blend(t, Blend::Alpha, 0.0, 0.0, w as f32, h as f32, [ox, oy, ox + 4.0 * w as f32 / h as f32, oy + 4.0], [255, 255, 255, 26]);
+                ui.d.blit_blend(
+                    t,
+                    Blend::Alpha,
+                    0.0,
+                    0.0,
+                    w as f32,
+                    h as f32,
+                    [ox, oy, ox + 4.0 * w as f32 / h as f32, oy + 4.0],
+                    [255, 255, 255, 26],
+                );
             }
         }
         let icons = ui.tex("gui/icons");
         // Réticule (inversion des couleurs) et indicateur d'attaque.
         if !third_person && !show_debug {
-            ui.d.blit_blend(icons, Blend::Invert, ((w - 15) / 2) as f32, ((h - 15) / 2) as f32, 15.0, 15.0, [0.0, 0.0, 15.0 / 256.0, 15.0 / 256.0], [255; 4]);
+            ui.d.blit_blend(
+                icons,
+                Blend::Invert,
+                ((w - 15) / 2) as f32,
+                ((h - 15) / 2) as f32,
+                15.0,
+                15.0,
+                [0.0, 0.0, 15.0 / 256.0, 15.0 / 256.0],
+                [255; 4],
+            );
             if settings.attack_indicator == 1 {
                 let f = s.player.attack_cooldown(s.held(), ui.partial);
                 let (k, j) = (w / 2 - 8, h / 2 - 7 + 16);
                 let on_entity = matches!(s.player.target, Some(Target::Entity(..)));
-                let uv = |u: i32, v: i32, ww: i32, hh: i32| [u as f32 / 256.0, v as f32 / 256.0, (u + ww) as f32 / 256.0, (v + hh) as f32 / 256.0];
+                let uv = |u: i32, v: i32, ww: i32, hh: i32| {
+                    [u as f32 / 256.0, v as f32 / 256.0, (u + ww) as f32 / 256.0, (v + hh) as f32 / 256.0]
+                };
                 if on_entity && f >= 1.0 && s.player.attack_ticks > 5 {
                     ui.d.blit_blend(icons, Blend::Invert, k as f32, j as f32, 16.0, 16.0, uv(68, 94, 16, 16), [255; 4]);
                 } else if f < 1.0 {
@@ -152,7 +191,16 @@ impl Hud {
             }
         } else if show_debug && !third_person {
             // Axes de débogage remplacés par un réticule simple en mode F3.
-            ui.d.blit_blend(icons, Blend::Invert, ((w - 15) / 2) as f32, ((h - 15) / 2) as f32, 15.0, 15.0, [0.0, 0.0, 15.0 / 256.0, 15.0 / 256.0], [255; 4]);
+            ui.d.blit_blend(
+                icons,
+                Blend::Invert,
+                ((w - 15) / 2) as f32,
+                ((h - 15) / 2) as f32,
+                15.0,
+                15.0,
+                [0.0, 0.0, 15.0 / 256.0, 15.0 / 256.0],
+                [255; 4],
+            );
         }
         if s.game_mode != GameMode::Spectator {
             self.render_hotbar(ui, s, settings);
@@ -199,7 +247,13 @@ impl Hud {
         }
         if let Some(t) = &s.title {
             let rem = t.remaining as f32 - ui.partial;
-            let a = if rem > 90.0 { (100.0 - rem) / 10.0 } else if rem < 20.0 { rem / 20.0 } else { 1.0 };
+            let a = if rem > 90.0 {
+                (100.0 - rem) / 10.0
+            } else if rem < 20.0 {
+                rem / 20.0
+            } else {
+                1.0
+            };
             let a = (a.clamp(0.0, 1.0) * 255.0) as u32;
             if a > 8 {
                 for (txt, scale, dy) in [(&t.title, 4.0f32, -10.0f32), (&t.subtitle, 2.0, 5.0)] {
@@ -341,7 +395,7 @@ impl Hud {
         for ad in 0..10 {
             let mut ae = o;
             let (af, ah) = if hunger { (16 + 36, 13) } else { (16, 0) };
-            if s.saturation <= 0.0 && ticks % (k as u64 * 3 + 1) == 0 {
+            if s.saturation <= 0.0 && ticks % (k as u64 * 3 + 1) < 1 {
                 ae = o + (rng.next_int(3) - 1);
             }
             let ai = n - ad * 8 - 9;
@@ -498,7 +552,12 @@ pub fn render_debug(ui: &mut Ui, s: &Session, d: &DebugInfo, settings: &Settings
         format!("XYZ: {:.3} / {:.5} / {:.3}", p.x, p.y, p.z),
         format!("Block: {} {} {}", bp.x, bp.y, bp.z),
         format!("Chunk: {lx} {ly} {lz} in {} {} {}", c.x, bp.y.div_euclid(16), c.z),
-        format!("Facing: {} ({:.1} / {:.1})", facing_text(s.player.yaw), super::super::game::session::wrap_degrees(s.player.yaw), s.player.pitch),
+        format!(
+            "Facing: {} ({:.1} / {:.1})",
+            facing_text(s.player.yaw),
+            super::super::game::session::wrap_degrees(s.player.yaw),
+            s.player.pitch
+        ),
         format!("Client Light: {} ({sky} sky, {block} block)", sky.max(block)),
         format!("Biome: minecraft:{biome}"),
         format!("Day {}", s.world.day_time / 24000),

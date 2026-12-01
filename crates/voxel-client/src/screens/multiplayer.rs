@@ -14,7 +14,13 @@ pub struct ServerEntry {
 }
 
 pub fn load_servers(path: &Path) -> Vec<ServerEntry> {
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<Vec<ServerEntry>>(&s).ok()).unwrap_or_default().into_iter().take(1000).collect()
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<ServerEntry>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .take(1000)
+        .collect()
 }
 
 pub fn save_servers(path: &Path, list: &[ServerEntry]) {
@@ -46,7 +52,14 @@ pub struct ServerList {
 
 impl ServerList {
     pub fn new(cx: &mut Cx) -> Self {
-        ServerList { w: Widgets::default(), servers: load_servers(&cx.paths.servers()), selected: None, scroll: 0, size: (0, 0), last_click: (0, None) }
+        ServerList {
+            w: Widgets::default(),
+            servers: load_servers(&cx.paths.servers()),
+            selected: None,
+            scroll: 0,
+            size: (0, 0),
+            last_click: (0, None),
+        }
     }
     fn update(&mut self) {
         let sel = self.selected.is_some();
@@ -75,7 +88,7 @@ impl Screen for ServerList {
         self.w.clear();
         self.w.button(JOIN, w / 2 - 154, h - 52, 100, 20, "Rejoindre");
         self.w.button(DIRECT, w / 2 - 50, h - 52, 100, 20, "Connexion directe");
-        self.w.button(ADD, w / 2 + 54, h - 52, 100, 20, "Ajouter un serveur");
+        self.w.button(ADD, w / 2 + 54, h - 52, 100, 20, "Ajouter");
         self.w.button(EDIT, w / 2 - 154, h - 28, 70, 20, "Modifier");
         self.w.button(DELETE, w / 2 - 74, h - 28, 70, 20, "Supprimer");
         self.w.button(REFRESH, w / 2 + 4, h - 28, 70, 20, "Actualiser");
@@ -155,7 +168,9 @@ impl Screen for ServerList {
         match ev {
             Event::Click(JOIN) => self.join(),
             Event::Click(DIRECT) => Action::Push(Box::new(EditServer::direct(&cx.settings.last_server))),
-            Event::Click(ADD) => Action::Push(Box::new(EditServer::new(None, ServerEntry { name: "Serveur Ferrocube".into(), address: String::new() }))),
+            Event::Click(ADD) => {
+                Action::Push(Box::new(EditServer::new(None, ServerEntry { name: "Serveur Ferrocube".into(), address: String::new() })))
+            }
             Event::Click(EDIT) => match self.selected.and_then(|i| self.servers.get(i).cloned().map(|s| (i, s))) {
                 Some((i, s)) => Action::Push(Box::new(EditServer::new(Some(i), s))),
                 None => Action::None,
@@ -351,7 +366,7 @@ impl Screen for ConnectingScreen {
     fn render(&mut self, ui: &mut Ui, _cx: &mut Cx) {
         ui.dirt_background(0, 64);
         let (w, h) = (ui.w(), ui.h());
-        ui.centered("Connexion au serveur…", w / 2, h / 2 - 50, 0xFFFFFF);
+        ui.centered("Connexion au serveur...", w / 2, h / 2 - 50, 0xFFFFFF);
         ui.centered(&self.address.clone(), w / 2, h / 2 - 30, 0xA0A0A0);
         self.w.render(ui);
     }
@@ -376,7 +391,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("servers.json");
         assert!(load_servers(&p).is_empty());
-        let list = vec![ServerEntry { name: "A".into(), address: "localhost:25575".into() }, ServerEntry { name: "B".into(), address: "10.0.0.2".into() }];
+        let list = vec![
+            ServerEntry { name: "A".into(), address: "localhost:25575".into() },
+            ServerEntry { name: "B".into(), address: "10.0.0.2".into() },
+        ];
         save_servers(&p, &list);
         assert_eq!(load_servers(&p), list);
         std::fs::write(&p, "{pas du json").unwrap();

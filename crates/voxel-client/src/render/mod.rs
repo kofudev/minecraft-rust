@@ -6,7 +6,10 @@
 pub mod atlas_gpu;
 pub mod blockinfo;
 pub mod camera;
+mod demo;
 pub mod chunks;
+pub mod entity;
+pub mod entity_models;
 pub mod env;
 pub mod gpu;
 pub mod mesher;
@@ -134,6 +137,7 @@ pub struct WorldRenderer {
     chunks: ChunkRenderer,
     sky: sky::SkyRenderer,
     overlay: overlay::OverlayRenderer,
+    entities: entity::EntityRenderer,
     assets_ref: AssetsRef,
     tables: Arc<BlockTables>,
     fluids: FluidSprites,
@@ -152,10 +156,15 @@ pub struct WorldRenderer {
     stats: RenderStats,
     frame_start: Instant,
     frames: u64,
+    hand_globals: wgpu::Buffer,
+    hand_group: wgpu::BindGroup,
+    draw_hand: bool,
     /// Surcharges de test (`FERROCUBE_RENDER_TIME`, `FERROCUBE_RENDER_RAIN`) pour les captures.
     debug_time: Option<u64>,
     debug_rain: Option<f32>,
     view_fluid: (bool, bool),
+    debug_demo: bool,
+    debug_underwater: bool,
 }
 
 const LIGHTMAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -183,8 +192,23 @@ impl WorldRenderer {
         let chunks = ChunkRenderer::new(ctx, MeshOptions { smooth: settings.smooth_lighting, fancy: settings.fancy, nether: false });
         let sky = sky::SkyRenderer::new(gfx, &g, assets);
         let overlay = overlay::OverlayRenderer::new(gfx, &g, assets);
+        let entities = entity::EntityRenderer::new(gfx, &g, assets, &atlas.view, &lightmap_view);
+        let hand_globals = gfx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals main"),
+            size: std::mem::size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let hand_group = gfx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals main"),
+            layout: &g.globals_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: hand_globals.as_entire_binding() }],
+        });
         let now = Instant::now();
         WorldRenderer {
+            hand_globals,
+            hand_group,
+            draw_hand: false,
             g,
             atlas,
             lightmap,
@@ -193,6 +217,7 @@ impl WorldRenderer {
             chunks,
             sky,
             overlay,
+            entities,
             assets_ref: AssetsRef::new(assets),
             tables,
             fluids,
@@ -213,6 +238,8 @@ impl WorldRenderer {
             debug_time: std::env::var("FERROCUBE_RENDER_TIME").ok().and_then(|v| v.parse().ok()),
             debug_rain: std::env::var("FERROCUBE_RENDER_RAIN").ok().and_then(|v| v.parse().ok()),
             view_fluid: (false, false),
+            debug_demo: std::env::var("FERROCUBE_RENDER_DEMO").is_ok(),
+            debug_underwater: std::env::var("FERROCUBE_RENDER_UNDERWATER").is_ok(),
         }
     }
 
@@ -283,11 +310,13 @@ impl WorldRenderer {
         self.chunks.set_context(Arc::new(MeshContext::new(self.tables.clone(), self.fluids.clone())));
         self.sky = sky::SkyRenderer::new(gfx, &self.g, assets);
         self.overlay = overlay::OverlayRenderer::new(gfx, &self.g, assets);
+        self.entities = entity::EntityRenderer::new(gfx, &self.g, assets, &self.atlas.view, &self.lightmap_view);
         self.assets_ref = AssetsRef::new(assets);
         self.chunks.mark_all(world);
     }
 
     fn rebuild_terrain_group(&mut self, gfx: &Gfx) {
+        self.entities.set_atlas(gfx, &self.g, &self.atlas.view);
         let t = &self.terrain;
         self.terrain.group = Self::terrain_group(gfx, &t.layout, &self.atlas, &t.atlas_sampler, &self.lightmap_view, &t.lightmap_sampler);
     }
@@ -354,6 +383,12 @@ impl WorldRenderer {
             world.rain = r;
         }
         let mut view = view.clone();
+        if self.debug_demo {
+            demo::populate(world, &mut view);
+        }
+        if self.debug_underwater {
+            demo::underwater(world, &mut view);
+        }
         let (w, l) = self.camera_fluid(world, view.eye);
         view.eye_in_water |= w;
         view.eye_in_lava |= l;
@@ -479,6 +514,23 @@ impl WorldRenderer {
             breaking.push(b);
         }
         self.overlay.prepare(gfx, &self.assets_ref.outlines, &self.tables, world, view.eye, view.target, &breaking);
+        self.entities.batch.clear();
+        self.entities.build(world, &self.tables, &cam, pt, view.local_entity, view.third_person, s.entity_shadows);
+        // Main en première personne : projection FOV 70 fixe (useFOVSetting = false).
+        self.draw_hand = !view.hide_hand && view.third_person == 0;
+        if self.draw_hand {
+            let rot = Mat4::from_rotation_x(view.pitch.to_radians()) * Mat4::from_rotation_y((view.yaw + 180.0).to_radians());
+            let hfov: f32 = if view.eye_in_water { 60.0 } else { 70.0 };
+            let hproj = Mat4::perspective_infinite_reverse_rh(hfov.to_radians(), w as f32 / h.max(1) as f32, camera::NEAR);
+            let mut hg = globals;
+            hg.view_proj = (hproj * rot).to_cols_array_2d();
+            hg.inv_view_proj = (hproj * rot).inverse().to_cols_array_2d();
+            gfx.queue.write_buffer(&self.hand_globals, 0, bytemuck::bytes_of(&hg));
+            let eb = BlockPos::from_vec(view.eye);
+            let light = [world.block_light(eb) * 16, world.sky_light(eb) * 16];
+            self.entities.build_hand(&rot, &bob, &view.held_item, view.swing_progress, light, &self.tables);
+        }
+        self.entities.upload(gfx);
         self.camera = Some(cam);
     }
 
@@ -510,6 +562,8 @@ impl WorldRenderer {
             pass.set_pipeline(&self.terrain.pipelines[layer]);
             self.chunks.draw_layer(&mut pass, layer);
         }
+        self.entities.draw(&mut pass, &self.g.globals, false);
+        self.entities.draw(&mut pass, &self.g.globals, true);
         self.overlay.draw(&mut pass, &self.g.globals);
         pass.set_bind_group(0, &self.g.globals, &[]);
         pass.set_bind_group(1, &self.terrain.group, &[]);
@@ -517,6 +571,21 @@ impl WorldRenderer {
         self.chunks.draw_layer(&mut pass, mesher::TRANSLUCENT);
         self.sky.draw_clouds(&mut pass, &self.g.globals);
         drop(pass);
+        if self.draw_hand {
+            // Vanilla efface la profondeur avant de dessiner la main.
+            let mut hp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("main"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &gfx.depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            self.entities.draw_hand(&mut hp, &self.hand_group);
+        }
         self.stats.terrain = self.chunks.stats;
         self.stats.animated_sprites = self.atlas.animated_count();
         self.stats.cpu_frame_ms = self.frame_start.elapsed().as_secs_f64() * 1000.0;

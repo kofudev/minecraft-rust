@@ -101,7 +101,17 @@ impl Audio {
                 None
             }
         };
-        let mut a = Audio { out, lib, rng: 0x2545_F491_4F6C_DD1D, music: None, music_kind: "", music_delay: 200, volumes: [1.0; 10], music_volume: 1.0, played: 0 };
+        let mut a = Audio {
+            out,
+            lib,
+            rng: 0x2545_F491_4F6C_DD1D,
+            music: None,
+            music_kind: "",
+            music_delay: 200,
+            volumes: [1.0; 10],
+            music_volume: 1.0,
+            played: 0,
+        };
         a.apply_settings(settings);
         a
     }
@@ -152,7 +162,8 @@ impl Audio {
             return;
         };
         let speed = (pitch * v.pitch).clamp(0.5, 2.0);
-        let src = rodio::source::ChannelVolume::new(dec.convert_samples::<f32>().speed(speed), vec![gains.0 * v.volume, gains.1 * v.volume]);
+        let src =
+            rodio::source::ChannelVolume::new(dec.convert_samples::<f32>().speed(speed), vec![gains.0 * v.volume, gains.1 * v.volume]);
         if out.handle.play_raw(src).is_ok() {
             self.played += 1;
         }
@@ -168,7 +179,16 @@ impl Audio {
 
     /// Son positionnel.
     #[allow(clippy::too_many_arguments)]
-    pub fn play_at(&mut self, event: &str, pos: DVec3, volume: f32, pitch: f32, category: SoundCategory, listener: DVec3, listener_yaw: f32) {
+    pub fn play_at(
+        &mut self,
+        event: &str,
+        pos: DVec3,
+        volume: f32,
+        pitch: f32,
+        category: SoundCategory,
+        listener: DVec3,
+        listener_yaw: f32,
+    ) {
         let cat = self.volumes[category as usize];
         if cat <= 0.0 || self.out.is_none() {
             return;

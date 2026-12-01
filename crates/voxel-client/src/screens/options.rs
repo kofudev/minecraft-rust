@@ -48,13 +48,13 @@ pub fn category_label(c: SoundCategory) -> &'static str {
     match c {
         SoundCategory::Master => "Volume général",
         SoundCategory::Music => "Musique",
-        SoundCategory::Records => "Jukebox/Blocs musicaux",
+        SoundCategory::Records => "Blocs musicaux",
         SoundCategory::Weather => "Météo",
         SoundCategory::Blocks => "Blocs",
         SoundCategory::Hostile => "Créatures hostiles",
         SoundCategory::Neutral => "Créatures amicales",
         SoundCategory::Players => "Joueurs",
-        SoundCategory::Ambient => "Ambiance/Environnement",
+        SoundCategory::Ambient => "Ambiance",
         SoundCategory::Voice => "Voix/Paroles",
     }
 }
@@ -72,7 +72,7 @@ impl Opt {
                 f => format!("Champ de vision : {f}"),
             },
             Opt::Graphics => format!("Graphismes : {}", if s.fancy_graphics { "Détaillés" } else { "Rapides" }),
-            Opt::RenderDistance => format!("Distance d'affichage : {} tronçons", s.render_distance),
+            Opt::RenderDistance => format!("Distance : {} tronçons", s.render_distance),
             Opt::Smooth => format!("Lumière adoucie : {}", on_off(s.smooth_lighting)),
             Opt::MaxFps => {
                 if s.max_fps >= 260 {
@@ -90,7 +90,9 @@ impl Opt {
                     format!("Taille de l'interface : {}", s.gui_scale)
                 }
             }
-            Opt::AttackIndicator => format!("Indicateur d'attaque : {}", ["Désactivé", "Réticule", "Barre d'action"][s.attack_indicator.min(2) as usize]),
+            Opt::AttackIndicator => {
+                format!("Indic. d'attaque : {}", ["Désactivé", "Réticule", "Barre d'action"][s.attack_indicator.min(2) as usize])
+            }
             Opt::Brightness => match (s.brightness * 100.0).round() as i32 {
                 0 => "Luminosité : Sombre".into(),
                 100 => "Luminosité : Lumineuse".into(),
@@ -219,7 +221,21 @@ impl OptionList {
         use Opt::*;
         OptionList {
             title: "Paramètres vidéo",
-            opts: vec![Graphics, RenderDistance, Smooth, MaxFps, VSync, Bobbing, GuiScale, AttackIndicator, Brightness, Clouds, Fullscreen, Mipmap, Shadows],
+            opts: vec![
+                Graphics,
+                RenderDistance,
+                Smooth,
+                MaxFps,
+                VSync,
+                Bobbing,
+                GuiScale,
+                AttackIndicator,
+                Brightness,
+                Clouds,
+                Fullscreen,
+                Mipmap,
+                Shadows,
+            ],
             first_full: false,
             w: Widgets::default(),
             scroll: 0,
@@ -233,7 +249,15 @@ impl OptionList {
         OptionList { title: "Musique et sons", opts, first_full: true, w: Widgets::default(), scroll: 0, size: (0, 0), list: false }
     }
     pub fn mouse() -> Self {
-        OptionList { title: "Paramètres de la souris", opts: vec![Opt::Sensitivity, Opt::Invert], first_full: false, w: Widgets::default(), scroll: 0, size: (0, 0), list: false }
+        OptionList {
+            title: "Paramètres de la souris",
+            opts: vec![Opt::Sensitivity, Opt::Invert],
+            first_full: false,
+            w: Widgets::default(),
+            scroll: 0,
+            size: (0, 0),
+            list: false,
+        }
     }
     fn layout(&mut self, cx: &mut Cx) {
         let (w, h) = self.size;
@@ -252,7 +276,11 @@ impl OptionList {
                 }
             };
             let label = o.label(cx);
-            let wd = if o.is_slider() { self.w.slider(i as u32, x, y, ww, &label, o.value(cx)) } else { self.w.button(i as u32, x, y, ww, 20, &label) };
+            let wd = if o.is_slider() {
+                self.w.slider(i as u32, x, y, ww, &label, o.value(cx))
+            } else {
+                self.w.button(i as u32, x, y, ww, 20, &label)
+            };
             if self.list {
                 wd.visible = y >= top && y + 20 <= bottom;
             }
@@ -372,13 +400,17 @@ impl Screen for OptionsScreen {
         let fov = Opt::Fov.label(cx);
         self.w.slider(FOV, w / 2 - 155, h / 6 - 12, 150, &fov, Opt::Fov.value(cx));
         if let Some(s) = cx.session.as_deref() {
-            let label = if s.hardcore { "Difficulté : Hardcore".to_string() } else { format!("Difficulté : {}", super::worlds::difficulty_name(s.difficulty)) };
+            let label = if s.hardcore {
+                "Difficulté : Hardcore".to_string()
+            } else {
+                format!("Difficulté : {}", super::worlds::difficulty_name(s.difficulty))
+            };
             let active = s.singleplayer && !s.hardcore;
             self.w.button(DIFFICULTY, w / 2 + 5, h / 6 - 12, 150, 20, &label).active = active;
         }
-        self.w.button(SOUNDS, w / 2 - 155, h / 6 + 42, 150, 20, "Musique et sons…");
-        self.w.button(VIDEO, w / 2 + 5, h / 6 + 42, 150, 20, "Paramètres vidéo…");
-        self.w.button(CONTROLS, w / 2 - 155, h / 6 + 66, 150, 20, "Contrôles…");
+        self.w.button(SOUNDS, w / 2 - 155, h / 6 + 42, 150, 20, "Musique et sons...");
+        self.w.button(VIDEO, w / 2 + 5, h / 6 + 42, 150, 20, "Paramètres vidéo...");
+        self.w.button(CONTROLS, w / 2 - 155, h / 6 + 66, 150, 20, "Contrôles...");
         self.w.button(ODONE, w / 2 - 100, h / 6 + 168, 200, 20, "Terminé");
     }
     fn widgets(&mut self) -> Option<&mut Widgets> {
@@ -421,7 +453,11 @@ impl Screen for OptionsScreen {
     fn tick(&mut self, cx: &mut Cx) -> Action {
         self.w.tick();
         if let Some(s) = cx.session.as_deref() {
-            let label = if s.hardcore { "Difficulté : Hardcore".to_string() } else { format!("Difficulté : {}", super::worlds::difficulty_name(s.difficulty)) };
+            let label = if s.hardcore {
+                "Difficulté : Hardcore".to_string()
+            } else {
+                format!("Difficulté : {}", super::worlds::difficulty_name(s.difficulty))
+            };
             self.w.set_label(DIFFICULTY, &label);
         }
         Action::None
@@ -462,7 +498,7 @@ impl ControlsScreen {
     fn layout(&mut self, cx: &mut Cx) {
         let (w, h) = self.size;
         self.w.clear();
-        self.w.button(MOUSE, w / 2 - 155, 18, 150, 20, "Paramètres de la souris…");
+        self.w.button(MOUSE, w / 2 - 155, 18, 150, 20, "Paramètres de la souris...");
         let (top, bottom) = (48, h - 32);
         for (i, (a, _)) in Self::rows().into_iter().enumerate() {
             let y = top + 4 + i as i32 * ROW - self.scroll;
@@ -487,7 +523,8 @@ impl ControlsScreen {
             rb.active = b != a.default_binding();
             rb.visible = visible;
         }
-        self.w.button(RESET_ALL, w / 2 - 155, h - 29, 150, 20, "Tout réinitialiser").active = ALL_ACTIONS.iter().any(|a| cx.keys.get(*a) != a.default_binding());
+        self.w.button(RESET_ALL, w / 2 - 155, h - 29, 150, 20, "Tout réinitialiser").active =
+            ALL_ACTIONS.iter().any(|a| cx.keys.get(*a) != a.default_binding());
         self.w.button(CDONE, w / 2 - 155 + 160, h - 29, 150, 20, "Terminé");
     }
     fn assign(&mut self, cx: &mut Cx, b: Binding) -> Action {

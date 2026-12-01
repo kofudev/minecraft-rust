@@ -15,7 +15,9 @@ use voxel_core::{registry, BlockPos, BlockStateId, ItemStack};
 /// œil GUI (axe Y vers le bas) : vecteurs (0.2, 1, -0.7) et (-0.2, 1, 0.7) normalisés puis
 /// transformés par scale(1,-1,1)·rotY(-22.5°)·rotX(135°).
 fn gui_lights() -> [Vec3; 2] {
-    let m = glam::Mat3::from_diagonal(Vec3::new(1.0, -1.0, 1.0)) * glam::Mat3::from_rotation_y((-22.5f32).to_radians()) * glam::Mat3::from_rotation_x(135f32.to_radians());
+    let m = glam::Mat3::from_diagonal(Vec3::new(1.0, -1.0, 1.0))
+        * glam::Mat3::from_rotation_y((-22.5f32).to_radians())
+        * glam::Mat3::from_rotation_x(135f32.to_radians());
     [m * Vec3::new(0.2, 1.0, -0.7).normalize(), m * Vec3::new(-0.2, 1.0, 0.7).normalize()]
 }
 
@@ -110,7 +112,12 @@ pub fn draw_model_icon(list: &mut DrawList, model: &voxel_assets::BakedModel, ti
         let p: Vec<Vec3> = q.pos.iter().map(|v| rot * ((Vec3::from(*v) - Vec3::splat(0.5)) * 0.625)).collect();
         // Normale géométrique (robuste aux quads non alignés).
         let n_model = (Vec3::from(q.pos[1]) - Vec3::from(q.pos[0])).cross(Vec3::from(q.pos[2]) - Vec3::from(q.pos[0]));
-        let n_model = if n_model.length_squared() > 1e-12 { n_model.normalize() } else { let (dx, dy, dz) = q.face.offset(); Vec3::new(dx as f32, dy as f32, dz as f32) };
+        let n_model = if n_model.length_squared() > 1e-12 {
+            n_model.normalize()
+        } else {
+            let (dx, dy, dz) = q.face.offset();
+            Vec3::new(dx as f32, dy as f32, dz as f32)
+        };
         let n_view = rot * n_model;
         if n_view.z <= 1e-4 {
             continue; // face arrière
@@ -155,7 +162,18 @@ pub fn draw_item_scaled(list: &mut DrawList, assets: &Assets, stack: &ItemStack,
             }
         }
         ItemModel::Special { fallback } => {
-            list.rect_uv(TexId::ATLAS, x, y, x + size, y + size, fallback.u0, fallback.v0, fallback.u1, fallback.v1, [255, 255, 255, alpha]);
+            list.rect_uv(
+                TexId::ATLAS,
+                x,
+                y,
+                x + size,
+                y + size,
+                fallback.u0,
+                fallback.v0,
+                fallback.u1,
+                fallback.v1,
+                [255, 255, 255, alpha],
+            );
         }
     }
 }
@@ -254,11 +272,31 @@ pub fn tooltip_lines(stack: &ItemStack) -> Vec<String> {
 fn item_rarity_color(name: &str, enchanted: bool) -> &'static str {
     // 0 commun, 1 peu commun, 2 rare, 3 épique.
     let base = match name {
-        "golden_apple" | "experience_bottle" | "dragon_breath" | "elytra" | "creeper_head" | "dragon_head" | "player_head" | "zombie_head" | "skeleton_skull"
-        | "wither_skeleton_skull" | "heart_of_the_sea" | "nether_star" | "totem_of_undying" | "enchanted_book" => 1,
+        "golden_apple"
+        | "experience_bottle"
+        | "dragon_breath"
+        | "elytra"
+        | "creeper_head"
+        | "dragon_head"
+        | "player_head"
+        | "zombie_head"
+        | "skeleton_skull"
+        | "wither_skeleton_skull"
+        | "heart_of_the_sea"
+        | "nether_star"
+        | "totem_of_undying"
+        | "enchanted_book" => 1,
         "beacon" | "conduit" | "end_crystal" | "trident" => 2,
-        "enchanted_golden_apple" | "command_block" | "chain_command_block" | "repeating_command_block" | "structure_block" | "jigsaw" | "barrier" | "dragon_egg"
-        | "debug_stick" | "knowledge_book" => 3,
+        "enchanted_golden_apple"
+        | "command_block"
+        | "chain_command_block"
+        | "repeating_command_block"
+        | "structure_block"
+        | "jigsaw"
+        | "barrier"
+        | "dragon_egg"
+        | "debug_stick"
+        | "knowledge_book" => 3,
         n if n.starts_with("music_disc_") => 2,
         _ => 0,
     };

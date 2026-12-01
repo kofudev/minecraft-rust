@@ -2,7 +2,7 @@
 use crate::game::session::Link;
 use std::io::{BufReader, BufWriter, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use voxel_net::{read_frame, write_frame, C2S, DEFAULT_PORT, PROTOCOL_VERSION, S2C};
 
@@ -52,7 +52,12 @@ pub fn connect_tcp(addr: &str, username: &str, view_distance: u8) -> Result<Link
     let _ = stream.set_nodelay(true);
     let read_half = stream.try_clone().map_err(|e| e.to_string())?;
     let mut w = BufWriter::new(stream);
-    let hello = C2S::Hello { protocol: PROTOCOL_VERSION, registry_hash: voxel_core::registry().hash(), username: username.to_string(), view_distance };
+    let hello = C2S::Hello {
+        protocol: PROTOCOL_VERSION,
+        registry_hash: voxel_core::registry().hash(),
+        username: username.to_string(),
+        view_distance,
+    };
     write_frame(&mut w, &hello).map_err(|e| e.to_string())?;
     w.flush().map_err(|e| e.to_string())?;
     let (ctx, crx) = crossbeam_channel::unbounded::<C2S>();
@@ -97,7 +102,7 @@ pub fn connect_tcp(addr: &str, username: &str, view_distance: u8) -> Result<Link
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(Link { tx: ctx, rx: srx })
+    Ok(Link { tx: ctx, rx: srx, keep: None })
 }
 
 /// Graine depuis un texte : nombre si possible, sinon `String.hashCode` Java (comme vanilla).
@@ -167,17 +172,14 @@ pub fn start_integrated(world_dir: &Path, new: Option<&NewWorld>, username: &str
 
 pub fn list_worlds(saves: &Path) -> Vec<WorldSummary> {
     let mut v = integrated::list(saves);
-    v.sort_by(|a, b| b.last_played.cmp(&a.last_played));
+    v.sort_by_key(|w| std::cmp::Reverse(w.last_played));
     v
 }
 
 /// Nom de dossier sûr et unique pour un nouveau monde (`FileNameUtil.getNextUniqueName`).
 pub fn unique_folder(saves: &Path, name: &str) -> String {
-    let mut base: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
-    base = base.trim().to_string();
-    if base.is_empty() || base.chars().all(|c| c == '.') {
-        base = "Monde".into();
-    }
+    // Même assainissement que le serveur (`storage::sanitize_folder_name`).
+    let base = voxel_server::storage::sanitize_folder_name(name);
     let mut candidate = base.clone();
     let mut n = 1;
     while saves.join(&candidate).exists() {
@@ -188,31 +190,60 @@ pub fn unique_folder(saves: &Path, name: &str) -> String {
 }
 
 pub fn delete_world(saves: &Path, folder: &str) -> Result<(), String> {
-    let p: PathBuf = saves.join(folder);
-    if folder.is_empty() || folder.contains("..") || folder.contains('/') || folder.contains('\\') || !p.is_dir() {
-        return Err("Monde introuvable".into());
-    }
-    std::fs::remove_dir_all(&p).map_err(|e| e.to_string())
+    integrated::delete(saves, folder)
 }
 
-/// Adaptateur vers `voxel_server` (API livrée par l'agent serveur).
+/// Adaptateur vers `voxel_server` (serveur intégré, liste et suppression des mondes).
 mod integrated {
     use super::{Link, NewWorld, WorldSummary};
     use std::path::Path;
 
-    pub const AVAILABLE: bool = false;
-    pub const LAN: bool = false;
-    pub struct Handle;
+    pub const AVAILABLE: bool = true;
+    pub const LAN: bool = true;
+    pub type Handle = voxel_server::IntegratedServer;
 
-    pub fn start(_dir: &Path, _new: Option<&NewWorld>, _user: &str, _vd: u8) -> Result<(Handle, Link), String> {
-        Err("Le serveur intégré n'est pas disponible dans cette version.".into())
+    pub fn start(dir: &Path, new: Option<&NewWorld>, user: &str, vd: u8) -> Result<(Handle, Link), String> {
+        let mut ws = voxel_server::WorldSettings { username: user.to_string(), view_distance: vd, ..Default::default() };
+        let mut dir = dir.to_path_buf();
+        if let Some(n) = new {
+            ws.name = n.name.clone();
+            ws.seed = Some(n.seed);
+            ws.game_mode = n.game_mode;
+            ws.difficulty = n.difficulty;
+            ws.allow_cheats = n.cheats;
+            ws.hardcore = n.hardcore;
+            if !dir.join("level.json").exists() {
+                let saves = dir.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                dir = voxel_server::create_world(&saves, &ws).map_err(|e| e.to_string())?;
+            }
+        }
+        let (srv, link) = voxel_server::start_integrated(&dir, ws).map_err(|e| e.to_string())?;
+        let (tx, rx) = (link.tx.clone(), link.rx.clone());
+        Ok((srv, Link { tx, rx, keep: Some(Box::new(link)) }))
     }
-    pub fn open_to_lan(_h: &mut Handle, _port: u16) -> Result<u16, String> {
-        Err("Ouverture au LAN indisponible".into())
+    pub fn open_to_lan(h: &mut Handle, port: u16) -> Result<u16, String> {
+        h.open_to_lan(port).map(|a| a.port()).map_err(|e| e.to_string())
     }
-    pub fn shutdown(_h: Handle) {}
-    pub fn list(_saves: &Path) -> Vec<WorldSummary> {
-        Vec::new()
+    pub fn shutdown(h: Handle) {
+        if let Err(e) = h.shutdown() {
+            log::warn!("arrêt du serveur intégré : {e}");
+        }
+    }
+    pub fn list(saves: &Path) -> Vec<WorldSummary> {
+        voxel_server::list_worlds(saves)
+            .into_iter()
+            .map(|w| WorldSummary {
+                folder: w.folder,
+                name: w.name,
+                last_played: w.last_played,
+                game_mode: w.game_mode,
+                hardcore: w.hardcore,
+                cheats: w.allow_cheats,
+            })
+            .collect()
+    }
+    pub fn delete(saves: &Path, folder: &str) -> Result<(), String> {
+        voxel_server::delete_world(saves, folder).map_err(|e| e.to_string())
     }
 }
 
@@ -266,7 +297,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("Nouveau monde")).unwrap();
         assert_eq!(unique_folder(&dir, "Nouveau monde"), "Nouveau monde (1)");
         assert_eq!(unique_folder(&dir, "a/b"), "a_b");
-        assert_eq!(unique_folder(&dir, ".."), "Monde");
+        assert!(!unique_folder(&dir, "..").contains(".."));
         assert!(delete_world(&dir, "../x").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

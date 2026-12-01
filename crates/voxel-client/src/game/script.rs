@@ -61,7 +61,9 @@ pub fn parse_line(line: &str) -> Result<Option<Cmd>, String> {
     let (cmd, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
     let rest = rest.trim();
     let args: Vec<&str> = rest.split_whitespace().collect();
-    let num = |i: usize| -> Result<f32, String> { args.get(i).ok_or(format!("{cmd} : argument {} manquant", i + 1))?.parse::<f32>().map_err(|_| format!("{cmd} : nombre invalide")) };
+    let num = |i: usize| -> Result<f32, String> {
+        args.get(i).ok_or(format!("{cmd} : argument {} manquant", i + 1))?.parse::<f32>().map_err(|_| format!("{cmd} : nombre invalide"))
+    };
     Ok(Some(match cmd {
         "wait" => Cmd::Wait(num(0)? as u32),
         "waitfor" => Cmd::WaitFor {

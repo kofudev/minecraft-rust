@@ -36,6 +36,12 @@ pub fn generator_for(dim: Dimension, seed: i64) -> Box<dyn ChunkGenerator> {
 
 type Writes = FxHashMap<ChunkPos, Vec<(u32, BlockStateId)>>;
 
+/// Résultat des décorations d'un chunk : blocs par chunk cible + entités de bloc (monde).
+struct Deco {
+    writes: Writes,
+    bes: Vec<(voxel_core::BlockPos, voxel_core::BlockEntity)>,
+}
+
 /// Cache LRU approximatif, partagé entre threads.
 struct Cache<T> {
     map: Mutex<FxHashMap<ChunkPos, (Arc<T>, u64)>>,
@@ -78,7 +84,8 @@ pub struct WorldGen {
     surfaces: Surfaces,
     zoom_seed: i64,
     terrain_cache: Cache<Terrain>,
-    deco_cache: Cache<Writes>,
+    deco_cache: Cache<Deco>,
+    pub(crate) structs: crate::structures::Structures,
 }
 
 impl WorldGen {
@@ -102,6 +109,7 @@ impl WorldGen {
             zoom_seed: obfuscate_seed(seed),
             terrain_cache: Cache::new(cap),
             deco_cache: Cache::new(cap),
+            structs: crate::structures::Structures::new(),
         }
     }
 
@@ -116,7 +124,7 @@ impl WorldGen {
         fuzzy_biome(self.zoom_seed, x, zy, z, &|qx, _, qz| self.biomes.at(qx, qz))
     }
 
-    fn terrain(&self, pos: ChunkPos) -> Arc<Terrain> {
+    pub(crate) fn terrain(&self, pos: ChunkPos) -> Arc<Terrain> {
         self.terrain_cache.get_or(pos, || self.build_terrain(pos))
     }
 
@@ -190,7 +198,7 @@ impl WorldGen {
         t
     }
 
-    fn decorations(&self, d: ChunkPos) -> Arc<Writes> {
+    fn decorations(&self, d: ChunkPos) -> Arc<Deco> {
         self.deco_cache.get_or(d, || {
             let ts: Vec<Arc<Terrain>> =
                 (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| self.terrain(d.offset(dx, dz))).collect();
@@ -201,7 +209,8 @@ impl WorldGen {
                 Dimension::Nether => features::nether::decorate(&mut region, self.seed),
                 Dimension::End => features::end::decorate(&mut region, self.seed),
             }
-            region.into_writes()
+            let bes = std::mem::take(&mut region.block_entities);
+            Deco { writes: region.into_writes(), bes }
         })
     }
 
@@ -245,6 +254,10 @@ impl WorldGen {
                 }
             }
         }
+    }
+
+    pub(crate) fn biome_region(&self, q0x: i32, q0z: i32, w: usize, h: usize) -> Vec<i32> {
+        self.biomes.region(q0x, q0z, w, h)
     }
 
     fn spawn_overworld(&self) -> BlockPos {
@@ -382,7 +395,12 @@ impl ChunkGenerator for WorldGen {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let w = self.decorations(pos.offset(dx, dz));
-                if let Some(list) = w.get(&pos) {
+                for (p, be) in &w.bes {
+                    if p.x >> 4 == pos.x && p.z >> 4 == pos.z {
+                        chunk.block_entities.insert(*p, be.clone());
+                    }
+                }
+                if let Some(list) = w.writes.get(&pos) {
                     for &(idx, s) in list {
                         let (lx, y, lz) = ((idx & 15) as usize, (idx >> 8) as i32, ((idx >> 4) & 15) as usize);
                         let cur = chunk.get(lx, y, lz);
@@ -397,6 +415,7 @@ impl ChunkGenerator for WorldGen {
                 }
             }
         }
+        self.structs.apply(self, &mut chunk);
         if self.dim == Dimension::Overworld {
             self.freeze_top_layer(&mut chunk, &t);
         }

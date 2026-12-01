@@ -6,7 +6,7 @@ use glam::{DVec3, Vec3};
 use voxel_core::raycast::{raycast, BlockHit};
 use voxel_core::{registry, Aabb, BlockGetter, BlockPos, Direction, GameMode, Hand, ItemStack};
 use voxel_game::physics::{self, Abilities, MoveInput, PlayerBody};
-use voxel_net::{ClickMode, DigAction, EntityId, SoundCategory, C2S};
+use voxel_net::{DigAction, EntityId, SoundCategory, C2S};
 
 /// État des commandes pour un tick (rempli par l'application depuis les raccourcis).
 #[derive(Clone, Copy, Debug, Default)]
@@ -193,7 +193,14 @@ impl LocalPlayer {
     }
 
     /// Met à jour la cible (bloc via les contours du modèle, ou entité) depuis l'œil.
-    pub fn update_target(&mut self, s_world: &super::world::ClientWorld, assets: &voxel_assets::Assets, mode: GameMode, partial: f32, local_id: EntityId) {
+    pub fn update_target(
+        &mut self,
+        s_world: &super::world::ClientWorld,
+        assets: &voxel_assets::Assets,
+        mode: GameMode,
+        partial: f32,
+        local_id: EntityId,
+    ) {
         let eye = self.eye(partial);
         let dir = physics::look_vector(self.yaw, self.pitch);
         let reach = Self::reach(mode);
@@ -206,7 +213,10 @@ impl LocalPlayer {
         let to = eye + dir * ent_reach;
         let mut best: Option<(f64, EntityId, DVec3)> = None;
         for e in s_world.entities.values() {
-            if e.id == local_id || e.death_ticks > 0 || matches!(e.kind, voxel_net::EntityKind::Item { .. } | voxel_net::EntityKind::ExperienceOrb { .. }) {
+            if e.id == local_id
+                || e.death_ticks > 0
+                || matches!(e.kind, voxel_net::EntityKind::Item { .. } | voxel_net::EntityKind::ExperienceOrb { .. })
+            {
                 continue;
             }
             let (w, h) = entity_size(&e.kind);
@@ -231,6 +241,23 @@ impl LocalPlayer {
             _ => None,
         }
     }
+}
+
+/// L'objet tenu est « utilisé » en continu clic droit maintenu (ralentit le joueur ×0.2) :
+/// nourriture mangeable, potions, lait, arcs, arbalètes, tridents, boucliers.
+pub fn using_item_kind(held: &ItemStack, food: u8, mode: GameMode) -> bool {
+    if held.is_empty() {
+        return false;
+    }
+    let n = held.name();
+    if matches!(n, "bow" | "crossbow" | "trident" | "shield" | "potion" | "milk_bucket" | "honey_bottle") {
+        return true;
+    }
+    if registry().food(held.item).is_some() {
+        let always = matches!(n, "golden_apple" | "enchanted_golden_apple" | "chorus_fruit" | "suspicious_stew");
+        return always || food < 20 || mode == GameMode::Creative;
+    }
+    false
 }
 
 /// Vitesse d'attaque vanilla (attribut `generic.attack_speed`) selon l'objet.
@@ -268,7 +295,9 @@ pub fn attack_speed(item: &str) -> f32 {
 pub fn entity_size(kind: &voxel_net::EntityKind) -> (f64, f64) {
     match kind {
         voxel_net::EntityKind::Player { .. } => (0.6, 1.8),
-        voxel_net::EntityKind::Typed { type_name } => registry().entity_by_name(type_name).map(|d| (d.width as f64, d.height as f64)).unwrap_or((0.6, 1.8)),
+        voxel_net::EntityKind::Typed { type_name } => {
+            registry().entity_by_name(type_name).map(|d| (d.width as f64, d.height as f64)).unwrap_or((0.6, 1.8))
+        }
         voxel_net::EntityKind::Item { .. } => (0.25, 0.25),
         voxel_net::EntityKind::FallingBlock { .. } => (0.98, 0.98),
         voxel_net::EntityKind::ExperienceOrb { .. } => (0.5, 0.5),
@@ -354,6 +383,7 @@ impl Session {
         };
         p.body.yaw = p.yaw;
         p.body.pitch = p.pitch;
+        p.body.using_item = c.use_item && using_item_kind(&self.inventory[36 + self.selected as usize % 9], self.food, self.game_mode);
         let world = &self.world;
         physics::tick_player(world, &mut p.body, &input, &mut p.abilities);
         if !p.body.sprinting {
@@ -371,7 +401,10 @@ impl Session {
         let (w, l) = eye_fluid(world, eye);
         p.eye_in_water = w;
         p.eye_in_lava = l;
-        let breathing = self.effects.keys().any(|id| registry().effects.iter().any(|e| e.id == *id && (e.name == "water_breathing" || e.name == "conduit_power")));
+        let breathing = self
+            .effects
+            .keys()
+            .any(|id| registry().effects.iter().any(|e| e.id == *id && (e.name == "water_breathing" || e.name == "conduit_power")));
         if w && !breathing && status_bars {
             p.air = (p.air - 1).max(-20);
         } else {
@@ -441,7 +474,9 @@ impl Session {
     fn dig_context(&self) -> DigContext {
         DigContext {
             on_ground: self.player.body.on_ground || self.player.abilities.flying && false,
-            submerged: self.player.eye_in_water && self.held().enchantment_level("aqua_affinity") == 0 && self.inventory[5].enchantment_level("aqua_affinity") == 0,
+            submerged: self.player.eye_in_water
+                && self.held().enchantment_level("aqua_affinity") == 0
+                && self.inventory[5].enchantment_level("aqua_affinity") == 0,
             haste: self.effect("haste").or(self.effect("conduit_power")),
             fatigue: self.effect("mining_fatigue"),
         }
@@ -514,9 +549,15 @@ impl Session {
                 let delta = mining::break_delta(state, self.held(), self.dig_context());
                 let progress = d.progress + delta;
                 self.player.swing();
-                if (self.ticks % 4) == 0 {
+                if self.ticks & 3 == 0 {
                     let g = voxel_game::block_info::info(state).sound;
-                    self.events.push(SessionEvent::Sound { name: g.hit.into(), pos: pos.center(), volume: (g.volume + 1.0) / 8.0, pitch: g.pitch * 0.5, category: SoundCategory::Blocks });
+                    self.events.push(SessionEvent::Sound {
+                        name: g.hit.into(),
+                        pos: pos.center(),
+                        volume: (g.volume + 1.0) / 8.0,
+                        pitch: g.pitch * 0.5,
+                        category: SoundCategory::Blocks,
+                    });
                 }
                 if progress >= 1.0 {
                     self.send(C2S::Dig { action: DigAction::Finish, pos, face });
@@ -556,7 +597,13 @@ impl Session {
                 let cursor = (hit.point - hit.pos.as_dvec3()).as_vec3();
                 let eye = self.player.body.eye_pos();
                 let inside = BlockPos::from_vec(eye) == hit.pos;
-                self.send(C2S::UseItemOn { pos: hit.pos, face: hit.face, cursor: Vec3::new(cursor.x, cursor.y, cursor.z), hand: Hand::Main, inside });
+                self.send(C2S::UseItemOn {
+                    pos: hit.pos,
+                    face: hit.face,
+                    cursor: Vec3::new(cursor.x, cursor.y, cursor.z),
+                    hand: Hand::Main,
+                    inside,
+                });
                 if registry().item_to_block(self.held().item).is_some() {
                     self.player.swing();
                     self.send(C2S::SwingArm { hand: Hand::Main });
@@ -570,28 +617,11 @@ impl Session {
         }
     }
 
-    /// Choix du bloc (clic molette) : sélection dans la barre, ou copie en créatif.
+    /// Choix du bloc (clic molette) : `PickBlock`, résolu par le serveur (survie : sélection
+    /// si l'objet est dans l'inventaire ; créatif : fourni), protocole v2.
     fn do_pick(&mut self) {
-        let Some(hit) = self.player.target_block() else { return };
-        let r = registry();
-        let item = r.block_to_item(r.block_id_of(hit.state));
-        if item == 0 {
-            return;
-        }
-        if let Some(i) = (0..9).find(|i| self.inventory[36 + i].item == item) {
-            self.select_hotbar(i as u8);
-            return;
-        }
-        if self.is_creative() {
-            // getSwappableHotbarSlot : un emplacement vide à partir de la sélection.
-            let slot = (0..9).map(|k| (self.selected as usize + k) % 9).find(|&i| self.inventory[36 + i].is_empty()).unwrap_or(self.selected as usize);
-            self.select_hotbar(slot as u8);
-            let stack = ItemStack::new(item, 1);
-            self.inventory[36 + slot] = stack.clone();
-            self.send(C2S::CreativeSetSlot { slot: 36 + slot as i16, stack });
-        } else if let Some(i) = (9..36).find(|&i| self.inventory[i].item == item) {
-            let sel = self.selected;
-            self.send(C2S::ClickSlot { window: 0, slot: i as i16, button: sel, mode: ClickMode::Swap });
+        if let Some(hit) = self.player.target_block() {
+            self.send(C2S::PickBlock { pos: hit.pos });
         }
     }
 

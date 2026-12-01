@@ -10,7 +10,18 @@ use voxel_core::{Difficulty, GameMode};
 pub fn draw_list_frame(ui: &mut Ui, top: i32, bottom: i32, scroll: i32) {
     let (w, h) = (ui.w() as f32, ui.h() as f32);
     let t = ui.tex("gui/options_background");
-    ui.d.rect_uv(t, 0.0, top as f32, w, bottom as f32, 0.0, (top + scroll) as f32 / 32.0, w / 32.0, (bottom + scroll) as f32 / 32.0, [32, 32, 32, 255]);
+    ui.d.rect_uv(
+        t,
+        0.0,
+        top as f32,
+        w,
+        bottom as f32,
+        0.0,
+        (top + scroll) as f32 / 32.0,
+        w / 32.0,
+        (bottom + scroll) as f32 / 32.0,
+        [32, 32, 32, 255],
+    );
     ui.d.rect_uv(t, 0.0, 0.0, w, top as f32, 0.0, 0.0, w / 32.0, top as f32 / 32.0, [64, 64, 64, 255]);
     ui.d.rect_uv(t, 0.0, bottom as f32, w, h, 0.0, bottom as f32 / 32.0, w / 32.0, h / 32.0, [64, 64, 64, 255]);
     ui.d.fill_gradient(0, top, w as i32, top + 4, 0xFF00_0000, 0x0000_0000);
@@ -68,11 +79,22 @@ pub struct SelectWorld {
 
 impl SelectWorld {
     pub fn new(cx: &mut Cx) -> Self {
-        SelectWorld { w: Widgets::default(), worlds: bridge::list_worlds(&cx.paths.saves()), selected: None, scroll: 0, last_click: (0, None), size: (0, 0) }
+        SelectWorld {
+            w: Widgets::default(),
+            worlds: bridge::list_worlds(&cx.paths.saves()),
+            selected: None,
+            scroll: 0,
+            last_click: (0, None),
+            size: (0, 0),
+        }
     }
     fn visible(&self) -> Vec<usize> {
         let q = self.w.text(SEARCH).to_lowercase();
-        (0..self.worlds.len()).filter(|&i| q.is_empty() || self.worlds[i].name.to_lowercase().contains(&q) || self.worlds[i].folder.to_lowercase().contains(&q)).collect()
+        (0..self.worlds.len())
+            .filter(|&i| {
+                q.is_empty() || self.worlds[i].name.to_lowercase().contains(&q) || self.worlds[i].folder.to_lowercase().contains(&q)
+            })
+            .collect()
     }
     fn update_buttons(&mut self) {
         let sel = self.selected.is_some();
@@ -322,9 +344,9 @@ impl CreateWorld {
         self.w.set_label(DIFF, &diff);
         self.w.set_active(DIFF, !hard);
         let cheats = self.cheats && !hard;
-        self.w.set_label(CHEATS, &format!("Autoriser les commandes : {}", if cheats { "OUI" } else { "NON" }));
+        self.w.set_label(CHEATS, &format!("Commandes : {}", if cheats { "OUI" } else { "NON" }));
         self.w.set_active(CHEATS, !hard);
-        self.w.set_label(MORE, if self.more { "Terminé" } else { "Plus d'options du monde…" });
+        self.w.set_label(MORE, if self.more { "Terminé" } else { "Plus d'options du monde..." });
         let more = self.more;
         for id in [NAME, MODE, DIFF, CHEATS] {
             if let Some(b) = self.w.get_mut(id) {

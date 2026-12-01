@@ -65,7 +65,17 @@ pub fn drag_preview(button: u8, carried: &ItemStack, targets: &[(usize, ItemStac
 impl ContainerScreen {
     pub fn new(window: u8, kind: WindowKind) -> Option<Self> {
         let layout = layout(kind)?;
-        Some(ContainerScreen { window, kind, layout, origin: (0, 0), drag: None, last_click: (0, None, 0), double: false, hovered: None, skip_release: false })
+        Some(ContainerScreen {
+            window,
+            kind,
+            layout,
+            origin: (0, 0),
+            drag: None,
+            last_click: (0, None, 0),
+            double: false,
+            hovered: None,
+            skip_release: false,
+        })
     }
 
     fn slots<'a>(&self, s: &'a Session) -> &'a [ItemStack] {
@@ -186,7 +196,18 @@ impl Screen for ContainerScreen {
                 };
                 if let Some(n) = icon.filter(|n| ui.assets.atlas.has(n)) {
                     let sp = ui.assets.atlas.sprite(n).clone();
-                    ui.d.rect_uv(crate::gui::TexId::ATLAS, x as f32, y as f32, (x + 16) as f32, (y + 16) as f32, sp.u0, sp.v0, sp.u1, sp.v1, [255; 4]);
+                    ui.d.rect_uv(
+                        crate::gui::TexId::ATLAS,
+                        x as f32,
+                        y as f32,
+                        (x + 16) as f32,
+                        (y + 16) as f32,
+                        sp.u0,
+                        sp.v0,
+                        sp.u1,
+                        sp.v1,
+                        [255; 4],
+                    );
                 }
             }
             ui.item_with_overlay(&st, x, y);
@@ -217,7 +238,8 @@ impl Screen for ContainerScreen {
         let shift = cx.shift;
         let now = cx.ticks;
         let Some(s) = cx.session.as_deref_mut() else { return Action::None };
-        self.double = slot.is_some() && self.last_click.1 == slot && self.last_click.2 == button && now.saturating_sub(self.last_click.0) <= 5;
+        self.double =
+            slot.is_some() && self.last_click.1 == slot && self.last_click.2 == button && now.saturating_sub(self.last_click.0) <= 5;
         self.last_click = (now, slot, button);
         self.skip_release = false;
         let Some(i) = slot else {

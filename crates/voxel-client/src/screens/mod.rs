@@ -178,7 +178,14 @@ pub struct Confirm {
 
 impl Confirm {
     pub fn new(title: &str, message: &str, yes: &str, no: &str, on_yes: impl FnOnce() -> Action + 'static) -> Self {
-        Confirm { title: title.into(), message: message.into(), yes: yes.into(), no: no.into(), on_yes: Some(Box::new(on_yes)), w: Widgets::default() }
+        Confirm {
+            title: title.into(),
+            message: message.into(),
+            yes: yes.into(),
+            no: no.into(),
+            on_yes: Some(Box::new(on_yes)),
+            w: Widgets::default(),
+        }
     }
 }
 

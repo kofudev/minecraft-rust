@@ -111,13 +111,15 @@ pub struct GenRegion<'a> {
     overlay: Vec<Option<Box<[u16; 4096]>>>,
     col_top: Box<[i16; 2304]>,
     pub zoom_seed: i64,
+    /// Entités de bloc créées par les décorations (coffres, générateurs), en coordonnées monde.
+    pub block_entities: Vec<(BlockPos, voxel_core::BlockEntity)>,
 }
 
 const NONE: u16 = u16::MAX;
 
 impl<'a> GenRegion<'a> {
     pub fn new(center: ChunkPos, terrain: [&'a Terrain; 9], zoom_seed: i64) -> Self {
-        Self { center, terrain, overlay: vec![None; 144], col_top: Box::new([-1; 2304]), zoom_seed }
+        Self { center, terrain, overlay: vec![None; 144], col_top: Box::new([-1; 2304]), zoom_seed, block_entities: Vec::new() }
     }
     #[inline]
     fn index(&self, x: i32, z: i32) -> Option<usize> {

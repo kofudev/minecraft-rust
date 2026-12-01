@@ -37,11 +37,11 @@ impl Screen for PauseScreen {
         self.w.clear();
         self.w.button(RESUME, w / 2 - 102, h / 4 + 8, 204, 20, "Reprendre la partie");
         if cx.lan_available {
-            self.w.button(OPTIONS, w / 2 - 102, h / 4 + 32, 98, 20, "Options…");
+            self.w.button(OPTIONS, w / 2 - 102, h / 4 + 32, 98, 20, "Options...");
             let lan = self.w.button(LAN, w / 2 + 4, h / 4 + 32, 98, 20, "Ouvrir au LAN");
             lan.active = cx.lan_port.is_none();
         } else {
-            self.w.button(OPTIONS, w / 2 - 102, h / 4 + 32, 204, 20, "Options…");
+            self.w.button(OPTIONS, w / 2 - 102, h / 4 + 32, 204, 20, "Options...");
         }
         let single = cx.session.as_deref().map(|s| s.singleplayer).unwrap_or(false);
         self.w.button(QUIT, w / 2 - 102, h / 4 + 56, 204, 20, if single { "Sauvegarder et quitter" } else { "Se déconnecter" });
@@ -141,7 +141,11 @@ impl Screen for DeathScreen {
         match ev {
             Event::Click(0) => Action::Respawn,
             Event::Click(1) if self.hardcore => Action::ToTitle,
-            Event::Click(1) => Action::Push(Box::new(Confirm::new("Êtes-vous sûr de vouloir quitter ?", "", "Écran titre", "Annuler", || Action::ToTitle))),
+            Event::Click(1) => {
+                Action::Push(Box::new(Confirm::new("Êtes-vous sûr de vouloir quitter ?", "", "Écran titre", "Annuler", || {
+                    Action::ToTitle
+                })))
+            }
             _ => Action::None,
         }
     }
@@ -250,7 +254,7 @@ impl Screen for ChatScreen {
 
 // ------------------------------------------------------------------ chargement
 
-/// Écran de chargement (« Génération du terrain… ») : carte des tronçons reçus autour du
+/// Écran de chargement (« Génération du terrain... ») : carte des tronçons reçus autour du
 /// joueur (comme `LevelLoadingScreen`) et pourcentage réel.
 pub struct LoadingScreen {
     pub status: String,
@@ -303,13 +307,13 @@ impl Screen for LoadingScreen {
             return;
         };
         if !s.has_position {
-            ui.centered("Connexion au monde…", w / 2, h / 2 - 30, 0xFFFFFF);
+            ui.centered("Connexion au monde...", w / 2, h / 2 - 30, 0xFFFFFF);
             return;
         }
         let center = BlockPos::from_vec(s.player.body.pos).chunk();
         let (n, total) = chunk_progress(&|p| s.world.is_loaded(p), center, LOAD_RADIUS);
         let pct = n * 100 / total.max(1);
-        ui.centered(&format!("Génération du terrain… {pct} %"), w / 2, h / 2 - 50, 0xFFFFFF);
+        ui.centered(&format!("Génération du terrain... {pct} %"), w / 2, h / 2 - 50, 0xFFFFFF);
         // Carte des tronçons : 4 px par tronçon (couleurs de `LevelLoadingScreen`).
         let size = 2 * LOAD_RADIUS + 1;
         let cell = 6;
@@ -383,7 +387,7 @@ impl Screen for SignScreen {
         ui.fill(bx, by, bx + 100, by + 50, 0xFFA8_8454);
         for (i, l) in self.lines.iter().enumerate() {
             let y = by + 5 + i as i32 * 10;
-            let t = if i == self.current && self.blink / 6 % 2 == 0 { format!("> {} <", l.text) } else { l.text.clone() };
+            let t = if i == self.current && (self.blink / 6) & 1 == 0 { format!("> {} <", l.text) } else { l.text.clone() };
             let tw = ui.width(&t);
             ui.text_flat(&t, w / 2 - tw / 2, y, 0xFF00_0000);
         }

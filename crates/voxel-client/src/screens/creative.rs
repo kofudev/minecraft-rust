@@ -26,7 +26,19 @@ pub enum Tab {
     Inventory = 11,
 }
 
-pub const TABS: [Tab; 11] = [Tab::Building, Tab::Decorations, Tab::Redstone, Tab::Transportation, Tab::Search, Tab::Misc, Tab::Food, Tab::Tools, Tab::Combat, Tab::Brewing, Tab::Inventory];
+pub const TABS: [Tab; 11] = [
+    Tab::Building,
+    Tab::Decorations,
+    Tab::Redstone,
+    Tab::Transportation,
+    Tab::Search,
+    Tab::Misc,
+    Tab::Food,
+    Tab::Tools,
+    Tab::Combat,
+    Tab::Brewing,
+    Tab::Inventory,
+];
 
 impl Tab {
     pub fn title(self) -> &'static str {
@@ -85,43 +97,230 @@ fn any(n: &str, list: &[&str]) -> bool {
 /// Onglet d'un objet (groupes de `Items.java` 1.16.5 ; règles par nom + listes d'exceptions).
 pub fn tab_of(n: &str) -> Option<Tab> {
     const NONE: &[&str] = &[
-        "air", "command_block", "chain_command_block", "repeating_command_block", "command_block_minecart", "barrier", "structure_block", "structure_void", "jigsaw",
-        "debug_stick", "knowledge_book", "spawner", "petrified_oak_slab", "dragon_egg", "farmland", "filled_map", "written_book", "enchanted_book", "player_head",
-        "grass_path", "tipped_arrow", "splash_potion", "lingering_potion",
+        "air",
+        "command_block",
+        "chain_command_block",
+        "repeating_command_block",
+        "command_block_minecart",
+        "barrier",
+        "structure_block",
+        "structure_void",
+        "jigsaw",
+        "debug_stick",
+        "knowledge_book",
+        "spawner",
+        "petrified_oak_slab",
+        "dragon_egg",
+        "farmland",
+        "filled_map",
+        "written_book",
+        "enchanted_book",
+        "player_head",
+        "grass_path",
+        "tipped_arrow",
+        "splash_potion",
+        "lingering_potion",
     ];
     if any(n, NONE) {
         return None;
     }
     const BREWING: &[&str] = &[
-        "potion", "glass_bottle", "ghast_tear", "fermented_spider_eye", "blaze_powder", "magma_cream", "brewing_stand", "cauldron", "glistering_melon_slice", "golden_carrot",
-        "rabbit_foot", "dragon_breath", "phantom_membrane", "nether_wart", "sugar", "gunpowder", "glowstone_dust", "spider_eye_unused",
+        "potion",
+        "glass_bottle",
+        "ghast_tear",
+        "fermented_spider_eye",
+        "blaze_powder",
+        "magma_cream",
+        "brewing_stand",
+        "cauldron",
+        "glistering_melon_slice",
+        "golden_carrot",
+        "rabbit_foot",
+        "dragon_breath",
+        "phantom_membrane",
+        "nether_wart",
+        "sugar",
+        "gunpowder",
+        "glowstone_dust",
+        "spider_eye_unused",
     ];
     const FOOD: &[&str] = &[
-        "apple", "mushroom_stew", "bread", "porkchop", "cooked_porkchop", "golden_apple", "enchanted_golden_apple", "cod", "salmon", "tropical_fish", "pufferfish",
-        "cooked_cod", "cooked_salmon", "cake", "cookie", "melon_slice", "dried_kelp", "beef", "cooked_beef", "chicken", "cooked_chicken", "rotten_flesh", "spider_eye",
-        "carrot", "potato", "baked_potato", "poisonous_potato", "pumpkin_pie", "rabbit", "cooked_rabbit", "rabbit_stew", "mutton", "cooked_mutton", "beetroot",
-        "beetroot_soup", "sweet_berries", "suspicious_stew", "honey_bottle",
+        "apple",
+        "mushroom_stew",
+        "bread",
+        "porkchop",
+        "cooked_porkchop",
+        "golden_apple",
+        "enchanted_golden_apple",
+        "cod",
+        "salmon",
+        "tropical_fish",
+        "pufferfish",
+        "cooked_cod",
+        "cooked_salmon",
+        "cake",
+        "cookie",
+        "melon_slice",
+        "dried_kelp",
+        "beef",
+        "cooked_beef",
+        "chicken",
+        "cooked_chicken",
+        "rotten_flesh",
+        "spider_eye",
+        "carrot",
+        "potato",
+        "baked_potato",
+        "poisonous_potato",
+        "pumpkin_pie",
+        "rabbit",
+        "cooked_rabbit",
+        "rabbit_stew",
+        "mutton",
+        "cooked_mutton",
+        "beetroot",
+        "beetroot_soup",
+        "sweet_berries",
+        "suspicious_stew",
+        "honey_bottle",
     ];
     const TOOLS: &[&str] = &["flint_and_steel", "compass", "clock", "fishing_rod", "shears", "lead", "name_tag"];
     const COMBAT: &[&str] = &["bow", "arrow", "spectral_arrow", "crossbow", "trident", "shield", "turtle_helmet", "totem_of_undying"];
     const TRANSPORT: &[&str] = &[
-        "rail", "powered_rail", "detector_rail", "activator_rail", "minecart", "chest_minecart", "furnace_minecart", "tnt_minecart", "hopper_minecart", "saddle",
-        "carrot_on_a_stick", "warped_fungus_on_a_stick", "elytra",
+        "rail",
+        "powered_rail",
+        "detector_rail",
+        "activator_rail",
+        "minecart",
+        "chest_minecart",
+        "furnace_minecart",
+        "tnt_minecart",
+        "hopper_minecart",
+        "saddle",
+        "carrot_on_a_stick",
+        "warped_fungus_on_a_stick",
+        "elytra",
     ];
     const REDSTONE: &[&str] = &[
-        "redstone", "redstone_torch", "redstone_block", "repeater", "comparator", "piston", "sticky_piston", "slime_block", "honey_block", "observer", "hopper", "dispenser",
-        "dropper", "lectern", "target", "lever", "daylight_detector", "tripwire_hook", "trapped_chest", "tnt", "redstone_lamp", "note_block", "iron_door", "iron_trapdoor",
+        "redstone",
+        "redstone_torch",
+        "redstone_block",
+        "repeater",
+        "comparator",
+        "piston",
+        "sticky_piston",
+        "slime_block",
+        "honey_block",
+        "observer",
+        "hopper",
+        "dispenser",
+        "dropper",
+        "lectern",
+        "target",
+        "lever",
+        "daylight_detector",
+        "tripwire_hook",
+        "trapped_chest",
+        "tnt",
+        "redstone_lamp",
+        "note_block",
+        "iron_door",
+        "iron_trapdoor",
     ];
     const DECO: &[&str] = &[
-        "torch", "soul_torch", "chest", "crafting_table", "furnace", "ladder", "snow", "cactus", "jukebox", "painting", "item_frame", "flower_pot", "armor_stand", "end_rod",
-        "chorus_plant", "chorus_flower", "campfire", "soul_campfire", "lantern", "soul_lantern", "bell", "loom", "composter", "barrel", "smoker", "blast_furnace",
-        "cartography_table", "fletching_table", "grindstone", "smithing_table", "stonecutter", "anvil", "chipped_anvil", "damaged_anvil", "enchanting_table",
-        "ender_chest", "iron_bars", "chain", "cobweb", "vine", "lily_pad", "scaffolding", "lodestone", "respawn_anchor", "brown_mushroom", "red_mushroom",
-        "brown_mushroom_block", "red_mushroom_block", "mushroom_stem", "grass", "fern", "dead_bush", "seagrass", "sea_pickle", "large_fern", "tall_grass", "sunflower",
-        "lilac", "rose_bush", "peony", "crimson_roots", "warped_roots", "nether_sprouts", "weeping_vines", "twisting_vines", "crimson_fungus", "warped_fungus",
-        "skeleton_skull", "wither_skeleton_skull", "zombie_head", "creeper_head", "dragon_head", "bee_nest", "beehive", "honeycomb_block", "glass_pane", "turtle_egg",
-        "end_portal_frame", "conduit_unused", "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip",
-        "oxeye_daisy", "cornflower", "lily_of_the_valley", "wither_rose", "shroomlight",
+        "torch",
+        "soul_torch",
+        "chest",
+        "crafting_table",
+        "furnace",
+        "ladder",
+        "snow",
+        "cactus",
+        "jukebox",
+        "painting",
+        "item_frame",
+        "flower_pot",
+        "armor_stand",
+        "end_rod",
+        "chorus_plant",
+        "chorus_flower",
+        "campfire",
+        "soul_campfire",
+        "lantern",
+        "soul_lantern",
+        "bell",
+        "loom",
+        "composter",
+        "barrel",
+        "smoker",
+        "blast_furnace",
+        "cartography_table",
+        "fletching_table",
+        "grindstone",
+        "smithing_table",
+        "stonecutter",
+        "anvil",
+        "chipped_anvil",
+        "damaged_anvil",
+        "enchanting_table",
+        "ender_chest",
+        "iron_bars",
+        "chain",
+        "cobweb",
+        "vine",
+        "lily_pad",
+        "scaffolding",
+        "lodestone",
+        "respawn_anchor",
+        "brown_mushroom",
+        "red_mushroom",
+        "brown_mushroom_block",
+        "red_mushroom_block",
+        "mushroom_stem",
+        "grass",
+        "fern",
+        "dead_bush",
+        "seagrass",
+        "sea_pickle",
+        "large_fern",
+        "tall_grass",
+        "sunflower",
+        "lilac",
+        "rose_bush",
+        "peony",
+        "crimson_roots",
+        "warped_roots",
+        "nether_sprouts",
+        "weeping_vines",
+        "twisting_vines",
+        "crimson_fungus",
+        "warped_fungus",
+        "skeleton_skull",
+        "wither_skeleton_skull",
+        "zombie_head",
+        "creeper_head",
+        "dragon_head",
+        "bee_nest",
+        "beehive",
+        "honeycomb_block",
+        "glass_pane",
+        "turtle_egg",
+        "end_portal_frame",
+        "conduit_unused",
+        "dandelion",
+        "poppy",
+        "blue_orchid",
+        "allium",
+        "azure_bluet",
+        "red_tulip",
+        "orange_tulip",
+        "white_tulip",
+        "pink_tulip",
+        "oxeye_daisy",
+        "cornflower",
+        "lily_of_the_valley",
+        "wither_rose",
+        "shroomlight",
     ];
     if any(n, BREWING) {
         return Some(Tab::Brewing);
@@ -142,19 +341,48 @@ pub fn tab_of(n: &str) -> Option<Tab> {
         return Some(Tab::Redstone);
     }
     let deco_suffix = [
-        "_sapling", "_leaves", "_fence", "_sign", "_bed", "_carpet", "_banner", "_shulker_box", "_stained_glass_pane", "_wall", "_coral", "_coral_fan", "_coral_block_unused",
+        "_sapling",
+        "_leaves",
+        "_fence",
+        "_sign",
+        "_bed",
+        "_carpet",
+        "_banner",
+        "_shulker_box",
+        "_stained_glass_pane",
+        "_wall",
+        "_coral",
+        "_coral_fan",
+        "_coral_block_unused",
     ];
-    if any(n, DECO) || n == "shulker_box" || deco_suffix.iter().any(|s| n.ends_with(s)) || n.starts_with("infested_") || n.starts_with("potted_") {
+    if any(n, DECO)
+        || n == "shulker_box"
+        || deco_suffix.iter().any(|s| n.ends_with(s))
+        || n.starts_with("infested_")
+        || n.starts_with("potted_")
+    {
         return Some(Tab::Decorations);
     }
-    if n.ends_with("_spawn_egg") || n.starts_with("music_disc_") || n.ends_with("_banner_pattern") || n.ends_with("_horse_armor") || n.ends_with("_dye") || n.ends_with("bucket") {
+    if n.ends_with("_spawn_egg")
+        || n.starts_with("music_disc_")
+        || n.ends_with("_banner_pattern")
+        || n.ends_with("_horse_armor")
+        || n.ends_with("_dye")
+        || n.ends_with("bucket")
+    {
         return Some(Tab::Misc);
     }
     let r = registry();
-    let Some(def) = r.item_by_name(n) else { return None };
+    let def = r.item_by_name(n)?;
     match r.item_to_block(def.id) {
         // Blocs « plantables » ou graines : divers (blé, citrouille...).
-        Some(_) if n.ends_with("_seeds") || any(n, &["kelp", "bamboo", "sugar_cane", "wheat", "cocoa_beans", "beacon", "conduit", "nether_wart", "carrot", "potato"]) => {
+        Some(_)
+            if n.ends_with("_seeds")
+                || any(
+                    n,
+                    &["kelp", "bamboo", "sugar_cane", "wheat", "cocoa_beans", "beacon", "conduit", "nether_wart", "carrot", "potato"],
+                ) =>
+        {
             Some(Tab::Misc)
         }
         Some(_) => Some(Tab::Building),
@@ -171,7 +399,10 @@ pub fn tab_items(tab: Tab, query: &str) -> Vec<ItemStack> {
         .flatten()
         .filter(|d| d.id != 0)
         .filter(|d| match tab {
-            Tab::Search => tab_of(&d.name).is_some() && (q.is_empty() || d.display_name.to_lowercase().contains(&q) || d.name.contains(&q.replace(' ', "_"))),
+            Tab::Search => {
+                tab_of(&d.name).is_some()
+                    && (q.is_empty() || d.display_name.to_lowercase().contains(&q) || d.name.contains(&q.replace(' ', "_")))
+            }
             Tab::Inventory => false,
             t => tab_of(&d.name) == Some(t),
         })
@@ -206,7 +437,16 @@ impl CreativeScreen {
     pub fn new() -> Self {
         let mut search = TextField::new("", 50);
         search.bordered = false;
-        let mut s = CreativeScreen { tab: Tab::Building, items: Vec::new(), scroll: 0.0, search, origin: (0, 0), hovered: None, dragging_bar: false, blink: 0 };
+        let mut s = CreativeScreen {
+            tab: Tab::Building,
+            items: Vec::new(),
+            scroll: 0.0,
+            search,
+            origin: (0, 0),
+            hovered: None,
+            dragging_bar: false,
+            blink: 0,
+        };
         s.set_tab(Tab::Building);
         s
     }

@@ -46,7 +46,17 @@ pub fn layout(kind: WindowKind) -> Option<Layout> {
             }
             player_inv(&mut s, 84);
             s.push((77, 62));
-            Layout { texture: "gui/container/inventory", w: 176, h: 166, slots: s, title: Some((97, 8)), title_y: 8, inv_label: None, player_start: 9, result_slots: vec![0] }
+            Layout {
+                texture: "gui/container/inventory",
+                w: 176,
+                h: 166,
+                slots: s,
+                title: Some((97, 8)),
+                title_y: 8,
+                inv_label: None,
+                player_start: 9,
+                result_slots: vec![0],
+            }
         }
         WindowKind::CraftingTable => {
             s.push((124, 35));
@@ -54,7 +64,17 @@ pub fn layout(kind: WindowKind) -> Option<Layout> {
                 s.push((30 + (i % 3) * 18, 17 + (i / 3) * 18));
             }
             player_inv(&mut s, 84);
-            Layout { texture: "gui/container/crafting_table", w: 176, h: 166, slots: s, title: Some((29, 6)), title_y: 6, inv_label: Some((8, 72)), player_start: 10, result_slots: vec![0] }
+            Layout {
+                texture: "gui/container/crafting_table",
+                w: 176,
+                h: 166,
+                slots: s,
+                title: Some((29, 6)),
+                title_y: 6,
+                inv_label: Some((8, 72)),
+                player_start: 10,
+                result_slots: vec![0],
+            }
         }
         WindowKind::Furnace | WindowKind::BlastFurnace | WindowKind::Smoker => {
             s.extend_from_slice(&[(56, 17), (56, 53), (116, 35)]);
@@ -64,7 +84,17 @@ pub fn layout(kind: WindowKind) -> Option<Layout> {
                 WindowKind::Smoker => "gui/container/smoker",
                 _ => "gui/container/furnace",
             };
-            Layout { texture, w: 176, h: 166, slots: s, title: None, title_y: 6, inv_label: Some((8, 72)), player_start: 3, result_slots: vec![2] }
+            Layout {
+                texture,
+                w: 176,
+                h: 166,
+                slots: s,
+                title: None,
+                title_y: 6,
+                inv_label: Some((8, 72)),
+                player_start: 3,
+                result_slots: vec![2],
+            }
         }
         WindowKind::Chest { rows } => {
             let rows = rows.clamp(1, 6) as i32;
@@ -76,7 +106,17 @@ pub fn layout(kind: WindowKind) -> Option<Layout> {
             let off = (rows - 4) * 18;
             player_inv(&mut s, 103 + off);
             let h = 114 + rows * 18;
-            Layout { texture: "gui/container/generic_54", w: 176, h, slots: s, title: Some((8, 6)), title_y: 6, inv_label: Some((8, h - 94)), player_start: (rows * 9) as usize, result_slots: vec![] }
+            Layout {
+                texture: "gui/container/generic_54",
+                w: 176,
+                h,
+                slots: s,
+                title: Some((8, 6)),
+                title_y: 6,
+                inv_label: Some((8, h - 94)),
+                player_start: (rows * 9) as usize,
+                result_slots: vec![],
+            }
         }
         WindowKind::ShulkerBox => {
             for r in 0..3 {
@@ -85,21 +125,51 @@ pub fn layout(kind: WindowKind) -> Option<Layout> {
                 }
             }
             player_inv(&mut s, 84);
-            Layout { texture: "gui/container/shulker_box", w: 176, h: 166, slots: s, title: Some((8, 6)), title_y: 6, inv_label: Some((8, 72)), player_start: 27, result_slots: vec![] }
+            Layout {
+                texture: "gui/container/shulker_box",
+                w: 176,
+                h: 166,
+                slots: s,
+                title: Some((8, 6)),
+                title_y: 6,
+                inv_label: Some((8, 72)),
+                player_start: 27,
+                result_slots: vec![],
+            }
         }
         WindowKind::Dispenser => {
             for i in 0..9 {
                 s.push((62 + (i % 3) * 18, 17 + (i / 3) * 18));
             }
             player_inv(&mut s, 84);
-            Layout { texture: "gui/container/dispenser", w: 176, h: 166, slots: s, title: None, title_y: 6, inv_label: Some((8, 72)), player_start: 9, result_slots: vec![] }
+            Layout {
+                texture: "gui/container/dispenser",
+                w: 176,
+                h: 166,
+                slots: s,
+                title: None,
+                title_y: 6,
+                inv_label: Some((8, 72)),
+                player_start: 9,
+                result_slots: vec![],
+            }
         }
         WindowKind::Hopper => {
             for i in 0..5 {
                 s.push((44 + i * 18, 20));
             }
             player_inv(&mut s, 51);
-            Layout { texture: "gui/container/hopper", w: 176, h: 133, slots: s, title: Some((8, 6)), title_y: 6, inv_label: Some((8, 39)), player_start: 5, result_slots: vec![] }
+            Layout {
+                texture: "gui/container/hopper",
+                w: 176,
+                h: 133,
+                slots: s,
+                title: Some((8, 6)),
+                title_y: 6,
+                inv_label: Some((8, 39)),
+                player_start: 5,
+                result_slots: vec![],
+            }
         }
         _ => return None,
     })
@@ -138,7 +208,8 @@ mod tests {
         assert_eq!(small.slots[54], (8, 143));
         let big = layout(WindowKind::Chest { rows: 6 }).unwrap();
         assert_eq!((big.slots.len(), big.h), (90, 222));
-        assert_eq!(big.slots[54], (8, 140));
+        assert_eq!(big.slots[54], (8, 139)); // 103 + (6 - 4) * 18
+        assert_eq!(big.slots[81], (8, 197));
         assert_eq!(big.inv_label, Some((8, 128)));
         assert!(layout(WindowKind::Beacon).is_none());
     }

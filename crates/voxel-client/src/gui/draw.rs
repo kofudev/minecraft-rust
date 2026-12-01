@@ -178,6 +178,7 @@ impl DrawList {
     }
 
     /// Rectangle texturé (UV normalisées), couleur uniforme.
+    #[allow(clippy::too_many_arguments)]
     pub fn rect_uv(&mut self, tex: TexId, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32, color: [u8; 4]) {
         self.quad(tex, Blend::Alpha, [[x0, y0], [x0, y1], [x1, y1], [x1, y0]], [[u0, v0], [u0, v1], [u1, v1], [u1, v0]], [color; 4]);
     }
@@ -189,6 +190,7 @@ impl DrawList {
     }
 
     /// `drawTexture(x, y, u, v, w, h)` vanilla (texture de 256x256 logiques).
+    #[allow(clippy::too_many_arguments)]
     pub fn blit(&mut self, tex: TexId, x: i32, y: i32, u: i32, v: i32, w: i32, h: i32) {
         self.blit_sized(tex, x as f32, y as f32, u as f32, v as f32, w as f32, h as f32, 256.0, 256.0, [255; 4]);
     }
@@ -201,7 +203,21 @@ impl DrawList {
 
     /// Texture étirée : région source (u, v, uw, vh) dessinée dans (x, y, w, h).
     #[allow(clippy::too_many_arguments)]
-    pub fn blit_scaled(&mut self, tex: TexId, x: f32, y: f32, w: f32, h: f32, u: f32, v: f32, uw: f32, vh: f32, tw: f32, th: f32, color: [u8; 4]) {
+    pub fn blit_scaled(
+        &mut self,
+        tex: TexId,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        u: f32,
+        v: f32,
+        uw: f32,
+        vh: f32,
+        tw: f32,
+        th: f32,
+        color: [u8; 4],
+    ) {
         self.rect_uv(tex, x, y, x + w, y + h, u / tw, v / th, (u + uw) / tw, (v + vh) / th, color);
     }
 
@@ -236,7 +252,13 @@ impl DrawList {
     /// Quad dessiné avec un mode de mélange particulier (réticule, vignette).
     #[allow(clippy::too_many_arguments)]
     pub fn blit_blend(&mut self, tex: TexId, blend: Blend, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], color: [u8; 4]) {
-        self.quad(tex, blend, [[x, y], [x, y + h], [x + w, y + h], [x + w, y]], [[uv[0], uv[1]], [uv[0], uv[3]], [uv[2], uv[3]], [uv[2], uv[1]]], [color; 4]);
+        self.quad(
+            tex,
+            blend,
+            [[x, y], [x, y + h], [x + w, y + h], [x + w, y]],
+            [[uv[0], uv[1]], [uv[0], uv[3]], [uv[2], uv[3]], [uv[2], uv[1]]],
+            [color; 4],
+        );
     }
 
     /// Restreint le dessin suivant au rectangle (intersection avec la découpe courante).
@@ -354,7 +376,8 @@ struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @lo
 impl GuiRenderer {
     pub fn new(gfx: &Gfx, assets: Arc<Assets>) -> Self {
         let device = &gfx.device;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("gui"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let shader = device
+            .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("gui"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gui-u"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -370,10 +393,19 @@ impl GuiRenderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -387,27 +419,66 @@ impl GuiRenderer {
             layout: &uniform_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() }],
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("gui"), bind_group_layouts: &[&uniform_layout, &tex_layout], push_constant_ranges: &[] });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gui"),
+            bind_group_layouts: &[&uniform_layout, &tex_layout],
+            push_constant_ranges: &[],
+        });
         let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
-        let vlayout = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<GuiVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs };
+        let vlayout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GuiVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &attrs,
+        };
         let alpha = wgpu::BlendState {
-            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
-            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
         };
         let invert = wgpu::BlendState {
-            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::OneMinusDst, dst_factor: wgpu::BlendFactor::OneMinusSrc, operation: wgpu::BlendOperation::Add },
-            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add },
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::OneMinusDst,
+                dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::Zero,
+                operation: wgpu::BlendOperation::Add,
+            },
         };
         let darken = wgpu::BlendState {
-            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrc, operation: wgpu::BlendOperation::Add },
-            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
         };
         let mut pipelines = FxHashMap::default();
-        for (mode, blend, fs) in [(Blend::Alpha, alpha, "fs"), (Blend::Invert, invert, "fs"), (Blend::Darken, darken, "fs"), (Blend::Blur, alpha, "fs_blur")] {
+        for (mode, blend, fs) in
+            [(Blend::Alpha, alpha, "fs"), (Blend::Invert, invert, "fs"), (Blend::Darken, darken, "fs"), (Blend::Blur, alpha, "fs_blur")]
+        {
             let p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("gui"),
                 layout: Some(&layout),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[vlayout.clone()] },
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: std::slice::from_ref(&vlayout),
+                },
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
@@ -415,7 +486,11 @@ impl GuiRenderer {
                     module: &shader,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format: gfx.config.format, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })],
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: gfx.config.format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                 }),
                 multiview: None,
                 cache: None,
@@ -440,8 +515,18 @@ impl GuiRenderer {
         });
         let vcap = 65536u64;
         let icap = 98304u64;
-        let vbuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("gui-v"), size: vcap * 20, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let ibuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("gui-i"), size: icap * 4, usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let vbuf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gui-v"),
+            size: vcap * 20,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ibuf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gui-i"),
+            size: icap * 4,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         GuiRenderer {
             assets,
             pipelines,
@@ -505,7 +590,10 @@ impl GuiRenderer {
             layout: &self.tex_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(if linear { &self.sampler_linear } else { &self.sampler_nearest }) },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(if linear { &self.sampler_linear } else { &self.sampler_nearest }),
+                },
             ],
         });
         self.textures.insert(id.0, GpuTex { bind, _tex: Some(tex), version });
@@ -535,11 +623,21 @@ impl GuiRenderer {
         let ni = self.list.indices.len() as u64;
         if nv > self.vcap {
             self.vcap = nv.next_power_of_two();
-            self.vbuf = gfx.device.create_buffer(&wgpu::BufferDescriptor { label: Some("gui-v"), size: self.vcap * 20, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            self.vbuf = gfx.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gui-v"),
+                size: self.vcap * 20,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
         }
         if ni > self.icap {
             self.icap = ni.next_power_of_two();
-            self.ibuf = gfx.device.create_buffer(&wgpu::BufferDescriptor { label: Some("gui-i"), size: self.icap * 4, usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            self.ibuf = gfx.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gui-i"),
+                size: self.icap * 4,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
         }
         gfx.queue.write_buffer(&self.vbuf, 0, bytemuck::cast_slice(&self.list.verts));
         let mut idx = bytemuck::cast_slice::<u32, u8>(&self.list.indices).to_vec();
@@ -548,7 +646,11 @@ impl GuiRenderer {
         gfx.queue.write_buffer(&self.ibuf, 0, &idx);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("gui"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,

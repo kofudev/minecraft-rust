@@ -44,7 +44,7 @@ impl Screen for TitleScreen {
         let solo = self.w.button(SOLO, w / 2 - 100, j, 200, 20, "Solo");
         solo.active = crate::bridge::integrated_available();
         self.w.button(MULTI, w / 2 - 100, j + 24, 200, 20, "Multijoueur");
-        self.w.button(OPTIONS, w / 2 - 100, j + 60, 98, 20, "Options…");
+        self.w.button(OPTIONS, w / 2 - 100, j + 60, 98, 20, "Options...");
         self.w.button(QUIT, w / 2 + 2, j + 60, 98, 20, "Quitter le jeu");
         let _ = cx;
     }

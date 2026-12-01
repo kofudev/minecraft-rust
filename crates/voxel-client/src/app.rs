@@ -137,7 +137,8 @@ impl App {
         }
         let window = Arc::new(event_loop.create_window(attrs).map_err(|e| format!("fenêtre : {e}"))?);
         let gfx = Gfx::new(window.clone(), settings.vsync)?;
-        let imported = self.args.assets_dir.clone().or_else(|| Some(paths.imported_assets()).filter(|p| p.join("assets/minecraft").is_dir()));
+        let imported =
+            self.args.assets_dir.clone().or_else(|| Some(paths.imported_assets()).filter(|p| p.join("assets/minecraft").is_dir()));
         let t = Instant::now();
         let assets = Arc::new(Assets::load(&LoadOptions { imported_root: imported }));
         log::info!("ressources chargées ({:?}) en {:.0} ms", assets.source, t.elapsed().as_secs_f64() * 1000.0);
@@ -267,7 +268,7 @@ impl Client {
     }
 
     fn mouse_gui(&self) -> (i32, i32) {
-        if self.script.is_some() && self.script_mouse != (0, 0) {
+        if self.script_mouse != (0, 0) {
             return self.script_mouse;
         }
         let s = self.scale() as f64;
@@ -275,8 +276,13 @@ impl Client {
     }
 
     /// Construit le contexte des écrans (emprunts disjoints des champs).
+    fn shift_down(&self) -> bool {
+        self.mods.shift_key()
+            || [KeyCode::ShiftLeft, KeyCode::ShiftRight].iter().any(|k| self.keys_down.contains(k) || self.script_keys.contains(k))
+    }
+
     fn with_cx<R>(&mut self, f: impl FnOnce(&mut Vec<Box<dyn Screen>>, &mut Cx) -> R) -> R {
-        let shift = self.mods.shift_key();
+        let shift = self.shift_down();
         let lan_available = self.integrated.is_some() && Integrated::lan_supported();
         let mut cx = Cx {
             settings: &mut self.settings,
@@ -341,7 +347,7 @@ impl Client {
                     self.screens.truncate(1);
                 }
             }
-            Action::ToTitle => self.to_title(None),
+            Action::ToTitle => self.quit_to_title(None),
             Action::Quit => self.quit = true,
             Action::PlayWorld(folder) => self.play_world(&folder, None),
             Action::CreateWorld(nw) => {
@@ -398,7 +404,9 @@ impl Client {
 
     fn open_lan(&mut self) {
         let Some(srv) = self.integrated.as_mut() else { return };
-        match srv.open_to_lan(voxel_net::DEFAULT_PORT) {
+        // Port par défaut, sinon un port libre choisi par le système (vanilla : port disponible).
+        let res = srv.open_to_lan(voxel_net::DEFAULT_PORT).or_else(|_| srv.open_to_lan(0));
+        match res {
             Ok(port) => {
                 self.lan_port = Some(port);
                 if let Some(s) = self.session.as_mut() {
@@ -455,7 +463,7 @@ impl Client {
             .ok();
         self.pending = Some(Pending::Integrated(rx));
         self.screens.truncate(1);
-        self.open_screen(Box::new(screens::ingame::LoadingScreen::new("Démarrage du serveur intégré…")));
+        self.open_screen(Box::new(screens::ingame::LoadingScreen::new("Démarrage du serveur intégré...")));
     }
 
     fn connect(&mut self, addr: &str) {
@@ -486,7 +494,12 @@ impl Client {
                     self.open_screen(Box::new(screens::Message::new("Impossible de lancer le monde", &e, "Retour à l'écran titre", true)));
                 }
                 Err(crossbeam_channel::TryRecvError::Empty) => self.pending = Some(Pending::Integrated(rx)),
-                Err(_) => self.open_screen(Box::new(screens::Message::new("Impossible de lancer le monde", "Le serveur intégré s'est arrêté", "Retour à l'écran titre", true))),
+                Err(_) => self.open_screen(Box::new(screens::Message::new(
+                    "Impossible de lancer le monde",
+                    "Le serveur intégré s'est arrêté",
+                    "Retour à l'écran titre",
+                    true,
+                ))),
             },
             Pending::Remote(rx, addr) => match rx.try_recv() {
                 Ok(Ok(link)) => {
@@ -518,11 +531,11 @@ impl Client {
         // Le panorama n'est plus nécessaire en jeu.
         self.panorama = Panorama { rx: None, world: None, renderer: None, target: None };
         self.screens.clear();
-        self.open_screen(Box::new(screens::ingame::LoadingScreen::new("Connexion…")));
+        self.open_screen(Box::new(screens::ingame::LoadingScreen::new("Connexion...")));
     }
 
     /// Quitte la partie (sauvegarde en solo) et revient au titre, avec un message éventuel.
-    fn to_title(&mut self, message: Option<(String, String)>) {
+    fn quit_to_title(&mut self, message: Option<(String, String)>) {
         if let Some(mut s) = self.session.take() {
             s.disconnect();
             s.world.clear();
@@ -552,7 +565,7 @@ impl Client {
         std::thread::Builder::new()
             .name("panorama".into())
             .spawn(move || {
-                let _ = tx.send(build_world(2_024_1201, 3));
+                let _ = tx.send(build_world(20_241_201, 3));
             })
             .ok();
         self.panorama.rx = Some(rx);
@@ -724,6 +737,11 @@ impl Client {
     }
 
     fn mouse_event(&mut self, b: u8, pressed: bool) {
+        self.mouse_event_from(b, pressed, false);
+    }
+
+    /// `scripted` : clic d'un script de test (n'exige pas la capture de la souris).
+    fn mouse_event_from(&mut self, b: u8, pressed: bool, scripted: bool) {
         if (b as usize) < self.mouse_down.len() {
             self.mouse_down[b as usize] = pressed;
         }
@@ -738,7 +756,7 @@ impl Client {
             return;
         }
         if pressed && self.session.is_some() {
-            if !self.grabbed {
+            if !self.grabbed && !scripted {
                 self.update_grab();
                 return;
             }
@@ -769,7 +787,8 @@ impl Client {
         self.ticks += 1;
         self.poll_pending();
         self.run_script();
-        let paused_single = self.session.as_ref().map(|s| s.singleplayer).unwrap_or(false) && self.screens.last().map(|s| s.pauses()).unwrap_or(false);
+        let paused_single =
+            self.session.as_ref().map(|s| s.singleplayer).unwrap_or(false) && self.screens.last().map(|s| s.pauses()).unwrap_or(false);
         let controls = if self.in_game_no_screen() { self.controls() } else { Controls::default() };
         if let Some(s) = self.session.as_mut() {
             s.poll();
@@ -814,10 +833,13 @@ impl Client {
         let hardcore = s.hardcore;
         for e in events {
             match e {
-                SessionEvent::Sound { name, pos, volume, pitch, category } => self.audio.play_at(&name, pos, volume, pitch, category, listener, yaw),
+                SessionEvent::Sound { name, pos, volume, pitch, category } => {
+                    self.audio.play_at(&name, pos, volume, pitch, category, listener, yaw)
+                }
                 SessionEvent::OpenWindow(id) => {
                     let kind = self.session.as_ref().and_then(|s| s.window.as_ref()).map(|w| w.kind);
-                    self.screens.retain(|sc| !matches!(sc.name(), "inventory" | "crafting_table" | "furnace" | "container" | "creative" | "chat"));
+                    self.screens
+                        .retain(|sc| !matches!(sc.name(), "inventory" | "crafting_table" | "furnace" | "container" | "creative" | "chat"));
                     match kind.and_then(|k| screens::container::ContainerScreen::new(id, k)) {
                         Some(sc) => self.open_screen(Box::new(sc)),
                         None => {
@@ -839,7 +861,7 @@ impl Client {
                 SessionEvent::Respawned => self.screens.retain(|sc| sc.name() != "death"),
                 SessionEvent::Disconnected(reason) => {
                     let single = self.session.as_ref().map(|s| s.singleplayer).unwrap_or(false);
-                    self.to_title(Some((if single { "Partie interrompue".into() } else { "Connexion perdue".into() }, reason)));
+                    self.quit_to_title(Some((if single { "Partie interrompue".into() } else { "Connexion perdue".into() }, reason)));
                     return;
                 }
                 SessionEvent::SignEditor(pos) => {
@@ -847,14 +869,20 @@ impl Client {
                     self.open_screen(Box::new(screens::ingame::SignScreen::new(pos)));
                 }
                 SessionEvent::Particles { .. } => {}
-                SessionEvent::Explosion(pos, _) => self.audio.play_at("entity.generic.explode", pos, 4.0, 1.0, voxel_net::SoundCategory::Blocks, listener, yaw),
+                SessionEvent::Explosion(pos, _) => {
+                    self.audio.play_at("entity.generic.explode", pos, 4.0, 1.0, voxel_net::SoundCategory::Blocks, listener, yaw)
+                }
             }
         }
     }
 
     fn run_script(&mut self) {
+        if self.screenshot.is_some() {
+            return;
+        }
         let Some(mut script) = self.script.take() else { return };
-        let in_game = self.in_game_no_screen() || (self.session.is_some() && self.screens.iter().all(|s| s.name() != "loading" && s.name() != "title"));
+        let in_game = self.in_game_no_screen()
+            || (self.session.is_some() && self.screens.iter().all(|s| s.name() != "loading" && s.name() != "title"));
         let top = self.screens.last().map(|s| s.name()).unwrap_or("game");
         let cmds = script.step(&|what| match what {
             "ingame" => in_game,
@@ -886,6 +914,7 @@ impl Client {
                     }
                     KeyState::Up => {
                         self.script_keys.remove(&code);
+                        self.key_event(code, false, false, None);
                     }
                     KeyState::Press => {
                         self.key_event(code, true, false, None);
@@ -910,16 +939,16 @@ impl Client {
                 match state {
                     KeyState::Down => {
                         self.script_buttons[b] = true;
-                        self.mouse_event(button, true);
+                        self.mouse_event_from(button, true, true);
                         self.mouse_down[b] = false;
                     }
                     KeyState::Up => {
                         self.script_buttons[b] = false;
-                        self.mouse_event(button, false);
+                        self.mouse_event_from(button, false, true);
                     }
                     KeyState::Press => {
-                        self.mouse_event(button, true);
-                        self.mouse_event(button, false);
+                        self.mouse_event_from(button, true, true);
+                        self.mouse_event_from(button, false, true);
                     }
                 }
             }
@@ -1026,7 +1055,8 @@ impl Client {
         }
         self.tick_acc += dt.min(0.5);
         let mut n = 0;
-        while self.tick_acc >= 0.05 && n < 10 {
+        // Une capture demandée fige la simulation jusqu'au rendu de la frame.
+        while self.tick_acc >= 0.05 && n < 10 && self.screenshot.is_none() {
             self.tick_acc -= 0.05;
             self.tick();
             n += 1;
@@ -1054,12 +1084,14 @@ impl Client {
             world_drawn = true;
             self.session = Some(s);
         } else if let Some(mut w) = self.test_world.take() {
-            let mut view = RenderView::default();
-            view.eye = self.test_camera.0;
-            view.yaw = self.test_camera.1;
-            view.pitch = self.test_camera.2;
-            view.hide_hand = true;
-            view.settings = self.settings.render_settings();
+            let view = RenderView {
+                eye: self.test_camera.0,
+                yaw: self.test_camera.1,
+                pitch: self.test_camera.2,
+                hide_hand: true,
+                settings: self.settings.render_settings(),
+                ..Default::default()
+            };
             self.renderer.prepare(&self.gfx, &mut w, &view);
             self.renderer.render(&self.gfx, &mut encoder, &target, &w, &view);
             world_drawn = true;
@@ -1070,14 +1102,28 @@ impl Client {
                 self.panorama.renderer = Some(WorldRenderer::new(&self.gfx, &self.assets));
             }
             let t = self.start.elapsed().as_secs_f32();
-            let mut view = RenderView::default();
-            view.eye = DVec3::new(8.0, 100.0, 8.0);
-            view.yaw = -t * 3.0;
-            view.pitch = 25.0 + (t * 0.05).sin() * 5.0;
-            view.hide_hand = true;
-            view.settings = self.settings.render_settings();
-            view.settings.render_distance = view.settings.render_distance.min(4);
-            if let (Some(r), Some(w), Some((_, tv, _))) = (self.panorama.renderer.as_mut(), self.panorama.world.as_mut(), self.panorama.target.as_ref()) {
+            let mut settings = self.settings.render_settings();
+            settings.render_distance = settings.render_distance.min(4);
+            // Caméra quelques blocs au-dessus du sol au centre du monde généré.
+            let pano_y = self
+                .panorama
+                .world
+                .as_ref()
+                .and_then(|w| w.chunks.get(&voxel_core::ChunkPos::new(0, 0)))
+                .map(|c| c.height(8, 8) as f64 + 6.0)
+                .unwrap_or(90.0)
+                .clamp(8.0, 250.0);
+            let view = RenderView {
+                eye: DVec3::new(8.5, pano_y, 8.5),
+                yaw: -t * 3.0,
+                pitch: 25.0 + (t * 0.05).sin() * 5.0,
+                hide_hand: true,
+                settings,
+                ..Default::default()
+            };
+            if let (Some(r), Some(w), Some((_, tv, _))) =
+                (self.panorama.renderer.as_mut(), self.panorama.world.as_mut(), self.panorama.target.as_ref())
+            {
                 r.prepare(&self.gfx, w, &view);
                 r.render(&self.gfx, &mut encoder, tv, w, &view);
             }
@@ -1085,7 +1131,11 @@ impl Client {
         if !world_drawn {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("effacement"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &target, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
@@ -1113,14 +1163,23 @@ impl Client {
             if let Some(s) = self.session.as_ref() {
                 if !self.hide_gui && hud_visible && s.has_position {
                     let multi = !s.singleplayer || s.players.len() > 1;
-                    self.hud.render(&mut ui, s, &self.settings, millis, self.show_debug, self.third_person != 0, &debug, tab_down && multi && self.screens.is_empty());
+                    self.hud.render(
+                        &mut ui,
+                        s,
+                        &self.settings,
+                        millis,
+                        self.show_debug,
+                        self.third_person != 0,
+                        &debug,
+                        tab_down && multi && self.screens.is_empty(),
+                    );
                 }
             }
         }
         if !self.screens.is_empty() {
+            let shift = self.shift_down();
             let gui = &mut self.gui;
             let assets = self.assets.clone();
-            let shift = self.mods.shift_key();
             let lan_available = self.integrated.is_some() && Integrated::lan_supported();
             let mut cx = Cx {
                 settings: &mut self.settings,

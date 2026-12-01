@@ -12,6 +12,8 @@ use voxel_net::{ChatKind, EntityEvent, EntityId, LoginInfo, ParticleKind, SoundC
 pub struct Link {
     pub tx: Sender<C2S>,
     pub rx: Receiver<S2C>,
+    /// Objet à garder vivant pendant la session (extrémité du serveur, socket...).
+    pub keep: Option<Box<dyn std::any::Any + Send>>,
 }
 
 /// Fenêtre de conteneur ouverte par le serveur.
@@ -372,7 +374,11 @@ impl Session {
             }
             S2C::CollectItem { item, collector, count: _ } => {
                 // Animation de ramassage : l'objet file vers le collecteur puis disparaît.
-                let target = if collector == self.entity_id { Some(self.player.body.pos + DVec3::new(0.0, 0.8, 0.0)) } else { self.world.entities.get(&collector).map(|e| e.pos + DVec3::new(0.0, 0.8, 0.0)) };
+                let target = if collector == self.entity_id {
+                    Some(self.player.body.pos + DVec3::new(0.0, 0.8, 0.0))
+                } else {
+                    self.world.entities.get(&collector).map(|e| e.pos + DVec3::new(0.0, 0.8, 0.0))
+                };
                 if let (Some(t), Some(e)) = (target, self.world.entities.get_mut(&item)) {
                     e.target_pos = t;
                     e.interp_steps = 3;
@@ -394,8 +400,12 @@ impl Session {
                     self.add_chat(text);
                 }
             },
-            S2C::Sound { name, pos, volume, pitch, category } => self.events.push(SessionEvent::Sound { name, pos, volume, pitch, category }),
-            S2C::Particles { kind, pos, spread, speed, count } => self.events.push(SessionEvent::Particles { kind, pos, spread, speed, count }),
+            S2C::Sound { name, pos, volume, pitch, category } => {
+                self.events.push(SessionEvent::Sound { name, pos, volume, pitch, category })
+            }
+            S2C::Particles { kind, pos, spread, speed, count } => {
+                self.events.push(SessionEvent::Particles { kind, pos, spread, speed, count })
+            }
             S2C::BlockBreakProgress { breaker, pos, stage } => {
                 if stage > 9 {
                     self.world.break_progress.remove(&pos);
@@ -442,6 +452,9 @@ impl Session {
             S2C::Title { title, subtitle } => self.title = Some(TitleState { title, subtitle, remaining: 100 }),
             S2C::OpenSignEditor { pos } => self.events.push(SessionEvent::SignEditor(pos)),
             S2C::Difficulty { difficulty } => self.difficulty = difficulty,
+            // Messages ajoutés au protocole après cette version du client : ignorés proprement.
+            #[allow(unreachable_patterns)]
+            other => log::debug!("message serveur non géré : {other:?}"),
         }
     }
 
@@ -490,7 +503,8 @@ impl Session {
             if e.death_ticks > 0 {
                 e.death_ticks += 1;
                 // Objets ramassés : retirés après l'animation ; mobs morts : 20 ticks (vanilla).
-                let limit = if matches!(e.kind, voxel_net::EntityKind::Item { .. } | voxel_net::EntityKind::ExperienceOrb { .. }) { 4 } else { 21 };
+                let limit =
+                    if matches!(e.kind, voxel_net::EntityKind::Item { .. } | voxel_net::EntityKind::ExperienceOrb { .. }) { 4 } else { 21 };
                 if e.death_ticks >= limit {
                     dead_items.push(e.id);
                 }
@@ -527,7 +541,7 @@ mod tests {
     fn session() -> (Session, Sender<S2C>, Receiver<C2S>) {
         let (ctx, crx) = crossbeam_channel::unbounded();
         let (stx, srx) = crossbeam_channel::unbounded();
-        (Session::new(Link { tx: ctx, rx: srx }, "Test", true), stx, crx)
+        (Session::new(Link { tx: ctx, rx: srx, keep: None }, "Test", true), stx, crx)
     }
 
     #[test]

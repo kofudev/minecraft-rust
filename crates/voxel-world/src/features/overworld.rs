@@ -145,6 +145,10 @@ pub fn decorate(w: &mut GenRegion, seed: i64) {
         }
     }
 
+    // --- UNDERGROUND_STRUCTURES : donjons (monster_room) ---
+    r.set_feature_seed(dseed, 0, crate::structures::dungeon::STEP_UNDERGROUND_STRUCTURES);
+    crate::structures::dungeon::place_dungeons(w, &mut r, origin);
+
     // --- UNDERGROUND_ORES ---
     idx = 0;
     for spec in ore::UNDERGROUND_VARIETY.iter().chain(ore::DEFAULT_ORES.iter()) {

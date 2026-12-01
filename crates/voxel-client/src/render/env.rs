@@ -315,6 +315,17 @@ impl JavaRandom {
     pub fn next_double(&mut self) -> f64 {
         (((self.next(26) as i64) << 27) + self.next(27) as i64) as f64 * (1.0 / (1u64 << 53) as f64)
     }
+    pub fn next_gaussian(&mut self) -> f64 {
+        // Méthode polaire de java.util.Random (sans cache du second tirage).
+        loop {
+            let v1 = 2.0 * self.next_double() - 1.0;
+            let v2 = 2.0 * self.next_double() - 1.0;
+            let s = v1 * v1 + v2 * v2;
+            if s < 1.0 && s != 0.0 {
+                return v1 * (-2.0 * s.ln() / s).sqrt();
+            }
+        }
+    }
     pub fn next_int(&mut self, bound: i32) -> i32 {
         if bound <= 0 {
             return 0;

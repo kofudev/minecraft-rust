@@ -30,7 +30,7 @@ pub fn generate(text: &str) -> RgbaImage {
     let (w, h) = (cols * CELL + DEPTH + 2, 7 * CELL + DEPTH + 2);
     // Masque des cellules pleines.
     let filled = |cx: i32, cy: i32| -> bool {
-        if cx < 0 || cy < 0 || cy >= 7 {
+        if cx < 0 || !(0..7).contains(&cy) {
             return false;
         }
         let (li, lc) = (cx as usize / 6, cx as usize % 6);
@@ -62,7 +62,7 @@ pub fn generate(text: &str) -> RgbaImage {
             let (lx, ly) = (px % CELL, py % CELL);
             let n = hash(px, py);
             let mut v = 118 + (n % 28) as i32 - 14;
-            if n % 9 == 0 {
+            if n % 9 < 1 {
                 v -= 24; // taches sombres de la pierre
             }
             if ly == 0 && !filled(cx, cy - 1) || lx == 0 && !filled(cx - 1, cy) {

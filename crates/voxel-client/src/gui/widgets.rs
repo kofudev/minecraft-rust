@@ -124,7 +124,7 @@ impl TextField {
             ui.text(&self.hint, tx, ty, 0xFF70_7070);
         }
         ui.text(&visible, tx, ty, color);
-        if focused && blink / 6 % 2 == 0 {
+        if focused && (blink / 6) & 1 == 0 {
             let before: String = chars[start..self.cursor.min(chars.len())].iter().collect();
             let cx = tx + ui.width(&before);
             if self.cursor >= chars.len() {
@@ -210,7 +210,18 @@ impl Widgets {
         self.push(Widget { id, x, y, w, h, label: label.into(), active: true, visible: true, kind: Kind::Button, color: None })
     }
     pub fn slider(&mut self, id: u32, x: i32, y: i32, w: i32, label: &str, value: f64) -> &mut Widget {
-        self.push(Widget { id, x, y, w, h: 20, label: label.into(), active: true, visible: true, kind: Kind::Slider(value.clamp(0.0, 1.0)), color: None })
+        self.push(Widget {
+            id,
+            x,
+            y,
+            w,
+            h: 20,
+            label: label.into(),
+            active: true,
+            visible: true,
+            kind: Kind::Slider(value.clamp(0.0, 1.0)),
+            color: None,
+        })
     }
     pub fn field(&mut self, id: u32, x: i32, y: i32, w: i32, h: i32, field: TextField) -> &mut Widget {
         self.push(Widget { id, x, y, w, h, label: String::new(), active: true, visible: true, kind: Kind::Field(field), color: None })
@@ -264,7 +275,13 @@ impl Widgets {
                 Kind::Button => draw_button(ui, w.x, w.y, w.w, w.h, &w.label, w.active, hovered, w.color),
                 Kind::Icon(u, v) => {
                     let t = ui.tex("gui/widgets");
-                    let dv = if !w.active { 40 } else if hovered { 20 } else { 0 };
+                    let dv = if !w.active {
+                        40
+                    } else if hovered {
+                        20
+                    } else {
+                        0
+                    };
                     ui.d.blit(t, w.x, w.y, *u, v + dv, w.w, w.h);
                 }
                 Kind::Slider(value) => draw_slider(ui, w.x, w.y, w.w, w.h, &w.label, *value, w.active, hovered),
@@ -408,7 +425,14 @@ impl Widgets {
 #[allow(clippy::too_many_arguments)]
 pub fn draw_button(ui: &mut Ui, x: i32, y: i32, w: i32, h: i32, label: &str, active: bool, hovered: bool, color: Option<u32>) {
     let t = ui.tex("gui/widgets");
-    let v = 46 + if !active { 0 } else if hovered { 2 } else { 1 } * 20;
+    let v = 46
+        + if !active {
+            0
+        } else if hovered {
+            2
+        } else {
+            1
+        } * 20;
     let half = w / 2;
     // Hauteur différente de 20 : haut de la texture puis bas (2 px de bordure).
     if h == 20 {
@@ -438,7 +462,8 @@ pub fn draw_slider(ui: &mut Ui, x: i32, y: i32, w: i32, h: i32, label: &str, val
     ui.d.blit(t, kx, y, 0, kv, 4, 20);
     ui.d.blit(t, kx + 4, y, 196, kv, 4, 20);
     let col = if active { 0xFFFF_FFFF } else { 0xFFA0_A0A0 };
-    ui.centered(label, x + w / 2, y + (h - 8) / 2, col);
+    let label = super::text::trim_to_width(&ui.assets.font, label, w - 6);
+    ui.centered(&label, x + w / 2, y + (h - 8) / 2, col);
 }
 
 #[cfg(test)]
