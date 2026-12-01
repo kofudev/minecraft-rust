@@ -46,7 +46,11 @@ impl Camera {
     /// Boîte (relative à l'œil) au moins partiellement dans le frustum (plans latéraux).
     pub fn aabb_visible(&self, min: Vec3, max: Vec3) -> bool {
         for p in &self.planes {
-            let v = Vec3::new(if p.x >= 0.0 { max.x } else { min.x }, if p.y >= 0.0 { max.y } else { min.y }, if p.z >= 0.0 { max.z } else { min.z });
+            let v = Vec3::new(
+                if p.x >= 0.0 { max.x } else { min.x },
+                if p.y >= 0.0 { max.y } else { min.y },
+                if p.z >= 0.0 { max.z } else { min.z },
+            );
             if p.truncate().dot(v) + p.w < 0.0 {
                 return false;
             }

@@ -31,7 +31,15 @@ pub fn populate(world: &mut ClientWorld, view: &mut RenderView) {
             let mut p = view.eye + d * 9.0 + side * off;
             p.y = ground(world, p.x, p.z);
             let yaw = view.yaw + 180.0 + (i as f32 * 25.0 - 100.0);
-            let mut e = ClientEntity::new(100 + i as u32, EntityKind::Typed { type_name: k.to_string() }, p, yaw, 0.0, yaw, EntityMeta { variant: (i as u32 * 3) % 16, ..Default::default() });
+            let mut e = ClientEntity::new(
+                100 + i as u32,
+                EntityKind::Typed { type_name: k.to_string() },
+                p,
+                yaw,
+                0.0,
+                yaw,
+                EntityMeta { variant: (i as u32 * 3) % 16, ..Default::default() },
+            );
             e.limb_swing = i as f32 * 2.0;
             e.limb_swing_amount = 0.6;
             e.prev_limb_swing_amount = 0.6;
@@ -46,7 +54,15 @@ pub fn populate(world: &mut ClientWorld, view: &mut RenderView) {
         for (i, name) in ["diamond_sword", "oak_log", "apple"].iter().enumerate() {
             let mut p = view.eye + d * 5.0 + side * (i as f64 * 0.8);
             p.y = ground(world, p.x, p.z);
-            let it = ClientEntity::new(300 + i as u32, EntityKind::Item { stack: ItemStack::of(name, 1) }, p, 0.0, 0.0, 0.0, EntityMeta::default());
+            let it = ClientEntity::new(
+                300 + i as u32,
+                EntityKind::Item { stack: ItemStack::of(name, 1) },
+                p,
+                0.0,
+                0.0,
+                0.0,
+                EntityMeta::default(),
+            );
             world.entities.insert(it.id, it);
         }
     }

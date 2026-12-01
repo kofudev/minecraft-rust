@@ -261,7 +261,7 @@ impl Mesher<'_> {
                 b += c & 255;
             }
         }
-        let c = (r / 25) << 16 | (g / 25) << 8 | b / 25;
+        let c = ((r / 25) << 16) | ((g / 25) << 8) | (b / 25);
         self.tint_cache[key] = c;
         c
     }
@@ -298,11 +298,7 @@ impl Mesher<'_> {
                 }
             }
             let (mul, lights) = if smooth { self.ao_quad(x, y, z, st, q) } else { self.flat_quad(x, y, z, st, q) };
-            let tint = if q.tint >= 0 {
-                *tint_rgb.get_or_insert_with(|| self.tint_color(st.tint, x, y, z))
-            } else {
-                0xFFFFFF
-            };
+            let tint = if q.tint >= 0 { *tint_rgb.get_or_insert_with(|| self.tint_color(st.tint, x, y, z)) } else { 0xFFFFFF };
             let tr = (tint >> 16 & 255) as f32 / 255.0;
             let tg = (tint >> 8 & 255) as f32 / 255.0;
             let tb = (tint & 255) as f32 / 255.0;
@@ -438,7 +434,10 @@ impl Mesher<'_> {
             let (wa, wb, wc, wd) = (w0 * w3, w0 * w2, w1 * w2, w1 * w3);
             mul[vi] = (a03 * wa + a02 * wb + a12 * wc + a13 * wd) * shade;
             let comp = |sh: u32| -> u8 {
-                let v = (b03 >> sh & 255) as f32 * wa + (b02 >> sh & 255) as f32 * wb + (b12 >> sh & 255) as f32 * wc + (b13 >> sh & 255) as f32 * wd;
+                let v = (b03 >> sh & 255) as f32 * wa
+                    + (b02 >> sh & 255) as f32 * wb
+                    + (b12 >> sh & 255) as f32 * wc
+                    + (b13 >> sh & 255) as f32 * wd;
                 (v + 1.0e-3) as u32 as u8
             };
             lights[vi] = [comp(0), comp(16)];
@@ -560,7 +559,11 @@ impl Mesher<'_> {
         if !up && !down && !sides.iter().any(|&s| s) {
             return;
         }
-        let (still, flowing) = if lava { (&self.ctx.fluids.lava_still, &self.ctx.fluids.lava_flow) } else { (&self.ctx.fluids.water_still, &self.ctx.fluids.water_flow) };
+        let (still, flowing) = if lava {
+            (&self.ctx.fluids.lava_still, &self.ctx.fluids.lava_flow)
+        } else {
+            (&self.ctx.fluids.water_still, &self.ctx.fluids.water_flow)
+        };
         let (still, flowing, overlay) = (still.clone(), flowing.clone(), self.ctx.fluids.water_overlay.clone());
         let color = if lava { 0xFFFFFF } else { self.tint_color(Tint::Water, x, y, z) };
         let rgb = [(color >> 16 & 255) as f32 / 255.0, (color >> 8 & 255) as f32 / 255.0, (color & 255) as f32 / 255.0];
@@ -739,8 +742,8 @@ pub(crate) mod tests {
     use voxel_assets::{BakedModel, BlockModels, OffsetType, RawPack};
     use voxel_core::{registry, ChunkPos};
 
-    /// Contexte de test : un cube (texture manquante) par état non-air ; verre en Cutout ; eau/lave fluides.
-    pub fn test_context() -> MeshContext {
+    /// Modèles de test : un cube (texture manquante) par état non-air ; verre en Cutout ; eau/lave fluides.
+    pub fn test_context_models() -> BlockModels {
         let reg = registry();
         let atlas = voxel_assets::fallback::build_atlas_minimal(&RawPack::default());
         let mut per_state = Vec::new();
@@ -750,12 +753,25 @@ pub(crate) mod tests {
             let is_fluid = name == "water" || name == "lava";
             let quads = if reg.is_air(s) || is_fluid { Vec::new() } else { voxel_assets::model::cube_quads(&atlas, "x") };
             let layer = if name == "glass" { RenderLayer::Cutout } else { RenderLayer::Solid };
-            per_state.push(vec![(1, Arc::new(BakedModel { quads, ao: true, layer, particle: atlas.missing.clone(), offset: OffsetType::None }))]);
+            per_state.push(vec![(
+                1,
+                Arc::new(BakedModel { quads, ao: true, layer, particle: atlas.missing.clone(), offset: OffsetType::None }),
+            )]);
             fluid.push(is_fluid);
         }
-        let models = BlockModels { per_state, outlines: Vec::new(), fluid };
-        let sp = atlas.missing.clone();
-        let fluids = FluidSprites { water_still: sp.clone(), water_flow: sp.clone(), lava_still: sp.clone(), lava_flow: sp.clone(), water_overlay: sp };
+        BlockModels { per_state, outlines: Vec::new(), fluid }
+    }
+
+    pub fn test_context() -> MeshContext {
+        let models = test_context_models();
+        let sp = voxel_assets::fallback::build_atlas_minimal(&RawPack::default()).missing;
+        let fluids = FluidSprites {
+            water_still: sp.clone(),
+            water_flow: sp.clone(),
+            lava_still: sp.clone(),
+            lava_flow: sp.clone(),
+            water_overlay: sp,
+        };
         MeshContext::new(Arc::new(BlockTables::new(&models)), fluids)
     }
 
@@ -827,7 +843,9 @@ pub(crate) mod tests {
         // Face du haut du bloc (8,64,8) : sommets à y = 65 et x ∈ {8, 9}, z ∈ {8, 9} (local).
         let top: Vec<&TerrainVertex> = m.layers[SOLID]
             .chunks(4)
-            .filter(|q| q.iter().all(|v| v.pos[1] == (1 * 1024) && (8 * 1024..=9 * 1024).contains(&v.pos[0]) && (8 * 1024..=9 * 1024).contains(&v.pos[2])))
+            .filter(|q| {
+                q.iter().all(|v| v.pos[1] == 1024 && (8 * 1024..=9 * 1024).contains(&v.pos[0]) && (8 * 1024..=9 * 1024).contains(&v.pos[2]))
+            })
             .flatten()
             .collect();
         assert_eq!(top.len(), 4);
@@ -867,7 +885,7 @@ pub(crate) mod tests {
         assert_eq!(m.quad_count(TRANSLUCENT), 6);
         assert_eq!(m.centers.len(), 6);
         let top_y: Vec<i16> = m.layers[TRANSLUCENT][..4].iter().map(|v| v.pos[1]).collect();
-        assert!(top_y.iter().all(|&y| y > 64 % 16 * 1024 && y < (64 % 16 + 1) * 1024), "surface sous le haut du bloc : {top_y:?}");
+        assert!(top_y.iter().all(|&y| y > 0 && y < 1024), "surface sous le haut du bloc : {top_y:?}");
         // La pierre garde ses faces contre l'eau (non opaque) ; le bloc du dessous est dans la section 3.
         assert_eq!(m.quad_count(SOLID), 12);
         let sorted = sort_translucent(&m.layers[TRANSLUCENT], &m.centers, [4.5, 20.0, 4.5]);

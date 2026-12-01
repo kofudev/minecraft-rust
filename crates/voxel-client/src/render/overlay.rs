@@ -52,32 +52,74 @@ pub fn texture_or_sprite(assets: &Assets, name: &str) -> image::RgbaImage {
 impl OverlayRenderer {
     pub fn new(gfx: &Gfx, g: &GpuCtx, assets: &Assets) -> Self {
         let d = &gfx.device;
-        let shader = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("overlay"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay.wgsl").into()) });
-        let l0 = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("lignes"), bind_group_layouts: &[&g.globals_layout], push_constant_ranges: &[] });
+        let shader = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("overlay"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay.wgsl").into()),
+        });
+        let l0 = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("lignes"),
+            bind_group_layouts: &[&g.globals_layout],
+            push_constant_ranges: &[],
+        });
         let lv = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<LineVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
         };
-        let line = gpu::pipeline(gfx, &l0, &shader, "vs_line", "fs_line", &[lv], Some(wgpu::BlendState::ALPHA_BLENDING), DepthMode::Test, None);
-        let l1 = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("casse"), bind_group_layouts: &[&g.globals_layout, &g.texture_layout], push_constant_ranges: &[] });
+        let line =
+            gpu::pipeline(gfx, &l0, &shader, "vs_line", "fs_line", &[lv], Some(wgpu::BlendState::ALPHA_BLENDING), DepthMode::Test, None);
+        let l1 = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("casse"),
+            bind_group_layouts: &[&g.globals_layout, &g.texture_layout],
+            push_constant_ranges: &[],
+        });
         let cv = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<CrumbleVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2],
         };
         let mul = wgpu::BlendState {
-            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Dst, dst_factor: wgpu::BlendFactor::Src, operation: wgpu::BlendOperation::Add },
-            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add },
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Dst,
+                dst_factor: wgpu::BlendFactor::Src,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::Zero,
+                operation: wgpu::BlendOperation::Add,
+            },
         };
-        let crumble = gpu::pipeline(gfx, &l1, &shader, "vs_crumble", "fs_crumble", &[cv], Some(mul), DepthMode::TestBiased, Some(wgpu::Face::Back));
-        let stages = (0..10).map(|i| g.texture_group(gfx, &texture_or_sprite(assets, &format!("block/destroy_stage_{i}")), true, "casse")).collect();
-        let line_buf = d.create_buffer(&wgpu::BufferDescriptor { label: Some("contour"), size: MAX_LINES * 6 * 40, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let crumble_buf = d.create_buffer(&wgpu::BufferDescriptor { label: Some("casse"), size: MAX_CRUMBLE * 20, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let crumble =
+            gpu::pipeline(gfx, &l1, &shader, "vs_crumble", "fs_crumble", &[cv], Some(mul), DepthMode::TestBiased, Some(wgpu::Face::Back));
+        let stages =
+            (0..10).map(|i| g.texture_group(gfx, &texture_or_sprite(assets, &format!("block/destroy_stage_{i}")), true, "casse")).collect();
+        let line_buf = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("contour"),
+            size: MAX_LINES * 6 * 40,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let crumble_buf = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("casse"),
+            size: MAX_CRUMBLE * 20,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         OverlayRenderer { line, crumble, stages, line_buf, crumble_buf, line_count: 0, crumble_draws: Vec::new() }
     }
 
-    pub fn prepare(&mut self, gfx: &Gfx, outlines: &[Vec<voxel_core::Aabb>], tables: &BlockTables, world: &ClientWorld, eye: DVec3, target: Option<BlockPos>, breaking: &[(BlockPos, u8)]) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare(
+        &mut self,
+        gfx: &Gfx,
+        outlines: &[Vec<voxel_core::Aabb>],
+        tables: &BlockTables,
+        world: &ClientWorld,
+        eye: DVec3,
+        target: Option<BlockPos>,
+        breaking: &[(BlockPos, u8)],
+    ) {
         let mut lines: Vec<LineVertex> = Vec::new();
         let (w, _) = gfx.size();
         let half = (2.5f32).max(w as f32 / 1920.0 * 2.5) * 0.5;
@@ -90,7 +132,9 @@ impl OverlayRenderer {
                 let o = p.as_dvec3() - eye + off;
                 let mn = (b.min + o).as_vec3();
                 let mx = (b.max + o).as_vec3();
-                let c = |i: u32| [if i & 1 != 0 { mx.x } else { mn.x }, if i & 2 != 0 { mx.y } else { mn.y }, if i & 4 != 0 { mx.z } else { mn.z }];
+                let c = |i: u32| {
+                    [if i & 1 != 0 { mx.x } else { mn.x }, if i & 2 != 0 { mx.y } else { mn.y }, if i & 4 != 0 { mx.z } else { mn.z }]
+                };
                 for (i, j) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
                     let (a, b) = (c(i), c(j));
                     let v = |side: f32, end: f32| LineVertex { a, b, p: [side, end, half, 0.4] };
@@ -132,7 +176,14 @@ impl OverlayRenderer {
                         Direction::East => [-z, -y],
                     }
                 };
-                let pv: Vec<CrumbleVertex> = q.pos.iter().map(|v| CrumbleVertex { pos: [(v[0] as f64 + o.x) as f32, (v[1] as f64 + o.y) as f32, (v[2] as f64 + o.z) as f32], uv: uv(*v) }).collect();
+                let pv: Vec<CrumbleVertex> = q
+                    .pos
+                    .iter()
+                    .map(|v| CrumbleVertex {
+                        pos: [(v[0] as f64 + o.x) as f32, (v[1] as f64 + o.y) as f32, (v[2] as f64 + o.z) as f32],
+                        uv: uv(*v),
+                    })
+                    .collect();
                 verts.extend(super::sky::quad(&pv));
             }
             if verts.len() as u64 > MAX_CRUMBLE {

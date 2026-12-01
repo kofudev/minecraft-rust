@@ -6,14 +6,15 @@
 pub mod atlas_gpu;
 pub mod blockinfo;
 pub mod camera;
-mod demo;
 pub mod chunks;
+mod demo;
 pub mod entity;
 pub mod entity_models;
 pub mod env;
 pub mod gpu;
 pub mod mesher;
 pub mod overlay;
+pub mod particles;
 pub mod sky;
 
 use crate::game::world::ClientWorld;
@@ -23,12 +24,13 @@ use blockinfo::BlockTables;
 use camera::Camera;
 use chunks::{ChunkRenderer, TerrainStats};
 use glam::{DVec3, Mat4, Vec3};
-use gpu::{DepthMode, GpuCtx, Globals};
+use gpu::{DepthMode, Globals, GpuCtx};
 use mesher::{FluidSprites, MeshContext, MeshOptions, TerrainVertex};
+pub use particles::ParticleKind;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voxel_assets::Assets;
-use voxel_core::{BlockPos, Dimension, ItemStack};
+use voxel_core::{BlockPos, BlockStateId, Dimension, Direction, ItemStack};
 
 /// Paramètres graphiques (issus des options du joueur).
 #[derive(Clone, Debug, PartialEq)]
@@ -52,7 +54,17 @@ pub struct RenderSettings {
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        Self { render_distance: 8, fov_degrees: 70.0, smooth_lighting: true, fancy: true, brightness: 0.5, clouds: true, view_bobbing: true, mipmap_levels: 4, entity_shadows: true }
+        Self {
+            render_distance: 8,
+            fov_degrees: 70.0,
+            smooth_lighting: true,
+            fancy: true,
+            brightness: 0.5,
+            clouds: true,
+            view_bobbing: true,
+            mipmap_levels: 4,
+            entity_shadows: true,
+        }
     }
 }
 
@@ -156,6 +168,7 @@ pub struct WorldRenderer {
     stats: RenderStats,
     frame_start: Instant,
     frames: u64,
+    particles: particles::Particles,
     hand_globals: wgpu::Buffer,
     hand_group: wgpu::BindGroup,
     draw_hand: bool,
@@ -165,6 +178,8 @@ pub struct WorldRenderer {
     view_fluid: (bool, bool),
     debug_demo: bool,
     debug_underwater: bool,
+    last_demo_tick: u64,
+    last_log: Instant,
 }
 
 const LIGHTMAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -206,6 +221,7 @@ impl WorldRenderer {
         });
         let now = Instant::now();
         WorldRenderer {
+            particles: particles::Particles::default(),
             hand_globals,
             hand_group,
             draw_hand: false,
@@ -240,6 +256,8 @@ impl WorldRenderer {
             view_fluid: (false, false),
             debug_demo: std::env::var("FERROCUBE_RENDER_DEMO").is_ok(),
             debug_underwater: std::env::var("FERROCUBE_RENDER_UNDERWATER").is_ok(),
+            last_demo_tick: u64::MAX,
+            last_log: now,
         }
     }
 
@@ -248,11 +266,23 @@ impl WorldRenderer {
         let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
             count: None,
         };
-        let samp_entry = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
-        let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("terrain"), entries: &[tex_entry(0), samp_entry(1), tex_entry(2), samp_entry(3)] });
+        let samp_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("terrain"),
+            entries: &[tex_entry(0), samp_entry(1), tex_entry(2), samp_entry(3)],
+        });
         // Atlas : GL_NEAREST_MIPMAP_LINEAR / GL_NEAREST (vanilla) ; lightmap : linéaire, bornée.
         let atlas_sampler = d.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atlas"),
@@ -261,21 +291,45 @@ impl WorldRenderer {
             mipmap_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let lightmap_sampler = d.create_sampler(&wgpu::SamplerDescriptor { label: Some("lightmap"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let lightmap_sampler = d.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("lightmap"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let group = Self::terrain_group(gfx, &layout, atlas, &atlas_sampler, lightmap, &lightmap_sampler);
-        let shader = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("terrain"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/terrain.wgsl").into()) });
-        let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("terrain"), bind_group_layouts: &[&g.globals_layout, &layout], push_constant_ranges: &[] });
+        let shader = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("terrain"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/terrain.wgsl").into()),
+        });
+        let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("terrain"),
+            bind_group_layouts: &[&g.globals_layout, &layout],
+            push_constant_ranges: &[],
+        });
         let vbufs = [
             wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<TerrainVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &wgpu::vertex_attr_array![0 => Sint16x4, 1 => Unorm16x2, 2 => Unorm8x4, 3 => Uint8x4],
             },
-            wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![4 => Float32x3] },
+            wgpu::VertexBufferLayout {
+                array_stride: 12,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![4 => Float32x3],
+            },
         ];
         let translucent_blend = wgpu::BlendState {
-            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
-            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
         };
         let cull = Some(wgpu::Face::Back);
         let pipelines = [
@@ -287,7 +341,14 @@ impl WorldRenderer {
         TerrainGpu { layout, group, pipelines, atlas_sampler, lightmap_sampler }
     }
 
-    fn terrain_group(gfx: &Gfx, layout: &wgpu::BindGroupLayout, atlas: &AtlasGpu, a_s: &wgpu::Sampler, lightmap: &wgpu::TextureView, l_s: &wgpu::Sampler) -> wgpu::BindGroup {
+    fn terrain_group(
+        gfx: &Gfx,
+        layout: &wgpu::BindGroupLayout,
+        atlas: &AtlasGpu,
+        a_s: &wgpu::Sampler,
+        lightmap: &wgpu::TextureView,
+        l_s: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
         gfx.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("terrain"),
             layout,
@@ -386,8 +447,20 @@ impl WorldRenderer {
         if self.debug_demo {
             demo::populate(world, &mut view);
         }
+        if self.debug_demo && self.ticks.is_multiple_of(8) && self.last_demo_tick != self.ticks {
+            self.last_demo_tick = self.ticks;
+            if let Some(t) = view.target {
+                use voxel_core::BlockGetter;
+                self.spawn_block_break(t.up().up(), world.get(t));
+                self.spawn_particles(ParticleKind::Flame, t.center() + DVec3::new(0.0, 1.5, 1.0), Vec3::splat(0.1), 0.0, 4);
+                self.spawn_particles(ParticleKind::Smoke, t.center() + DVec3::new(0.0, 1.5, -1.0), Vec3::splat(0.1), 0.02, 4);
+            }
+        }
         if self.debug_underwater {
             demo::underwater(world, &mut view);
+        }
+        if view.third_person != 0 {
+            third_person_camera(world, &mut view);
         }
         let (w, l) = self.camera_fluid(world, view.eye);
         view.eye_in_water |= w;
@@ -401,6 +474,7 @@ impl WorldRenderer {
         while self.tick_acc >= Duration::from_millis(50) && n < 10 {
             self.tick_acc -= Duration::from_millis(50);
             self.tick(gfx, view);
+            self.particles.tick(world);
             n += 1;
         }
         if n == 10 {
@@ -443,7 +517,11 @@ impl WorldRenderer {
         let eye_block = BlockPos::from_vec(view.eye);
         let biome = reg.biome(world.biome_at(eye_block.offset(0, 0, 0)));
         let (bname, temp) = biome.map(|b| (b.name.as_str(), b.temperature)).unwrap_or(("plains", 0.8));
-        let sky = if dim == Dimension::Overworld { env::sky_color(env::biome_sky_color(temp), angle, world.rain, world.thunder) } else { [0.0; 3] };
+        let sky = if dim == Dimension::Overworld {
+            env::sky_color(env::biome_sky_color(temp), angle, world.rain, world.thunder)
+        } else {
+            [0.0; 3]
+        };
         let wb = self.water_brightness(view.eye_in_water);
         let fog_in = env::FogInput {
             dim,
@@ -493,7 +571,12 @@ impl WorldRenderer {
         let sun = env::sun_brightness(env::celestial_angle(world.day_time, 1.0, dim), world.rain, world.thunder);
         let lm = env::lightmap(dim, sun, self.torch_flicker, s.brightness, 0.0);
         gfx.queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: &self.lightmap, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.lightmap,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
             &lm,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: Some(16) },
             wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
@@ -516,6 +599,13 @@ impl WorldRenderer {
         self.overlay.prepare(gfx, &self.assets_ref.outlines, &self.tables, world, view.eye, view.target, &breaking);
         self.entities.batch.clear();
         self.entities.build(world, &self.tables, &cam, pt, view.local_entity, view.third_person, s.entity_shadows);
+        let mut batch = std::mem::take(&mut self.entities.batch);
+        let ents = &self.entities;
+        self.particles.build(&mut batch, world, &cam, pt, |n| ents.has_texture(n));
+        if dim == Dimension::Overworld {
+            particles::build_weather(&mut batch, world, &cam, self.ticks, pt, world.rain, s.fancy);
+        }
+        self.entities.batch = batch;
         // Main en première personne : projection FOV 70 fixe (useFOVSetting = false).
         self.draw_hand = !view.hide_hand && view.third_person == 0;
         if self.draw_hand {
@@ -535,14 +625,24 @@ impl WorldRenderer {
     }
 
     /// Dessine le monde dans `target` (efface couleur + profondeur).
-    pub fn render(&mut self, gfx: &Gfx, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, _world: &ClientWorld, _view: &RenderView) {
+    pub fn render(
+        &mut self,
+        gfx: &Gfx,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        _world: &ClientWorld,
+        _view: &RenderView,
+    ) {
         let c = self.clear;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("monde"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: c[0] as f64, g: c[1] as f64, b: c[2] as f64, a: 1.0 }), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r: c[0] as f64, g: c[1] as f64, b: c[2] as f64, a: 1.0 }),
+                    store: wgpu::StoreOp::Store,
+                },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &gfx.depth,
@@ -575,7 +675,11 @@ impl WorldRenderer {
             // Vanilla efface la profondeur avant de dessiner la main.
             let mut hp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &gfx.depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
@@ -590,10 +694,12 @@ impl WorldRenderer {
         self.stats.animated_sprites = self.atlas.animated_count();
         self.stats.cpu_frame_ms = self.frame_start.elapsed().as_secs_f64() * 1000.0;
         self.frames += 1;
-        if self.frames % 30 == 0 {
+        if self.frames.is_multiple_of(30) {
             let t = &self.stats.terrain;
+            let wall = self.last_log.elapsed().as_secs_f64() * 1000.0 / 30.0;
+            self.last_log = Instant::now();
             log::debug!(
-                "rendu : frame {} visibles {} construites {} en attente {} draw calls {} quads {} maillage moyen {:.2} ms cpu {:.1} ms",
+                "rendu : frame {} ({wall:.1} ms/frame mur) visibles {} construites {} en attente {} draw calls {} quads {} maillage moyen {:.2} ms cpu {:.1} ms",
                 self.frames,
                 t.visible_sections,
                 t.built_sections,
@@ -604,6 +710,43 @@ impl WorldRenderer {
                 self.stats.cpu_frame_ms
             );
         }
+    }
+
+    /// Particules de casse d'un bloc (`addBlockDestroyEffects`, 4x4x4 par boîte).
+    pub fn spawn_block_break(&mut self, pos: BlockPos, state: BlockStateId) {
+        let o = self.assets_ref.outlines.get(state as usize).cloned().unwrap_or_default();
+        self.particles.block_break(&self.tables, &o, pos, state);
+    }
+
+    /// Particule de frappe sur la face `face` d'un bloc en cours de casse (`addBlockHitEffects`).
+    pub fn spawn_block_hit(&mut self, pos: BlockPos, face: Direction, state: BlockStateId) {
+        let o = self.assets_ref.outlines.get(state as usize).cloned().unwrap_or_default();
+        self.particles.block_hit(&self.tables, &o, pos, face, state);
+    }
+
+    /// `count` particules autour de `pos` (dispersion gaussienne `spread`, vitesse `speed`),
+    /// comme `ClientPlayNetHandler.handleParticles` ; count = 0 : une particule de vitesse `spread*speed`.
+    pub fn spawn_particles(&mut self, kind: ParticleKind, pos: DVec3, spread: Vec3, speed: f32, count: u32) {
+        if count == 0 {
+            let v = (spread * speed).as_dvec3();
+            self.particles.spawn(kind, pos, v);
+            return;
+        }
+        let mut rng = env::JavaRandom::new(self.ticks as i64 ^ (pos.x * 31.0 + pos.z) as i64);
+        for _ in 0..count.min(1000) {
+            let o = DVec3::new(
+                rng.next_gaussian() * spread.x as f64,
+                rng.next_gaussian() * spread.y as f64,
+                rng.next_gaussian() * spread.z as f64,
+            );
+            let v = DVec3::new(rng.next_gaussian(), rng.next_gaussian(), rng.next_gaussian()) * speed as f64;
+            self.particles.spawn(kind, pos + o, v);
+        }
+    }
+
+    /// Supprime toutes les particules (changement de monde).
+    pub fn clear_particles(&mut self) {
+        self.particles.clear();
     }
 
     /// Statistiques pour l'écran F3 : (sections rendues, sections totales, tâches en attente).
@@ -638,6 +781,31 @@ fn fluid_sprites(assets: &Assets) -> FluidSprites {
         lava_flow: a.sprite("block/lava_flow").clone(),
         water_overlay: a.sprite("block/water_overlay").clone(),
     }
+}
+
+/// Caméra 3e personne (`ActiveRenderInfo.update` + `calcCameraDistance(4.0)`) : recul de 4 blocs,
+/// raccourci si un bloc est touché (boîte de ±0.1 autour du rayon) ; vue de face = yaw + 180, pitch inversé.
+fn third_person_camera(world: &ClientWorld, view: &mut RenderView) {
+    use voxel_core::BlockGetter;
+    if view.third_person == 2 {
+        view.yaw += 180.0;
+        view.pitch = -view.pitch;
+    }
+    let back = -camera::look_dir(view.yaw, view.pitch).as_dvec3();
+    let mut dist = 4.0f64;
+    let mut boxes = Vec::new();
+    let mut t = 0.0;
+    while t <= 4.0 {
+        let p = view.eye + back * t;
+        boxes.clear();
+        world.collect_collisions(&voxel_core::Aabb::new(p - DVec3::splat(0.1), p + DVec3::splat(0.1)), &mut boxes);
+        if !boxes.is_empty() {
+            dist = (t - 0.05).max(0.0);
+            break;
+        }
+        t += 0.05;
+    }
+    view.eye += back * dist;
 }
 
 /// `GameRenderer.applyBobbing` : `walk` = distanceWalkedModified interpolée, `amount` = cameraYaw interpolé.

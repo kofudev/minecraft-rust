@@ -49,7 +49,13 @@ impl Batch {
 pub fn ev(pos: Vec3, uv: [f32; 2], color: [f32; 4], normal: Vec3, light: [u8; 2], hurt: bool) -> EntityVertex {
     let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     let n = |v: f32| (v.clamp(-1.0, 1.0) * 127.0) as i8;
-    EntityVertex { pos: pos.into(), uv, color: [c(color[0]), c(color[1]), c(color[2]), c(color[3])], normal: [n(normal.x), n(normal.y), n(normal.z), 0], light: [light[0], light[1], hurt as u8, 0] }
+    EntityVertex {
+        pos: pos.into(),
+        uv,
+        color: [c(color[0]), c(color[1]), c(color[2]), c(color[3])],
+        normal: [n(normal.x), n(normal.y), n(normal.z), 0],
+        light: [light[0], light[1], hurt as u8, 0],
+    }
 }
 
 /// Quad d'item « généré » (extrudé, `ItemModelGenerator`) en espace item 0..1.
@@ -82,7 +88,8 @@ pub struct EntityRenderer {
 /// Couleurs de laine (`SheepEntity.createSheepColor`) par variante de couleur 0..15.
 fn sheep_color(c: u32) -> [f32; 3] {
     const DYE: [u32; 16] = [
-        0xF9FFFE, 0xF9801D, 0xC74EBD, 0x3AB3DA, 0xFED83D, 0x80C71F, 0xF38BAA, 0x474F52, 0x9D9D97, 0x169C9C, 0x8932B8, 0x3C44AA, 0x835432, 0x5E7C16, 0xB02E26, 0x1D1D21,
+        0xF9FFFE, 0xF9801D, 0xC74EBD, 0x3AB3DA, 0xFED83D, 0x80C71F, 0xF38BAA, 0x474F52, 0x9D9D97, 0x169C9C, 0x8932B8, 0x3C44AA, 0x835432,
+        0x5E7C16, 0xB02E26, 0x1D1D21,
     ];
     if c == 0 {
         return [0.9019608; 3];
@@ -109,15 +116,32 @@ fn lerp_angle(pt: f32, a: f32, b: f32) -> f32 {
 impl EntityRenderer {
     pub fn new(gfx: &Gfx, g: &GpuCtx, assets: &Assets, atlas_view: &wgpu::TextureView, lightmap_view: &wgpu::TextureView) -> Self {
         let d = &gfx.device;
-        let shader = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("entity"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/entity.wgsl").into()) });
-        let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("entity"), bind_group_layouts: &[&g.globals_layout, &g.texture_layout, &g.texture_layout], push_constant_ranges: &[] });
+        let shader = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("entity"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/entity.wgsl").into()),
+        });
+        let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("entity"),
+            bind_group_layouts: &[&g.globals_layout, &g.texture_layout, &g.texture_layout],
+            push_constant_ranges: &[],
+        });
         let vl = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<EntityVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4, 3 => Snorm8x4, 4 => Uint8x4],
         };
-        let cutout = gpu::pipeline(gfx, &pl, &shader, "vs_main", "fs_cutout", &[vl.clone()], None, DepthMode::TestWrite, None);
-        let translucent = gpu::pipeline(gfx, &pl, &shader, "vs_main", "fs_translucent", &[vl], Some(wgpu::BlendState::ALPHA_BLENDING), DepthMode::Test, None);
+        let cutout = gpu::pipeline(gfx, &pl, &shader, "vs_main", "fs_cutout", std::slice::from_ref(&vl), None, DepthMode::TestWrite, None);
+        let translucent = gpu::pipeline(
+            gfx,
+            &pl,
+            &shader,
+            "vs_main",
+            "fs_translucent",
+            &[vl],
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            DepthMode::Test,
+            None,
+        );
         let mut textures = FxHashMap::default();
         for (name, img) in &assets.textures {
             if name.starts_with("entity/") || name.starts_with("misc/") || name.starts_with("particle/") || name == "font/ascii" {
@@ -133,7 +157,12 @@ impl EntityRenderer {
                 textures.insert(must.to_string(), g.texture_group(gfx, assets.texture(must), false, must));
             }
         }
-        let lm_sampler = d.create_sampler(&wgpu::SamplerDescriptor { label: Some("lightmap"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let lm_sampler = d.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("lightmap"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let lightmap_group = g.group_for_view(gfx, lightmap_view, &lm_sampler);
         let font_img = assets.texture("font/ascii");
         let mut r = EntityRenderer {
@@ -159,7 +188,11 @@ impl EntityRenderer {
 
     /// (Re)lie l'atlas de blocs (objets, blocs qui tombent, particules de terrain).
     pub fn set_atlas(&mut self, gfx: &Gfx, g: &GpuCtx, atlas_view: &wgpu::TextureView) {
-        let s = gfx.device.create_sampler(&wgpu::SamplerDescriptor { label: Some("atlas entités"), mipmap_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let s = gfx.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("atlas entités"),
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         self.textures.insert(ATLAS.to_string(), g.group_for_view(gfx, atlas_view, &s));
     }
 
@@ -173,7 +206,17 @@ impl EntityRenderer {
     }
 
     /// Construit la géométrie de toutes les entités visibles.
-    pub fn build(&mut self, world: &ClientWorld, tables: &BlockTables, cam: &Camera, pt: f32, local: Option<u32>, third_person: u8, shadows: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn build(
+        &mut self,
+        world: &ClientWorld,
+        tables: &BlockTables,
+        cam: &Camera,
+        pt: f32,
+        local: Option<u32>,
+        third_person: u8,
+        shadows: bool,
+    ) {
         self.rendered = 0;
         let eye = cam.eye;
         let ids: Vec<u32> = world.entities.keys().copied().collect();
@@ -202,7 +245,13 @@ impl EntityRenderer {
                     shadow = self.living(e, "player", rel, pt, light);
                     if Some(id) != local && pos.distance_squared(eye) < 64.0 * 64.0 {
                         let label = e.meta.custom_name.clone().unwrap_or_else(|| name.clone());
-                        self.name_tag(cam, rel + Vec3::new(0.0, if e.meta.sneaking { 1.65 } else { 1.8 } + 0.5, 0.0), &label, light, e.meta.sneaking);
+                        self.name_tag(
+                            cam,
+                            rel + Vec3::new(0.0, if e.meta.sneaking { 1.65 } else { 1.8 } + 0.5, 0.0),
+                            &label,
+                            light,
+                            e.meta.sneaking,
+                        );
                     }
                 }
                 EntityKind::Typed { type_name } => {
@@ -294,7 +343,9 @@ impl EntityRenderer {
                     }
                     base *= Mat4::from_translation(Vec3::new(0.0, b.head_y / 16.0, b.head_z / 16.0));
                 } else {
-                    base = base * Mat4::from_scale(Vec3::splat(1.0 / b.body_scale)) * Mat4::from_translation(Vec3::new(0.0, b.body_y / 16.0, 0.0));
+                    base = base
+                        * Mat4::from_scale(Vec3::splat(1.0 / b.body_scale))
+                        * Mat4::from_translation(Vec3::new(0.0, b.body_y / 16.0, 0.0));
                 }
             }
             let pm = base * p.matrix();
@@ -315,7 +366,15 @@ impl EntityRenderer {
         self.baked_quads(tables, &model, Some(state), m, light, diffuse);
     }
 
-    fn baked_quads(&mut self, tables: &BlockTables, model: &BakedModel, state: Option<BlockStateId>, m: &Mat4, light: [u8; 2], diffuse: bool) {
+    fn baked_quads(
+        &mut self,
+        tables: &BlockTables,
+        model: &BakedModel,
+        state: Option<BlockStateId>,
+        m: &Mat4,
+        light: [u8; 2],
+        diffuse: bool,
+    ) {
         let nm = glam::Mat3::from_mat4(*m);
         let tint = state.map(|s| item_tint(tables.state(s).tint)).unwrap_or(0xFFFFFF);
         for q in &model.quads {
@@ -323,7 +382,8 @@ impl EntityRenderer {
             let n = (nm * Vec3::new(dx as f32, dy as f32, dz as f32)).normalize_or_zero();
             let shade = if diffuse { 1.0 } else { face_shade(q.face, q.shade, false) };
             let t = if q.tint >= 0 { tint } else { 0xFFFFFF };
-            let col = [(t >> 16 & 255) as f32 / 255.0 * shade, (t >> 8 & 255) as f32 / 255.0 * shade, (t & 255) as f32 / 255.0 * shade, 1.0];
+            let col =
+                [(t >> 16 & 255) as f32 / 255.0 * shade, (t >> 8 & 255) as f32 / 255.0 * shade, (t & 255) as f32 / 255.0 * shade, 1.0];
             let normal = if diffuse { n } else { Vec3::ZERO };
             let v = [0, 1, 2, 3].map(|i| ev(m.transform_point3(Vec3::from(q.pos[i])), q.uv[i], col, normal, light, false));
             self.batch.quad(false, ATLAS, v);
@@ -335,7 +395,8 @@ impl EntityRenderer {
         let hover = (e.id.wrapping_mul(2654435761) % 1000) as f32 / 1000.0 * std::f32::consts::TAU;
         let age = e.age as f32 + pt;
         let bob = (age / 10.0 + hover).sin() * 0.1 + 0.1;
-        let is_block = matches!(self.items.get(stack.item as usize), Some(ItemModel::Block { .. })) || self.baked_items.get(stack.item as usize).map(|b| b.is_some()).unwrap_or(false);
+        let is_block = matches!(self.items.get(stack.item as usize), Some(ItemModel::Block { .. }))
+            || self.baked_items.get(stack.item as usize).map(|b| b.is_some()).unwrap_or(false);
         let (scale, ty) = if is_block { (0.25, 3.0) } else { (0.5, 2.0) };
         let m = Mat4::from_translation(rel + Vec3::new(0.0, bob + 0.25 * scale, 0.0))
             * Mat4::from_rotation_y(age / 20.0 + hover)
@@ -414,16 +475,32 @@ impl EntityRenderer {
                     let cv = v0 + (v1 - v0) * (py as f32 + 0.5) / h as f32;
                     let uv = [[cu, cv]; 4];
                     if !opaque(px - 1, py) {
-                        out.push(ItemQuad { pos: [Vec3::new(x0, y1, z0), Vec3::new(x0, y0, z0), Vec3::new(x0, y0, z1), Vec3::new(x0, y1, z1)], uv, normal: Vec3::NEG_X });
+                        out.push(ItemQuad {
+                            pos: [Vec3::new(x0, y1, z0), Vec3::new(x0, y0, z0), Vec3::new(x0, y0, z1), Vec3::new(x0, y1, z1)],
+                            uv,
+                            normal: Vec3::NEG_X,
+                        });
                     }
                     if !opaque(px + 1, py) {
-                        out.push(ItemQuad { pos: [Vec3::new(x1, y1, z1), Vec3::new(x1, y0, z1), Vec3::new(x1, y0, z0), Vec3::new(x1, y1, z0)], uv, normal: Vec3::X });
+                        out.push(ItemQuad {
+                            pos: [Vec3::new(x1, y1, z1), Vec3::new(x1, y0, z1), Vec3::new(x1, y0, z0), Vec3::new(x1, y1, z0)],
+                            uv,
+                            normal: Vec3::X,
+                        });
                     }
                     if !opaque(px, py - 1) {
-                        out.push(ItemQuad { pos: [Vec3::new(x0, y1, z0), Vec3::new(x0, y1, z1), Vec3::new(x1, y1, z1), Vec3::new(x1, y1, z0)], uv, normal: Vec3::Y });
+                        out.push(ItemQuad {
+                            pos: [Vec3::new(x0, y1, z0), Vec3::new(x0, y1, z1), Vec3::new(x1, y1, z1), Vec3::new(x1, y1, z0)],
+                            uv,
+                            normal: Vec3::Y,
+                        });
                     }
                     if !opaque(px, py + 1) {
-                        out.push(ItemQuad { pos: [Vec3::new(x0, y0, z1), Vec3::new(x0, y0, z0), Vec3::new(x1, y0, z0), Vec3::new(x1, y0, z1)], uv, normal: Vec3::NEG_Y });
+                        out.push(ItemQuad {
+                            pos: [Vec3::new(x0, y0, z1), Vec3::new(x0, y0, z0), Vec3::new(x1, y0, z0), Vec3::new(x1, y0, z1)],
+                            uv,
+                            normal: Vec3::NEG_Y,
+                        });
                     }
                 }
             }
@@ -445,15 +522,44 @@ impl EntityRenderer {
             * Mat4::from_translation(Vec3::new(-4.0, 0.0, 0.0));
         let tex = "entity/projectiles/arrow";
         let w = [1.0; 4];
-        let mk = |m: &Mat4, p: [f32; 3], uv: [f32; 2], n: [f32; 3]| ev(m.transform_point3(Vec3::from(p)), uv, w, glam::Mat3::from_mat4(*m) * Vec3::from(n), light, false);
+        let mk = |m: &Mat4, p: [f32; 3], uv: [f32; 2], n: [f32; 3]| {
+            ev(m.transform_point3(Vec3::from(p)), uv, w, glam::Mat3::from_mat4(*m) * Vec3::from(n), light, false)
+        };
         let b = &base;
-        self.batch.quad(false, tex, [mk(b, [-7.0, -2.0, -2.0], [0.0, 0.15625], [-1.0, 0.0, 0.0]), mk(b, [-7.0, -2.0, 2.0], [0.15625, 0.15625], [-1.0, 0.0, 0.0]), mk(b, [-7.0, 2.0, 2.0], [0.15625, 0.3125], [-1.0, 0.0, 0.0]), mk(b, [-7.0, 2.0, -2.0], [0.0, 0.3125], [-1.0, 0.0, 0.0])]);
-        self.batch.quad(false, tex, [mk(b, [-7.0, 2.0, -2.0], [0.0, 0.15625], [1.0, 0.0, 0.0]), mk(b, [-7.0, 2.0, 2.0], [0.15625, 0.15625], [1.0, 0.0, 0.0]), mk(b, [-7.0, -2.0, 2.0], [0.15625, 0.3125], [1.0, 0.0, 0.0]), mk(b, [-7.0, -2.0, -2.0], [0.0, 0.3125], [1.0, 0.0, 0.0])]);
+        self.batch.quad(
+            false,
+            tex,
+            [
+                mk(b, [-7.0, -2.0, -2.0], [0.0, 0.15625], [-1.0, 0.0, 0.0]),
+                mk(b, [-7.0, -2.0, 2.0], [0.15625, 0.15625], [-1.0, 0.0, 0.0]),
+                mk(b, [-7.0, 2.0, 2.0], [0.15625, 0.3125], [-1.0, 0.0, 0.0]),
+                mk(b, [-7.0, 2.0, -2.0], [0.0, 0.3125], [-1.0, 0.0, 0.0]),
+            ],
+        );
+        self.batch.quad(
+            false,
+            tex,
+            [
+                mk(b, [-7.0, 2.0, -2.0], [0.0, 0.15625], [1.0, 0.0, 0.0]),
+                mk(b, [-7.0, 2.0, 2.0], [0.15625, 0.15625], [1.0, 0.0, 0.0]),
+                mk(b, [-7.0, -2.0, 2.0], [0.15625, 0.3125], [1.0, 0.0, 0.0]),
+                mk(b, [-7.0, -2.0, -2.0], [0.0, 0.3125], [1.0, 0.0, 0.0]),
+            ],
+        );
         let mut m = base;
         for _ in 0..4 {
             m *= Mat4::from_rotation_x(90f32.to_radians());
             let n = [0.0, 1.0, 0.0];
-            self.batch.quad(false, tex, [mk(&m, [-8.0, -2.0, 0.0], [0.0, 0.0], n), mk(&m, [8.0, -2.0, 0.0], [0.5, 0.0], n), mk(&m, [8.0, 2.0, 0.0], [0.5, 0.15625], n), mk(&m, [-8.0, 2.0, 0.0], [0.0, 0.15625], n)]);
+            self.batch.quad(
+                false,
+                tex,
+                [
+                    mk(&m, [-8.0, -2.0, 0.0], [0.0, 0.0], n),
+                    mk(&m, [8.0, -2.0, 0.0], [0.5, 0.0], n),
+                    mk(&m, [8.0, 2.0, 0.0], [0.5, 0.15625], n),
+                    mk(&m, [-8.0, 2.0, 0.0], [0.0, 0.15625], n),
+                ],
+            );
         }
     }
 
@@ -511,7 +617,8 @@ impl EntityRenderer {
             * Mat4::from_rotation_z(deg(s2 * -20.0))
             * Mat4::from_rotation_x(deg(s2 * -80.0))
             * Mat4::from_rotation_y(deg(-45.0));
-        let block_like = matches!(self.items.get(held.item as usize), Some(ItemModel::Block { .. })) || self.baked_items.get(held.item as usize).map(|b| b.is_some()).unwrap_or(false);
+        let block_like = matches!(self.items.get(held.item as usize), Some(ItemModel::Block { .. }))
+            || self.baked_items.get(held.item as usize).map(|b| b.is_some()).unwrap_or(false);
         // Affichage « firstperson_righthand » : block/block.json ou item/generated (handheld identique).
         let (r, t, sc) = if block_like { ([0.0, 45.0, 0.0], [0.0, 0.0, 0.0], 0.4) } else { ([0.0, -90.0, 25.0], [1.13, 3.2, 1.13], 0.68) };
         m = m
@@ -559,7 +666,12 @@ impl EntityRenderer {
                     self.batch.quad(
                         true,
                         "misc/shadow",
-                        [ev(p(x0, z0), uv(x0, z0), c, Vec3::ZERO, lt, false), ev(p(x0, z1), uv(x0, z1), c, Vec3::ZERO, lt, false), ev(p(x1, z1), uv(x1, z1), c, Vec3::ZERO, lt, false), ev(p(x1, z0), uv(x1, z0), c, Vec3::ZERO, lt, false)],
+                        [
+                            ev(p(x0, z0), uv(x0, z0), c, Vec3::ZERO, lt, false),
+                            ev(p(x0, z1), uv(x0, z1), c, Vec3::ZERO, lt, false),
+                            ev(p(x1, z1), uv(x1, z1), c, Vec3::ZERO, lt, false),
+                            ev(p(x1, z0), uv(x1, z0), c, Vec3::ZERO, lt, false),
+                        ],
                     );
                 }
             }
@@ -575,7 +687,16 @@ impl EntityRenderer {
         let x0 = -w / 2.0;
         let bg = [0.0, 0.0, 0.0, 0.25];
         let lt = light;
-        self.batch.quad(true, "misc/white", [ev(at(x0 - 1.0, -1.0), [0.0, 0.0], bg, Vec3::ZERO, lt, false), ev(at(x0 - 1.0, 8.0), [0.0, 1.0], bg, Vec3::ZERO, lt, false), ev(at(-x0 + 1.0, 8.0), [1.0, 1.0], bg, Vec3::ZERO, lt, false), ev(at(-x0 + 1.0, -1.0), [1.0, 0.0], bg, Vec3::ZERO, lt, false)]);
+        self.batch.quad(
+            true,
+            "misc/white",
+            [
+                ev(at(x0 - 1.0, -1.0), [0.0, 0.0], bg, Vec3::ZERO, lt, false),
+                ev(at(x0 - 1.0, 8.0), [0.0, 1.0], bg, Vec3::ZERO, lt, false),
+                ev(at(-x0 + 1.0, 8.0), [1.0, 1.0], bg, Vec3::ZERO, lt, false),
+                ev(at(-x0 + 1.0, -1.0), [1.0, 0.0], bg, Vec3::ZERO, lt, false),
+            ],
+        );
         let alpha = if sneaking { 0.5 } else { 1.0 };
         let mut x = x0;
         let (cw, ch) = self.font_cell;
@@ -595,7 +716,16 @@ impl EntityRenderer {
                 let x1 = x + adv - 1.0;
                 // Le texte est rendu légèrement devant le fond.
                 let o = -cam.forward * 0.002;
-                self.batch.quad(true, "font/ascii", [ev(at(x, 0.0) + o, [ua, va], col, Vec3::ZERO, lt, false), ev(at(x, 8.0) + o, [ua, vb], col, Vec3::ZERO, lt, false), ev(at(x1, 8.0) + o, [ub, vb], col, Vec3::ZERO, lt, false), ev(at(x1, 0.0) + o, [ub, va], col, Vec3::ZERO, lt, false)]);
+                self.batch.quad(
+                    true,
+                    "font/ascii",
+                    [
+                        ev(at(x, 0.0) + o, [ua, va], col, Vec3::ZERO, lt, false),
+                        ev(at(x, 8.0) + o, [ua, vb], col, Vec3::ZERO, lt, false),
+                        ev(at(x1, 8.0) + o, [ub, vb], col, Vec3::ZERO, lt, false),
+                        ev(at(x1, 0.0) + o, [ub, va], col, Vec3::ZERO, lt, false),
+                    ],
+                );
             }
             x += adv;
         }
@@ -654,7 +784,12 @@ impl LayerGpu {
             let bytes: &[u8] = bytemuck::cast_slice(&verts);
             if slot >= self.buffers.len() || self.buffers[slot].1 < bytes.len() as u64 {
                 let size = (bytes.len() as u64).max(64 * 1024).next_power_of_two();
-                let b = gfx.device.create_buffer(&wgpu::BufferDescriptor { label: Some("entités"), size, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                let b = gfx.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("entités"),
+                    size,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
                 if slot >= self.buffers.len() {
                     self.buffers.push((b, size));
                 } else {

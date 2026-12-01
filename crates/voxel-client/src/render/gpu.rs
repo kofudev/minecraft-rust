@@ -55,10 +55,19 @@ impl GpuCtx {
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let globals_buffer = d.create_buffer(&wgpu::BufferDescriptor {
@@ -93,7 +102,10 @@ impl GpuCtx {
         gfx.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.texture_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            ],
         })
     }
 }
@@ -132,14 +144,22 @@ pub fn pipeline_ex(
         DepthMode::None => (wgpu::CompareFunction::Always, false, wgpu::DepthBiasState::default()),
         DepthMode::Test => (wgpu::CompareFunction::GreaterEqual, false, wgpu::DepthBiasState::default()),
         DepthMode::TestWrite => (wgpu::CompareFunction::GreaterEqual, true, wgpu::DepthBiasState::default()),
-        DepthMode::TestBiased => (wgpu::CompareFunction::GreaterEqual, false, wgpu::DepthBiasState { constant: 2, slope_scale: 1.0, clamp: 0.0 }),
+        DepthMode::TestBiased => {
+            (wgpu::CompareFunction::GreaterEqual, false, wgpu::DepthBiasState { constant: 2, slope_scale: 1.0, clamp: 0.0 })
+        }
     };
     gfx.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(fs),
         layout: Some(layout),
         vertex: wgpu::VertexState { module: shader, entry_point: Some(vs), compilation_options: Default::default(), buffers },
         primitive: wgpu::PrimitiveState { topology, front_face: wgpu::FrontFace::Ccw, cull_mode: cull, ..Default::default() },
-        depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: write, depth_compare: compare, stencil: Default::default(), bias }),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: write,
+            depth_compare: compare,
+            stencil: Default::default(),
+            bias,
+        }),
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,

@@ -55,6 +55,22 @@ pub struct Particles {
     pub max: usize,
 }
 
+impl ParticleKind {
+    /// Nom vanilla (`minecraft:smoke`, `splash`, `crit`...) → type, None si non pris en charge.
+    pub fn from_name(name: &str) -> Option<ParticleKind> {
+        Some(match name.strip_prefix("minecraft:").unwrap_or(name) {
+            "smoke" => ParticleKind::Smoke,
+            "large_smoke" | "campfire_cosy_smoke" => ParticleKind::LargeSmoke,
+            "splash" | "rain" | "fishing" => ParticleKind::Splash,
+            "bubble" | "bubble_pop" | "bubble_column_up" => ParticleKind::Bubble,
+            "crit" | "enchanted_hit" => ParticleKind::Crit,
+            "flame" | "lava" | "soul_fire_flame" => ParticleKind::Flame,
+            "heart" | "happy_villager" => ParticleKind::Heart,
+            _ => return None,
+        })
+    }
+}
+
 impl Default for Particles {
     fn default() -> Self {
         Particles { list: Vec::new(), rng: JavaRandom::new(0x5EED), max: 16384 }
@@ -78,7 +94,21 @@ impl Particles {
         vel.y += 0.1;
         let max_age = (4.0 / (self.randf() * 0.9 + 0.1)) as u32;
         let scale = 0.1 * (self.randf() * 0.5 + 0.5) * 2.0;
-        Particle { pos, prev: pos, vel, age: 0, max_age, gravity: 0.0, scale, color: [1.0; 4], sprite, on_ground: false, collide: true, full_bright: false, water_only: false }
+        Particle {
+            pos,
+            prev: pos,
+            vel,
+            age: 0,
+            max_age,
+            gravity: 0.0,
+            scale,
+            color: [1.0; 4],
+            sprite,
+            on_ground: false,
+            collide: true,
+            full_bright: false,
+            water_only: false,
+        }
     }
 
     fn push(&mut self, p: Particle) {
@@ -182,7 +212,7 @@ impl Particles {
                 let i = (self.randf() * 4.0) as usize % 4;
                 let mut p = self.base(pos, DVec3::ZERO, Sprite::Tex(vec![format!("particle/splash_{i}")], false));
                 p.vel = DVec3::new(p.vel.x * 0.3, self.rand() * 0.2 + 0.1, p.vel.z * 0.3) + DVec3::new(vel.x, 0.0, vel.z);
-                p.gravity = 0.04 / 0.04 * 0.06 / 0.04 * 0.04 / 0.06;
+                p.gravity = 0.06 / 0.04; // RainParticle : motionY -= 0.06
                 p.max_age = (8.0 / (self.randf() * 0.8 + 0.2)) as u32;
                 p.scale *= 0.6;
                 p
@@ -297,7 +327,8 @@ impl Particles {
                 continue;
             }
             let bp = BlockPos::from_vec(pos);
-            let light = if p.full_bright { [240, world.sky_light(bp) * 16] } else { [world.block_light(bp) * 16, world.sky_light(bp) * 16] };
+            let light =
+                if p.full_bright { [240, world.sky_light(bp) * 16] } else { [world.block_light(bp) * 16, world.sky_light(bp) * 16] };
             let s = p.scale;
             let (tex, uv) = match &p.sprite {
                 Sprite::Terrain(uv) => (ATLAS.to_string(), *uv),
@@ -377,7 +408,8 @@ pub fn build_weather(batch: &mut Batch, world: &ClientWorld, cam: &Camera, ticks
             if j2 == k2 {
                 continue;
             }
-            let seed = (k1.wrapping_mul(k1).wrapping_mul(3121).wrapping_add(k1.wrapping_mul(45238971)) ^ j1.wrapping_mul(j1).wrapping_mul(418711).wrapping_add(j1.wrapping_mul(13761))) as i64;
+            let seed = (k1.wrapping_mul(k1).wrapping_mul(3121).wrapping_add(k1.wrapping_mul(45238971))
+                ^ j1.wrapping_mul(j1).wrapping_mul(418711).wrapping_add(j1.wrapping_mul(13761))) as i64;
             let mut rnd = JavaRandom::new(seed);
             // Biome.getTemperature(pos) : refroidissement au-dessus de y = 64.
             let temp = biome.temperature - if j2 > 64 { (j2 - 64) as f32 * 0.05 / 30.0 } else { 0.0 };

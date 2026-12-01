@@ -42,7 +42,10 @@ impl Part {
     }
     /// Matrice locale : translate(pivot/16) · rotZ · rotY · rotX (ordre `ModelRenderer.translateRotate`).
     pub fn matrix(&self) -> Mat4 {
-        Mat4::from_translation(self.pivot / 16.0) * Mat4::from_rotation_z(self.rot.z) * Mat4::from_rotation_y(self.rot.y) * Mat4::from_rotation_x(self.rot.x)
+        Mat4::from_translation(self.pivot / 16.0)
+            * Mat4::from_rotation_z(self.rot.z)
+            * Mat4::from_rotation_y(self.rot.y)
+            * Mat4::from_rotation_x(self.rot.x)
     }
 }
 
@@ -185,7 +188,11 @@ pub fn model_for(type_name: &str) -> Option<EntityModel> {
                 let right = i % 2 == 0;
                 let z = [2.0, 1.0, 0.0, -1.0][i / 2];
                 let p = Part::new(name, [if right { -4.0 } else { 4.0 }, 15.0, z]);
-                parts.push(if right { p.cube(18.0, 0.0, [-15.0, -1.0, -1.0], [16.0, 2.0, 2.0], 0.0) } else { p.cube(18.0, 0.0, [-1.0, -1.0, -1.0], [16.0, 2.0, 2.0], 0.0) });
+                parts.push(if right {
+                    p.cube(18.0, 0.0, [-15.0, -1.0, -1.0], [16.0, 2.0, 2.0], 0.0)
+                } else {
+                    p.cube(18.0, 0.0, [-1.0, -1.0, -1.0], [16.0, 2.0, 2.0], 0.0)
+                });
             }
             EntityModel {
                 texture: if t == "cave_spider" { "entity/spider/cave_spider" } else { "entity/spider/spider" },
@@ -211,20 +218,38 @@ pub fn model_for(type_name: &str) -> Option<EntityModel> {
             m
         }
         "pig" => {
-            let mut m = quadruped("entity/pig/pig", 6.0, Baby { head_scaled: false, head_y: 4.0, head_z: 4.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 }, 0.7);
+            let mut m = quadruped(
+                "entity/pig/pig",
+                6.0,
+                Baby { head_scaled: false, head_y: 4.0, head_z: 4.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 },
+                0.7,
+            );
             let head = m.part_mut("head").unwrap();
             head.cubes.push(Cube { u: 16.0, v: 16.0, o: [-2.0, 0.0, -9.0], s: [4.0, 3.0, 1.0], grow: 0.0, mirror: false });
             m
         }
         "cow" | "mooshroom" => {
-            let mut m = quadruped(if t == "cow" { "entity/cow/cow" } else { "entity/cow/red_mooshroom" }, 12.0, Baby { head_scaled: false, head_y: 10.0, head_z: 4.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 }, 0.7);
+            let mut m = quadruped(
+                if t == "cow" { "entity/cow/cow" } else { "entity/cow/red_mooshroom" },
+                12.0,
+                Baby { head_scaled: false, head_y: 10.0, head_z: 4.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 },
+                0.7,
+            );
             m.parts[0] = Part::new("head", [0.0, 4.0, -8.0])
                 .cube(0.0, 0.0, [-4.0, -4.0, -6.0], [8.0, 8.0, 6.0], 0.0)
                 .cube(22.0, 0.0, [-5.0, -5.0, -4.0], [1.0, 3.0, 1.0], 0.0)
                 .cube(22.0, 0.0, [4.0, -5.0, -4.0], [1.0, 3.0, 1.0], 0.0)
                 .head();
-            m.parts[1] = Part::new("body", [0.0, 5.0, 2.0]).cube(18.0, 4.0, [-6.0, -10.0, -7.0], [12.0, 18.0, 10.0], 0.0).cube(52.0, 0.0, [-2.0, 2.0, -8.0], [4.0, 6.0, 1.0], 0.0);
-            for (name, dx, dz) in [("leg_back_right", -1.0, 0.0), ("leg_back_left", 1.0, 0.0), ("leg_front_right", -1.0, -1.0), ("leg_front_left", 1.0, -1.0)] {
+            m.parts[1] = Part::new("body", [0.0, 5.0, 2.0]).cube(18.0, 4.0, [-6.0, -10.0, -7.0], [12.0, 18.0, 10.0], 0.0).cube(
+                52.0,
+                0.0,
+                [-2.0, 2.0, -8.0],
+                [4.0, 6.0, 1.0],
+                0.0,
+            );
+            for (name, dx, dz) in
+                [("leg_back_right", -1.0, 0.0), ("leg_back_left", 1.0, 0.0), ("leg_front_right", -1.0, -1.0), ("leg_front_left", 1.0, -1.0)]
+            {
                 let p = m.part_mut(name).unwrap();
                 p.pivot.x += dx;
                 p.pivot.z += dz;
@@ -232,7 +257,12 @@ pub fn model_for(type_name: &str) -> Option<EntityModel> {
             m
         }
         "sheep" => {
-            let mut m = quadruped("entity/sheep/sheep", 12.0, Baby { head_scaled: false, head_y: 8.0, head_z: 4.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 }, 0.7);
+            let mut m = quadruped(
+                "entity/sheep/sheep",
+                12.0,
+                Baby { head_scaled: false, head_y: 8.0, head_z: 4.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 },
+                0.7,
+            );
             m.parts[0] = Part::new("head", [0.0, 6.0, -8.0]).cube(0.0, 0.0, [-3.0, -4.0, -6.0], [6.0, 6.0, 8.0], 0.0).head();
             m.parts[1] = Part::new("body", [0.0, 5.0, 2.0]).cube(28.0, 8.0, [-4.0, -10.0, -7.0], [8.0, 16.0, 6.0], 0.0);
             m
@@ -261,7 +291,12 @@ pub fn model_for(type_name: &str) -> Option<EntityModel> {
 
 /// Couche de laine du mouton (`SheepWoolModel`, texture `sheep_fur`).
 pub fn sheep_wool() -> EntityModel {
-    let mut m = quadruped("entity/sheep/sheep_fur", 12.0, Baby { head_scaled: false, head_y: 8.0, head_z: 4.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 }, 0.7);
+    let mut m = quadruped(
+        "entity/sheep/sheep_fur",
+        12.0,
+        Baby { head_scaled: false, head_y: 8.0, head_z: 4.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 },
+        0.7,
+    );
     m.parts[0] = Part::new("head", [0.0, 6.0, -8.0]).cube(0.0, 0.0, [-3.0, -4.0, -4.0], [6.0, 6.0, 6.0], 0.6).head();
     m.parts[1] = Part::new("body", [0.0, 5.0, 2.0]).cube(28.0, 8.0, [-4.0, -10.0, -7.0], [8.0, 16.0, 6.0], 1.75);
     for p in m.parts.iter_mut().skip(2) {
@@ -326,7 +361,8 @@ pub fn animate(m: &mut EntityModel, type_name: &str, a: &Anim) {
             });
             let q = PI / 4.0;
             let rz = [-q, q, -0.58119464, 0.58119464, -0.58119464, 0.58119464, -q, q];
-            let ry = [q, -q, 0.3926991, -0.3926991, -0.3926991, 0.3926991, -q, q];
+            let e = std::f32::consts::FRAC_PI_8;
+            let ry = [q, -q, e, -e, -e, e, -q, q];
             let f = |ph: f32| -((ls * 0.6662 * 2.0 + ph).cos() * 0.4) * la;
             let g = |ph: f32| ((ls * 0.6662 + ph).sin() * 0.4).abs() * la;
             let dy = [f(0.0), f(PI), f(PI / 2.0), f(PI * 1.5)];
@@ -445,7 +481,13 @@ fn biped_angles(m: &mut EntityModel, t: &str, a: &Anim) {
         p.rot.x -= s;
     });
     // Calques du joueur : copient la partie de base.
-    for (layer, base) in [("jacket", "body"), ("right_sleeve", "right_arm"), ("left_sleeve", "left_arm"), ("right_pants", "right_leg"), ("left_pants", "left_leg")] {
+    for (layer, base) in [
+        ("jacket", "body"),
+        ("right_sleeve", "right_arm"),
+        ("left_sleeve", "left_arm"),
+        ("right_pants", "right_leg"),
+        ("left_pants", "left_leg"),
+    ] {
         let b = m.part_mut(base).map(|p| (p.pivot, p.rot));
         if let Some((pv, r)) = b {
             set(m, layer, |p| {
@@ -496,7 +538,8 @@ pub fn emit_cube(out: &mut Vec<[CubeVertex; 4]>, m: &Mat4, c: &Cube, tw: f32, th
     let f10 = vv;
     let f11 = vv + d;
     let f12 = vv + d + h;
-    let quads: [([[f32; 3]; 4], f32, f32, f32, f32, [f32; 3]); 6] = [
+    type Face = ([[f32; 3]; 4], f32, f32, f32, f32, [f32; 3]);
+    let quads: [Face; 6] = [
         ([v4, v3, v7, v], f5, f10, f6, f11, [0.0, -1.0, 0.0]),
         ([v1, v2, v6, v5], f6, f11, f7, f10, [0.0, 1.0, 0.0]),
         ([v7, v3, v6, v2], f4, f11, f5, f12, [-1.0, 0.0, 0.0]),

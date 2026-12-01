@@ -167,7 +167,8 @@ impl ChunkRenderer {
     }
 
     fn ready(world: &ClientWorld, c: ChunkPos) -> bool {
-        world.chunks.contains_key(&c) && [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().all(|&(dx, dz)| world.chunks.contains_key(&c.offset(dx, dz)))
+        world.chunks.contains_key(&c)
+            && [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().all(|&(dx, dz)| world.chunks.contains_key(&c.offset(dx, dz)))
     }
 
     /// Reçoit les maillages terminés (budget par frame) puis distribue de nouveaux travaux.
@@ -255,7 +256,14 @@ impl ChunkRenderer {
                 let o = s.min_block();
                 let cam = [(eye.x - o.x as f64) as f32, (eye.y - o.y as f64) as f32, (eye.z - o.z as f64) as f32];
                 self.in_flight.insert(s, version);
-                let _ = self.jobs.send(Job::Mesh { pos: s, version, input: MeshInput { section: s, chunks }, opts: self.opts, cam, ctx: self.ctx.clone() });
+                let _ = self.jobs.send(Job::Mesh {
+                    pos: s,
+                    version,
+                    input: MeshInput { section: s, chunks },
+                    opts: self.opts,
+                    cam,
+                    ctx: self.ctx.clone(),
+                });
             }
         }
         // Re-tri des translucides proches quand la caméra change de bloc (comme vanilla, 15 sections max).
@@ -289,11 +297,20 @@ impl ChunkRenderer {
         self.stats.pending = self.pending.len();
         self.stats.in_flight = self.in_flight.len();
         self.stats.built_sections = self.sections.len();
-        self.stats.mesh_ms_avg = if self.mesh_count_nonempty > 0 { self.mesh_time_total.as_secs_f64() * 1000.0 / self.mesh_count_nonempty as f64 } else { 0.0 };
+        self.stats.mesh_ms_avg =
+            if self.mesh_count_nonempty > 0 { self.mesh_time_total.as_secs_f64() * 1000.0 / self.mesh_count_nonempty as f64 } else { 0.0 };
         self.stats.gpu_bytes = self.sections.values().map(|s| s.buffer.size()).sum();
     }
 
-    fn upload(&mut self, gfx: &crate::gfx::Gfx, pos: SectionPos, version: u64, mesh: SectionMesh, sorted: Vec<TerrainVertex>, eye: DVec3) -> usize {
+    fn upload(
+        &mut self,
+        gfx: &crate::gfx::Gfx,
+        pos: SectionPos,
+        version: u64,
+        mesh: SectionMesh,
+        sorted: Vec<TerrainVertex>,
+        eye: DVec3,
+    ) -> usize {
         if mesh.is_empty() {
             self.sections.remove(&pos);
             return 0;
@@ -416,10 +433,16 @@ fn worker(rx: Receiver<Job>, tx: Sender<JobResult>) {
             Job::Mesh { pos, version, input, opts, cam, ctx } => {
                 let t = Instant::now();
                 let mesh = mesh_section(&ctx, &input, opts);
-                let sorted = if mesh.layers[TRANSLUCENT].is_empty() { Vec::new() } else { sort_translucent(&mesh.layers[TRANSLUCENT], &mesh.centers, cam) };
+                let sorted = if mesh.layers[TRANSLUCENT].is_empty() {
+                    Vec::new()
+                } else {
+                    sort_translucent(&mesh.layers[TRANSLUCENT], &mesh.centers, cam)
+                };
                 JobResult::Mesh { pos, version, mesh, sorted, time: t.elapsed() }
             }
-            Job::Sort { pos, version, data, cam } => JobResult::Sort { pos, version, sorted: sort_translucent(&data.verts, &data.centers, cam) },
+            Job::Sort { pos, version, data, cam } => {
+                JobResult::Sort { pos, version, sorted: sort_translucent(&data.verts, &data.centers, cam) }
+            }
         };
         if tx.send(r).is_err() {
             break;

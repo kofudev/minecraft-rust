@@ -367,7 +367,7 @@ pub fn star_quads() -> Vec<[f32; 3]> {
             let (d15, d16) = (d14.sin(), d14.cos());
             for j in 0..4 {
                 let d18 = ((j & 2) - 1) as f64 * d3;
-                let d19 = ((j + 1 & 2) - 1) as f64 * d3;
+                let d19 = (((j + 1) & 2) - 1) as f64 * d3;
                 let d21 = d18 * d16 - d19 * d15;
                 let d22 = d19 * d16 + d18 * d15;
                 let d23 = d21 * d12;
@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(JavaRandom::new(42).next_int(100), 30);
         assert_eq!(JavaRandom::new(42).next_int(10), 0);
         let n = star_quads().len();
-        assert!(n % 4 == 0 && n > 2000 && n < 6000, "{n}");
+        assert!(n.is_multiple_of(4) && n > 2000 && n < 6000, "{n}");
     }
 
     #[test]
