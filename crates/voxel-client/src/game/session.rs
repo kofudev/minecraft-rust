@@ -452,6 +452,8 @@ impl Session {
             S2C::Title { title, subtitle } => self.title = Some(TitleState { title, subtitle, remaining: 100 }),
             S2C::OpenSignEditor { pos } => self.events.push(SessionEvent::SignEditor(pos)),
             S2C::Difficulty { difficulty } => self.difficulty = difficulty,
+            // Air autoritaire du serveur (protocole v2) ; la simulation locale interpole entre deux envois.
+            S2C::Air { air } => self.player.air = (air as i32).clamp(-20, 300),
             // Messages ajoutés au protocole après cette version du client : ignorés proprement.
             #[allow(unreachable_patterns)]
             other => log::debug!("message serveur non géré : {other:?}"),
