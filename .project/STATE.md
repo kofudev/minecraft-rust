@@ -1,5 +1,5 @@
 # État du projet
-- Gate courante : **G0 terminée → G1 en cours** (2026-12-01)
+- Gate courante : **G5 (extension) en cours** (mis à jour le 2026-12-02 ; l'ancienne mention « G1 en cours » était périmée)
 - Environnement : Linux, 4 cœurs, 15 Go RAM, rustc 1.97.0, Xvfb + Mesa llvmpipe (GL 4.5) / lavapipe (Vulkan 1.4)
   pour exécuter le client sans GPU physique. Réseau : crates.io/GitHub OK ; Mojang/wiki bloqués.
 - Contrats posés par le chef : voxel-core (testé), voxel-net (testé), types voxel-assets, traits voxel-world,
@@ -37,3 +37,10 @@
   l'utilisateur. Branches `kofu`, `aurelien`, `vlad` existantes laissées intactes. **Règle utilisateur : aucun
   Co-Authored-By ni mention Claude dans les commits** ; auteur des commits = kofudev. Historique local réécrit en
   conséquence avant le premier push (aucun push forcé : fusion avec le commit initial du dépôt).
+
+- 2026-12-02 (reprise, Windows 11, GPU réel, Docker Desktop) : état réel revérifié sur 27d624c : la compilation passe ; `cargo test --workspace` vert ; clippy 1.99 signalait 5 lints (corrigés). Commits locaux, **non poussés** (accord de Tomy requis, dépôt public) :
+  67057c2 fermeture propre des connexions (cause racine du test instable : course garde/écrivain + RST ; 20/20 exécutions OK) ;
+  a943ae3 qualité visuelle (icônes armes/outils/armures, armure portée, table d'enchantement, livre 3D flottant, avant/après `docs/visuel/`) ;
+  527e8de plugins Rhai en bac à sable + mods de recettes (`docs/PLUGINS.md`) ; 6df647f egg Pterodactyl testé sous Docker ; 0cf8400 potions jetables.
+  Reste : villages, potions persistantes, nouveaux blocs/objets par mod, resource packs (T058), revérif. A/C/D/E/F/G du prompt de reprise, CI distante, import réel dans un panel Pterodactyl.
+  Machine : ~2-5 Go de RAM libre → compiler avec `CARGO_PROFILE_DEV_DEBUG=line-tables-only` et `-j 2` (sinon OOM de rustc).

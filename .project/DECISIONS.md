@@ -36,3 +36,11 @@
 
 ## ADR-006 Nom et identité
 - Nom « Ferrocube », logo original. Aucune marque Mojang dans l'UI.
+
+## ADR-007 Extension : Rhai pour les plugins, data packs de recettes pour les mods (2026-12-02)
+- Plugins serveur en Rhai (pur Rust, sans accès disque/réseau par défaut, limites d'opérations et de temps) plutôt que WebAssembly : intégration simple, scripts lisibles, bac à sable suffisant pour un LAN de confiance.
+- Mods de contenu limités aux recettes au format data pack 1.16.5 : ajouter blocs/objets changerait le registre dont le hash est vérifié par le protocole (réversible plus tard avec un registre étendu négocié).
+- Écritures des plugins via une file appliquée par le serveur, soumises à `plugins/permissions.json`.
+
+## ADR-008 Egg Pterodactyl sur ghcr.io/parkervcp/yolks:debian (2026-12-02)
+- `ghcr.io/pterodactyl/yolks:debian` est en Debian 10 (glibc 2.28) : un binaire compilé sous Debian 12 n'y démarre pas (vérifié). Image retenue : parkervcp/yolks:debian (Debian 13, glibc 2.41).
