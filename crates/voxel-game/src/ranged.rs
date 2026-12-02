@@ -86,7 +86,7 @@ pub fn is_blocking(p: &PlayerState) -> bool {
 // ------------------------------------------------------------------ utilisation
 
 fn is_ranged_item(n: &str) -> bool {
-    matches!(n, "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl")
+    matches!(n, "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl" | "splash_potion")
 }
 
 /// Objets de la main principale qui ont déjà un usage prioritaire sur le bouclier de la main secondaire.
@@ -688,6 +688,50 @@ mod tests {
         let pos = p.body.pos;
         assert!(pos.distance(DVec3::new(0.5, 64.0, 0.5)) > 1.0, "téléporté : {pos:?}");
         assert!(p.health <= 15.0 + 1e-3, "5 dégâts de chute : {}", p.health);
+    }
+
+    #[test]
+    fn splash_potion_is_thrown_and_applies_effects_by_distance() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        p.body.pitch = 90.0; // lancée vers le sol, à ses pieds
+        p.body.yaw = 0.0;
+        hold(&mut p, crate::potion::make_potion("splash_potion", "poison"));
+        p.inv.main[0].count = 2;
+        p.handle_use_item(&mut l, Hand::Main);
+        assert_eq!(p.inv.main[0].count, 1, "potion consommée");
+        assert!(
+            l.entities.map.values().any(|e| matches!(&e.data, EntityData::Thrown(t) if t.potion.as_deref() == Some("poison"))),
+            "entité potion créée"
+        );
+        l.players = vec![mob::PlayerInfo::of(&p)];
+        for _ in 0..60 {
+            tick_entities(&mut l);
+            mob::apply_player_effects(&mut l, &mut p);
+        }
+        let poison = p.effects.iter().find(|e| crate::potion::effect_name(e.id) == "poison").map(|e| e.duration);
+        let d = poison.expect("empoisonné par l'éclaboussure");
+        assert!(d > 450 && d < 900, "durée réduite par la distance : {d}");
+        // Soin : un joueur blessé hors de portée (8 blocs) ne reçoit rien.
+        let mut far = player(GameMode::Survival);
+        far.body.pos = DVec3::new(8.5, 64.0, 0.5);
+        far.health = 10.0;
+        let id = crate::throwable::spawn_thrown(
+            &mut l,
+            DVec3::new(0.5, 66.0, 0.5),
+            DVec3::new(0.0, -0.5, 0.0),
+            crate::throwable::ThrownKind::SplashPotion,
+            None,
+        );
+        if let Some(EntityData::Thrown(t)) = l.entities.map.get_mut(&id).map(|e| &mut e.data) {
+            t.potion = Some("healing".into());
+        }
+        l.players = vec![mob::PlayerInfo::of(&far)];
+        for _ in 0..20 {
+            tick_entities(&mut l);
+            mob::apply_player_effects(&mut l, &mut far);
+        }
+        assert_eq!(far.health, 10.0, "hors de portée");
     }
 
     #[test]

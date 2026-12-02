@@ -776,7 +776,7 @@ impl PlayerState {
                 self.handle_use_item(level, hand);
                 true
             }
-            "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl" => {
+            "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl" | "splash_potion" => {
                 self.handle_use_item(level, hand);
                 true
             }

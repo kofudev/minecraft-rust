@@ -409,9 +409,10 @@ impl EntityRenderer {
                         let (side, h) = if t == "fireball" { (1.5, 0.5) } else { (0.375, 0.15625) };
                         self.sprite_sized(cam, "item/fire_charge", rel + Vec3::new(0.0, h, 0.0), side, [240, 240]);
                         shadow = 0.0;
-                    } else if matches!(t, "snowball" | "egg" | "ender_pearl") {
+                    } else if matches!(t, "snowball" | "egg" | "ender_pearl" | "potion") {
                         // SpriteRenderer : sprite d'objet tourné face à la caméra, côté 0.5.
-                        self.thrown_sprite(cam, &format!("item/{t}"), rel + Vec3::new(0.0, 0.125, 0.0), light);
+                        let sprite = if t == "potion" { "item/splash_potion".to_string() } else { format!("item/{t}") };
+                        self.thrown_sprite(cam, &sprite, rel + Vec3::new(0.0, 0.125, 0.0), light);
                         shadow = 0.0;
                     } else if t == "tnt" {
                         // TNTRenderer : bloc de TNT, gonflement les 10 derniers ticks (variant = mèche restante).

@@ -707,6 +707,11 @@ pub enum PlayerEffect {
         pos: DVec3,
         fall_damage: f32,
     },
+    /// Soin instantané (potion jetable de soin, puissance réduite avec la distance).
+    Heal {
+        target: EntityId,
+        amount: f32,
+    },
     /// Effet de statut (wither du squelette wither, poison de l'araignée venimeuse, faim du husk...).
     Effect {
         target: EntityId,
@@ -728,6 +733,7 @@ impl PlayerEffect {
             | PlayerEffect::Message { target, .. }
             | PlayerEffect::Teleport { target, .. }
             | PlayerEffect::Effect { target, .. }
+            | PlayerEffect::Heal { target, .. }
             | PlayerEffect::Push { target, .. } => *target,
         }
     }
@@ -748,6 +754,11 @@ pub fn apply_player_effects(level: &mut Level, p: &mut PlayerState) {
                 if !p.dead && p.mode.takes_damage() {
                     p.body.vel += vel;
                     p.out.push(S2C::EntityVelocity { id: p.id, vel: p.body.vel });
+                }
+            }
+            PlayerEffect::Heal { amount, .. } => {
+                if !p.dead {
+                    p.health = (p.health + amount).min(20.0);
                 }
             }
             PlayerEffect::Effect { name, duration, amp, .. } => {
