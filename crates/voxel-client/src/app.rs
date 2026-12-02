@@ -62,6 +62,8 @@ struct Panorama {
 }
 
 pub struct Client {
+    /// Pseudo imposé par `--username` (non enregistré dans les options).
+    username_override: Option<String>,
     window: Arc<Window>,
     gfx: Gfx,
     assets: Arc<Assets>,
@@ -153,6 +155,7 @@ impl App {
         };
         let now = Instant::now();
         let mut c = Client {
+            username_override: self.args.username.clone(),
             window,
             gfx,
             assets,
@@ -424,7 +427,8 @@ impl Client {
     }
 
     fn username(&self) -> String {
-        let n = self.settings.username.trim();
+        // `--username` (ligne de commande) prime sur le pseudo des options.
+        let n = self.username_override.as_deref().unwrap_or(&self.settings.username).trim();
         if n.is_empty() {
             "Player".into()
         } else {
