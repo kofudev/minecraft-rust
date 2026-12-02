@@ -25,3 +25,5 @@
 - 2026-12-01 ~23:00 UTC : audit sécurité (Sonnet) → corrections H1-H5/M1-M3 par le chef (437a94b) ; fluides+redstone livrés
   (0f4c558) ; correctifs météo initiale et vue 3e personne (7ccf4fe) ; README rédigé. En cours : entities-ai, dimensions
   (Sonnet), fidelity-reviewer (Sonnet, lecture seule → docs/PARITY.md).
+- 2026-12-02 02:12 UTC : 5e limite d'usage (vague 2 à peine démarrée : dimensions, fidelity-reviewer, enchanting, client-polish).
+  Mobs intégrés (886cd0e). Nettoyage des target dirs d'agents terminés (−14 Go). Reprise des 4 agents.
