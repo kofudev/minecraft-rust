@@ -33,3 +33,7 @@
   Vague 3 en cours : combat-items (Sonnet : arc, arbalète, bouclier, projectiles) et nether-mobs (Opus : piglins, hoglins,
   striders, ghasts, blazes, cubes de magma, squelettes wither + slimes, noyés, husks, strays, sorcières, loups...).
   Écarts connus à traiter ensuite : renommage à l'enclume (message C2S manquant + champ texte), potions jetables, villages (NBT).
+- 2026-12-02 : **dépôt distant** `github.com/kofudev/minecraft-rust` (privé), branche `main` poussée à la demande de
+  l'utilisateur. Branches `kofu`, `aurelien`, `vlad` existantes laissées intactes. **Règle utilisateur : aucun
+  Co-Authored-By ni mention Claude dans les commits** ; auteur des commits = kofudev. Historique local réécrit en
+  conséquence avant le premier push (aucun push forcé : fusion avec le commit initial du dépôt).
