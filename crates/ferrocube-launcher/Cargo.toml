@@ -1,0 +1,19 @@
+[package]
+name = "ferrocube-launcher"
+description = "Launcher de bureau de Ferrocube : pseudo, skin, serveurs, lancement du jeu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+voxel-net.workspace = true
+voxel-assets.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "ferrocube-launcher"
+path = "src/main.rs"

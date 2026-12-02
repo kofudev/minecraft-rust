@@ -1,0 +1,1292 @@
+//! Interface du launcher (egui) : pages Jouer, Serveurs, Skin, Options et Journal.
+use crate::config::{self, Config, ServerEntry};
+use crate::game::{self, GameEvent, LaunchSpec, LogLine, Reach, Running};
+use crate::theme::{self, hex, ACCENT, BORDER, CARD, CARD_HI, ERR, FAINT, FIELD, MUTED, OK, SIDEBAR, TEXT, WARN};
+use crate::{logo, skin, Cli};
+use eframe::egui::{
+    self, Align, Align2, Color32, ColorImage, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, RichText, Sense, Stroke,
+    TextureHandle, TextureOptions, Ui, Vec2, ViewportCommand,
+};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+const MAX_LOG_LINES: usize = 5000;
+
+pub fn run(cli: Cli) -> Result<(), String> {
+    let icon = logo::cube();
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("Ferrocube Launcher")
+        .with_app_id("ferrocube-launcher")
+        .with_inner_size([1040.0, 680.0])
+        .with_min_inner_size([880.0, 580.0])
+        .with_icon(egui::IconData { rgba: icon.rgba, width: icon.w, height: icon.h });
+    let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
+    eframe::run_native(
+        "Ferrocube Launcher",
+        options,
+        Box::new(move |cc| {
+            theme::install_fonts(&cc.egui_ctx)?;
+            theme::apply(&cc.egui_ctx);
+            Ok(Box::new(Launcher::new(&cc.egui_ctx, cli)))
+        }),
+    )
+    .map_err(|e| format!("ouverture de la fenêtre impossible : {e}"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Play,
+    Servers,
+    Skin,
+    Options,
+    Log,
+}
+
+impl Page {
+    fn parse(s: &str) -> Page {
+        match s {
+            "serveurs" | "servers" => Page::Servers,
+            "skin" => Page::Skin,
+            "options" => Page::Options,
+            "journal" | "log" => Page::Log,
+            _ => Page::Play,
+        }
+    }
+}
+
+/// Message d'état affiché sous une action (succès ou erreur).
+struct Msg {
+    text: String,
+    ok: bool,
+}
+
+impl Msg {
+    fn ok(t: impl Into<String>) -> Option<Msg> {
+        Some(Msg { text: t.into(), ok: true })
+    }
+    fn err(t: impl Into<String>) -> Option<Msg> {
+        Some(Msg { text: t.into(), ok: false })
+    }
+}
+
+#[derive(Default)]
+struct ServerForm {
+    name: String,
+    address: String,
+    /// Entrée d'origine quand on modifie un serveur existant.
+    editing: Option<ServerEntry>,
+}
+
+enum SrvAction {
+    Join(usize),
+    Edit(usize),
+    Delete(usize),
+    Save,
+    Cancel,
+    Refresh,
+}
+
+struct Textures {
+    cube: TextureHandle,
+    logo: TextureHandle,
+    front: TextureHandle,
+    head: TextureHandle,
+    raw: TextureHandle,
+}
+
+struct Launcher {
+    cli_game_dir: Option<PathBuf>,
+    cfg_path: PathBuf,
+    cfg: Config,
+    page: Page,
+    name_edit: String,
+    exe: Option<PathBuf>,
+    servers: Vec<ServerEntry>,
+    reach: Vec<Reach>,
+    reach_gen: u64,
+    reach_tx: Sender<(u64, usize, Reach)>,
+    reach_rx: Receiver<(u64, usize, Reach)>,
+    home_server: usize,
+    form: ServerForm,
+    confirm_delete: Option<usize>,
+    srv_msg: Option<Msg>,
+    skin_custom: bool,
+    skin_msg: Option<Msg>,
+    tex: Textures,
+    running: Option<Running>,
+    log: VecDeque<LogLine>,
+    log_tx: Sender<GameEvent>,
+    log_rx: Receiver<GameEvent>,
+    last_exit: Option<Msg>,
+    launch_error: Option<String>,
+    options_msg: Option<Msg>,
+    minimized: bool,
+    close_dialog: bool,
+    allow_close: bool,
+    started: Instant,
+    frames: u64,
+    screenshot: Option<PathBuf>,
+    screenshot_delay: f32,
+    shot_requested: bool,
+    autolaunch: Option<String>,
+}
+
+fn texture(ctx: &egui::Context, name: &str, w: u32, h: u32, rgba: &[u8]) -> TextureHandle {
+    ctx.load_texture(name, ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba), TextureOptions::NEAREST)
+}
+
+fn image_texture(ctx: &egui::Context, name: &str, img: &image::RgbaImage) -> TextureHandle {
+    texture(ctx, name, img.width(), img.height(), img.as_raw())
+}
+
+impl Launcher {
+    fn new(ctx: &egui::Context, cli: Cli) -> Launcher {
+        let cfg_path = config::default_game_dir().join("launcher.json");
+        let mut cfg = Config::load(&cfg_path);
+        let game_dir = cli.game_dir.clone().unwrap_or_else(|| cfg.game_dir());
+        if cfg.username.is_empty() {
+            cfg.username = config::username_from_options(&game_dir).unwrap_or_default();
+        }
+        let cube = logo::cube();
+        let full = logo::full();
+        let def = skin::default_skin();
+        let (reach_tx, reach_rx) = channel();
+        let (log_tx, log_rx) = channel();
+        let mut l = Launcher {
+            cli_game_dir: cli.game_dir,
+            cfg_path,
+            name_edit: cfg.username.clone(),
+            exe: game::detect(cfg.game_exe.as_deref()),
+            cfg,
+            page: cli.page.as_deref().map(Page::parse).unwrap_or(Page::Play),
+            servers: Vec::new(),
+            reach: Vec::new(),
+            reach_gen: 0,
+            reach_tx,
+            reach_rx,
+            home_server: 0,
+            form: ServerForm::default(),
+            confirm_delete: None,
+            srv_msg: None,
+            skin_custom: false,
+            skin_msg: None,
+            tex: Textures {
+                cube: texture(ctx, "cube", cube.w, cube.h, &cube.rgba),
+                logo: texture(ctx, "logo", full.w, full.h, &full.rgba),
+                front: image_texture(ctx, "skin-front", &skin::front_view(&def)),
+                head: image_texture(ctx, "skin-head", &skin::head(&def)),
+                raw: image_texture(ctx, "skin-raw", &def),
+            },
+            running: None,
+            log: VecDeque::new(),
+            log_tx,
+            log_rx,
+            last_exit: None,
+            launch_error: None,
+            options_msg: None,
+            minimized: false,
+            close_dialog: false,
+            allow_close: false,
+            started: Instant::now(),
+            frames: 0,
+            screenshot: cli.screenshot,
+            screenshot_delay: cli.screenshot_delay,
+            shot_requested: false,
+            autolaunch: cli.autolaunch,
+        };
+        l.reload_servers(ctx);
+        if let Some(last) = &l.cfg.last_server {
+            l.home_server = l.servers.iter().position(|s| &s.address == last).unwrap_or(0);
+        }
+        l.reload_skin(ctx);
+        l
+    }
+
+    fn game_dir(&self) -> PathBuf {
+        self.cli_game_dir.clone().unwrap_or_else(|| self.cfg.game_dir())
+    }
+
+    fn servers_path(&self) -> PathBuf {
+        self.game_dir().join("servers.json")
+    }
+
+    fn save_cfg(&mut self) {
+        if let Err(e) = self.cfg.save(&self.cfg_path) {
+            self.options_msg = Msg::err(format!("Enregistrement de {} impossible : {e}", self.cfg_path.display()));
+        }
+    }
+
+    // ----- Données -----
+
+    fn reload_servers(&mut self, ctx: &egui::Context) {
+        self.servers = config::load_servers(&self.servers_path());
+        self.home_server = self.home_server.min(self.servers.len().saturating_sub(1));
+        self.confirm_delete = None;
+        self.refresh_reach(ctx);
+    }
+
+    fn refresh_reach(&mut self, ctx: &egui::Context) {
+        self.reach_gen += 1;
+        self.reach = vec![Reach::Pending; self.servers.len()];
+        for (i, s) in self.servers.iter().enumerate() {
+            let (tx, addr, gen, ctx) = (self.reach_tx.clone(), s.address.clone(), self.reach_gen, ctx.clone());
+            std::thread::spawn(move || {
+                let r = game::probe(&addr);
+                let _ = tx.send((gen, i, r));
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    fn reload_skin(&mut self, ctx: &egui::Context) {
+        let path = self.game_dir().join("skin.png");
+        let (img, custom) = match std::fs::read(&path) {
+            Ok(bytes) => match config::validate_skin(&bytes) {
+                Ok(img) => (img, true),
+                Err(e) => {
+                    self.skin_msg = Msg::err(format!("skin.png est refusée par le jeu : {e} La skin par défaut est utilisée."));
+                    (skin::default_skin(), false)
+                }
+            },
+            Err(_) => (skin::default_skin(), false),
+        };
+        self.skin_custom = custom;
+        self.tex.front = image_texture(ctx, "skin-front", &skin::front_view(&img));
+        self.tex.head = image_texture(ctx, "skin-head", &skin::head(&img));
+        self.tex.raw = image_texture(ctx, "skin-raw", &img);
+    }
+
+    fn set_game_dir(&mut self, ctx: &egui::Context, dir: Option<PathBuf>) {
+        self.cfg.game_dir = dir;
+        self.save_cfg();
+        self.skin_msg = None;
+        self.reload_servers(ctx);
+        self.reload_skin(ctx);
+    }
+
+    fn username_ok(&self) -> bool {
+        config::validate_username(&self.cfg.username).is_ok() && self.cfg.username == self.name_edit
+    }
+
+    /// Raison pour laquelle on ne peut pas lancer de partie, s'il y en a une.
+    fn blocker(&self) -> Option<&'static str> {
+        if self.running.is_some() {
+            Some("Une partie est déjà en cours.")
+        } else if self.exe.is_none() {
+            Some("Le jeu est introuvable : voir l'encadré ci-dessous.")
+        } else if !self.username_ok() {
+            Some("Choisissez d'abord un pseudo valide.")
+        } else {
+            None
+        }
+    }
+
+    fn push_log(&mut self, text: String, stderr: bool) {
+        if self.log.len() >= MAX_LOG_LINES {
+            self.log.pop_front();
+        }
+        self.log.push_back(LogLine { text, stderr });
+    }
+
+    fn launch(&mut self, ctx: &egui::Context, connect: Option<String>) {
+        if let Some(why) = self.blocker() {
+            self.launch_error = Some(why.to_string());
+            return;
+        }
+        let Some(exe) = self.exe.clone() else { return };
+        let spec = LaunchSpec {
+            exe,
+            game_dir: self.game_dir(),
+            username: self.cfg.username.clone(),
+            connect: connect.clone(),
+            extra: game::split_args(&self.cfg.extra_args),
+        };
+        let label = match &connect {
+            Some(a) => format!("Multijoueur ({a})"),
+            None => "Solo".to_string(),
+        };
+        self.log.clear();
+        self.push_log(format!("» Lancement : {}", spec.display()), false);
+        let notify_ctx = ctx.clone();
+        match game::launch(&spec, label, self.log_tx.clone(), move || notify_ctx.request_repaint()) {
+            Ok(r) => {
+                self.push_log(format!("» Processus {} démarré", r.child.id()), false);
+                self.running = Some(r);
+                self.launch_error = None;
+                self.last_exit = None;
+                if let Some(a) = connect {
+                    self.cfg.last_server = Some(a);
+                    self.save_cfg();
+                }
+                if self.cfg.minimize_on_launch && self.screenshot.is_none() {
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                    self.minimized = true;
+                }
+            }
+            Err(e) => {
+                let msg = format!("Impossible de lancer {} : {e}", spec.exe.display());
+                self.push_log(format!("» {msg}"), true);
+                self.launch_error = Some(msg);
+            }
+        }
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        while let Ok(GameEvent::Line(l)) = self.log_rx.try_recv() {
+            self.push_log(l.text, l.stderr);
+        }
+        while let Ok((gen, i, r)) = self.reach_rx.try_recv() {
+            if gen == self.reach_gen {
+                if let Some(slot) = self.reach.get_mut(i) {
+                    *slot = r;
+                }
+            }
+        }
+        let mut ended = None;
+        let mut wait_err = None;
+        if let Some(r) = &mut self.running {
+            match r.child.try_wait() {
+                Ok(Some(status)) => ended = Some((status.success(), status.code(), r.started.elapsed())),
+                Ok(None) => ctx.request_repaint_after(Duration::from_millis(500)),
+                Err(e) => {
+                    wait_err = Some(format!("Suivi du processus impossible : {e}"));
+                    ended = Some((false, None, r.started.elapsed()));
+                }
+            }
+        }
+        if wait_err.is_some() {
+            self.launch_error = wait_err;
+        }
+        if let Some((ok, code, dur)) = ended {
+            // Laisse les fils de lecture vider la fin de la sortie.
+            std::thread::sleep(Duration::from_millis(50));
+            while let Ok(GameEvent::Line(l)) = self.log_rx.try_recv() {
+                self.push_log(l.text, l.stderr);
+            }
+            let code = code.map(|c| c.to_string()).unwrap_or_else(|| "inconnu".into());
+            let text = if ok {
+                format!("Partie terminée normalement après {} (code {code}).", fmt_dur(dur))
+            } else {
+                format!("Le jeu s'est arrêté avec le code {code} après {} : consultez le journal.", fmt_dur(dur))
+            };
+            self.push_log(format!("» {text}"), !ok);
+            self.last_exit = Some(Msg { text, ok });
+            self.running = None;
+            // Le jeu a peut-être modifié la liste de serveurs ou la skin.
+            self.reload_servers(ctx);
+            self.reload_skin(ctx);
+            if self.minimized {
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+                self.minimized = false;
+            }
+        }
+    }
+
+    fn kill(&mut self) {
+        if let Some(r) = &mut self.running {
+            match r.child.kill() {
+                Ok(()) => self.push_log("» Arrêt forcé demandé".into(), true),
+                Err(e) => self.launch_error = Some(format!("Arrêt impossible : {e}")),
+            }
+        }
+    }
+
+    /// Modes de test : lancement automatique et capture de la fenêtre.
+    fn automation(&mut self, ctx: &egui::Context) {
+        self.frames += 1;
+        if self.frames == 3 {
+            if let Some(what) = self.autolaunch.take() {
+                if what == "solo" {
+                    self.launch(ctx, None);
+                } else if let Some(s) = what.parse::<usize>().ok().and_then(|n| self.servers.get(n.wrapping_sub(1))) {
+                    let a = s.address.clone();
+                    self.launch(ctx, Some(a));
+                } else {
+                    self.launch_error = Some(format!("--autolaunch {what} : serveur inconnu"));
+                }
+            }
+        }
+        let Some(path) = self.screenshot.clone() else { return };
+        ctx.request_repaint();
+        if !self.shot_requested && self.started.elapsed().as_secs_f32() >= self.screenshot_delay {
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
+            self.shot_requested = true;
+        }
+        let shot = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(img) = shot {
+            let [w, h] = img.size;
+            match image::save_buffer(&path, img.as_raw(), w as u32, h as u32, image::ExtendedColorType::Rgba8) {
+                Ok(()) => println!("capture écrite : {} ({w}x{h})", path.display()),
+                Err(e) => eprintln!("capture impossible : {e}"),
+            }
+            if self.running.is_some() {
+                self.kill();
+            }
+            self.allow_close = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn close_guard(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.running.is_some() && !self.allow_close {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.close_dialog = true;
+        }
+        if !self.close_dialog {
+            return;
+        }
+        let modal = egui::Modal::new(egui::Id::new("close-guard"))
+            .frame(Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(10).inner_margin(Margin::same(22)));
+        modal.show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(RichText::new("Une partie est en cours").font(theme::heading(19.0)));
+            ui.label(RichText::new("Le journal du jeu passe par le launcher : le fermer maintenant arrêterait aussi la partie. Réduisez plutôt la fenêtre pour continuer à jouer.").color(MUTED));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.add(danger_button("Arrêter le jeu et quitter")).clicked() {
+                    self.kill();
+                    self.allow_close = true;
+                    self.close_dialog = false;
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+                if ui.button("Réduire").clicked() {
+                    self.close_dialog = false;
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                }
+                if ui.button("Annuler").clicked() {
+                    self.close_dialog = false;
+                }
+            });
+        });
+    }
+
+    // ----- Interface -----
+
+    fn sidebar(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let k = pixel_scale(ui, 0.75);
+            ui.add(egui::Image::new((self.tex.cube.id(), Vec2::splat(64.0 * k))));
+            ui.vertical(|ui| {
+                ui.add_space(4.0);
+                ui.label(RichText::new("Ferrocube").font(theme::heading(21.0)).color(TEXT));
+                ui.label(RichText::new(format!("Launcher v{}", env!("CARGO_PKG_VERSION"))).color(FAINT));
+            });
+        });
+        ui.add_space(22.0);
+        let running = self.running.is_some();
+        for (label, page, badge) in [
+            ("Jouer", Page::Play, false),
+            ("Serveurs", Page::Servers, false),
+            ("Skin", Page::Skin, false),
+            ("Options", Page::Options, self.exe.is_none()),
+            ("Journal", Page::Log, running),
+        ] {
+            let badge = badge.then_some(if page == Page::Log { OK } else { ERR });
+            if nav_item(ui, label, self.page == page, badge).clicked() && self.page != page {
+                self.page = page;
+                if page == Page::Servers {
+                    self.reload_servers(ui.ctx());
+                }
+            }
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            Frame::new().fill(CARD).corner_radius(8).inner_margin(Margin::same(10)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.add(egui::Image::new((self.tex.head.id(), Vec2::splat(32.0))));
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        if self.username_ok() {
+                            ui.label(RichText::new(&self.cfg.username).strong().color(TEXT));
+                        } else {
+                            ui.label(RichText::new("Pseudo à choisir").color(WARN));
+                        }
+                        let (c, t) = if running {
+                            (OK, "En jeu")
+                        } else if self.exe.is_none() {
+                            (ERR, "Jeu introuvable")
+                        } else {
+                            (FAINT, "Prêt")
+                        };
+                        ui.horizontal(|ui| {
+                            dot(ui, c);
+                            ui.label(RichText::new(t).small().color(MUTED));
+                        });
+                    });
+                });
+            });
+        });
+    }
+
+    fn page_play(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let k = pixel_scale(ui, 1.5);
+        let size = self.tex.logo.size_vec2() * k;
+        ui.add(egui::Image::new((self.tex.logo.id(), size)));
+        ui.label(RichText::new("Jeu de construction voxel natif, écrit en Rust.").color(MUTED));
+        ui.add_space(8.0);
+
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::Image::new((self.tex.head.id(), Vec2::splat(48.0))));
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.label(RichText::new("Pseudo").font(theme::heading(15.0)).color(MUTED));
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut self.name_edit)
+                            .char_limit(16)
+                            .hint_text("3 à 16 caractères")
+                            .desired_width(260.0)
+                            .font(FontId::new(17.0, FontFamily::Proportional))
+                            .margin(Margin::symmetric(10, 7)),
+                    );
+                    let trimmed = self.name_edit.trim().to_string();
+                    match config::validate_username(&trimmed) {
+                        Ok(()) => {
+                            if r.changed() || self.cfg.username != trimmed {
+                                if self.cfg.username != trimmed {
+                                    self.cfg.username = trimmed.clone();
+                                    self.save_cfg();
+                                }
+                                self.name_edit = trimmed;
+                            }
+                            ui.label(RichText::new("Pseudo enregistré, utilisé en solo et sur les serveurs.").small().color(OK));
+                        }
+                        Err(e) => {
+                            ui.label(RichText::new(e).small().color(ERR));
+                        }
+                    }
+                });
+            });
+        });
+
+        let blocker = self.blocker();
+        card(ui, |ui| {
+            ui.columns(2, |cols| {
+                let ui = &mut cols[0];
+                ui.label(RichText::new("Solo").font(theme::heading(19.0)));
+                ui.label(RichText::new("Ouvre le jeu sur l'écran titre : créez un monde ou reprenez une sauvegarde.").color(MUTED));
+                ui.add_space(4.0);
+                if primary_button(ui, "Jouer en solo", blocker.is_none(), Vec2::new(ui.available_width(), 46.0)).clicked() {
+                    self.launch(&ctx, None);
+                }
+                let ui = &mut cols[1];
+                ui.label(RichText::new("Multijoueur").font(theme::heading(19.0)));
+                if self.servers.is_empty() {
+                    ui.label(RichText::new("Aucun serveur enregistré pour l'instant.").color(MUTED));
+                    ui.add_space(4.0);
+                    if ui.button("Ajouter un serveur").clicked() {
+                        self.page = Page::Servers;
+                    }
+                } else {
+                    let i = self.home_server.min(self.servers.len() - 1);
+                    let sel = &self.servers[i];
+                    let addr = sel.address.clone();
+                    egui::ComboBox::from_id_salt("home-server").width(ui.available_width() - 8.0).selected_text(sel.name.clone()).show_ui(
+                        ui,
+                        |ui| {
+                            for (j, s) in self.servers.iter().enumerate() {
+                                ui.selectable_value(&mut self.home_server, j, format!("{} — {}", s.name, s.address));
+                            }
+                        },
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(addr).small().monospace().color(FAINT));
+                        reach_badge(ui, self.reach.get(i));
+                    });
+                    if primary_button(ui, "Rejoindre", blocker.is_none(), Vec2::new(ui.available_width(), 46.0)).clicked() {
+                        let a = self.servers[i].address.clone();
+                        self.launch(&ctx, Some(a));
+                    }
+                }
+            });
+            if let Some(why) = blocker {
+                if self.running.is_none() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(why).color(WARN));
+                }
+            }
+        });
+
+        self.game_status(ui);
+    }
+
+    /// Encadré d'état du jeu (en cours, dernière sortie, erreurs, exécutable).
+    fn game_status(&mut self, ui: &mut Ui) {
+        if let Some(r) = &self.running {
+            let (label, pid, dur) = (r.label.clone(), r.child.id(), r.started.elapsed());
+            banner(ui, OK, |ui| {
+                ui.horizontal(|ui| {
+                    dot(ui, OK);
+                    ui.label(RichText::new(format!("En cours : {label} — processus {pid}, depuis {}", fmt_dur(dur))).color(TEXT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(danger_button("Forcer l'arrêt")).clicked() {
+                            self.kill();
+                        }
+                        if ui.button("Voir le journal").clicked() {
+                            self.page = Page::Log;
+                        }
+                    });
+                });
+            });
+        } else if let Some(m) = &self.last_exit {
+            let (ok, text) = (m.ok, m.text.clone());
+            banner(ui, if ok { BORDER } else { ERR }, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(text).color(if ok { MUTED } else { ERR }));
+                    if !ok {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Voir le journal").clicked() {
+                                self.page = Page::Log;
+                            }
+                        });
+                    }
+                });
+            });
+        }
+        if let Some(e) = &self.launch_error {
+            let e = e.clone();
+            banner(ui, ERR, |ui| {
+                ui.label(RichText::new(e).color(ERR));
+            });
+        }
+        match &self.exe {
+            Some(p) => {
+                ui.label(RichText::new(format!("Jeu : {}", p.display())).small().color(FAINT));
+            }
+            None => {
+                banner(ui, ERR, |ui| {
+                    ui.label(RichText::new("Jeu introuvable").font(theme::heading(16.0)).color(ERR));
+                    ui.label(
+                        RichText::new(format!(
+                            "{} n'est ni à côté du launcher ni dans target/release ou target/debug. Compilez-le avec « cargo build --release -p voxel-client » ou indiquez son emplacement.",
+                            game::EXE_NAME
+                        ))
+                        .color(MUTED),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Choisir l'exécutable…").clicked() {
+                            self.pick_exe();
+                        }
+                        if ui.button("Rechercher à nouveau").clicked() {
+                            self.exe = game::detect(self.cfg.game_exe.as_deref());
+                        }
+                    });
+                });
+            }
+        }
+    }
+
+    fn pick_exe(&mut self) {
+        let mut d = rfd::FileDialog::new().set_title("Exécutable du jeu Ferrocube");
+        if cfg!(windows) {
+            d = d.add_filter("Programme", &["exe"]);
+        }
+        if let Some(p) = d.pick_file() {
+            self.cfg.game_exe = Some(p.clone());
+            self.save_cfg();
+            self.exe = game::detect(Some(&p));
+            self.options_msg = if self.exe.is_some() {
+                Msg::ok(format!("Exécutable choisi : {}", p.display()))
+            } else {
+                Msg::err("Ce fichier n'existe pas.")
+            };
+        }
+    }
+
+    fn page_servers(&mut self, ui: &mut Ui) {
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui.heading("Serveurs");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Actualiser").on_hover_text("Relire servers.json et tester les serveurs").clicked() {
+                    action = Some(SrvAction::Refresh);
+                }
+            });
+        });
+        ui.label(
+            RichText::new(format!(
+                "Liste partagée avec le menu Multijoueur du jeu ({}). L'état indique si le port du serveur répond.",
+                self.servers_path().display()
+            ))
+            .color(MUTED),
+        );
+        ui.add_space(4.0);
+        if self.servers.is_empty() {
+            card(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Aucun serveur enregistré").font(theme::heading(18.0)));
+                    ui.label(
+                        RichText::new(format!(
+                            "Ajoutez l'adresse d'un serveur Ferrocube avec le formulaire ci-dessous, ou hébergez le vôtre avec ferrocube-server (port {} par défaut).",
+                            config::DEFAULT_PORT
+                        ))
+                        .color(MUTED),
+                    );
+                    ui.add_space(8.0);
+                });
+            });
+        }
+        let blocked = self.blocker().is_some();
+        for (i, s) in self.servers.iter().enumerate() {
+            Frame::new()
+                .fill(if self.form.editing.as_ref() == Some(s) { CARD_HI } else { CARD })
+                .stroke(Stroke::new(1.0_f32, BORDER))
+                .corner_radius(10)
+                .inner_margin(Margin::symmetric(16, 12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.label(RichText::new(&s.name).font(theme::heading(16.0)).color(TEXT));
+                            ui.label(RichText::new(&s.address).monospace().color(MUTED));
+                        });
+                        ui.add_space(12.0);
+                        reach_badge(ui, self.reach.get(i));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let confirm = self.confirm_delete == Some(i);
+                            let del = if confirm { danger_button("Confirmer la suppression") } else { egui::Button::new("Supprimer") };
+                            if ui.add(del).clicked() {
+                                action = Some(SrvAction::Delete(i));
+                            }
+                            if ui.button("Modifier").clicked() {
+                                action = Some(SrvAction::Edit(i));
+                            }
+                            if primary_button(ui, "Jouer", !blocked, Vec2::new(90.0, 32.0)).clicked() {
+                                action = Some(SrvAction::Join(i));
+                            }
+                        });
+                    });
+                });
+        }
+        ui.add_space(6.0);
+        card(ui, |ui| {
+            let title = match &self.form.editing {
+                Some(e) => format!("Modifier « {} »", e.name),
+                None => "Ajouter un serveur".into(),
+            };
+            ui.label(RichText::new(title).font(theme::heading(17.0)));
+            egui::Grid::new("server-form").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
+                ui.label(RichText::new("Nom").color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.form.name)
+                        .hint_text("Serveur Ferrocube")
+                        .desired_width(320.0)
+                        .margin(Margin::symmetric(8, 6)),
+                );
+                ui.end_row();
+                ui.label(RichText::new("Adresse").color(MUTED));
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut self.form.address)
+                        .hint_text(format!("hôte ou hôte:port (défaut {})", config::DEFAULT_PORT))
+                        .desired_width(320.0)
+                        .margin(Margin::symmetric(8, 6)),
+                );
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    action = Some(SrvAction::Save);
+                }
+                ui.end_row();
+            });
+            ui.horizontal(|ui| {
+                let label = if self.form.editing.is_some() { "Enregistrer" } else { "Ajouter" };
+                if ui.add(egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                    action = Some(SrvAction::Save);
+                }
+                if (self.form.editing.is_some() || !self.form.name.is_empty() || !self.form.address.is_empty())
+                    && ui.button("Annuler").clicked()
+                {
+                    action = Some(SrvAction::Cancel);
+                }
+            });
+            show_msg(ui, &self.srv_msg);
+        });
+
+        let ctx = ui.ctx().clone();
+        match action {
+            Some(SrvAction::Join(i)) => {
+                if let Some(s) = self.servers.get(i) {
+                    let a = s.address.clone();
+                    self.home_server = i;
+                    self.launch(&ctx, Some(a));
+                    if self.running.is_some() {
+                        self.page = Page::Log;
+                    } else if let Some(e) = &self.launch_error {
+                        self.srv_msg = Msg::err(e.clone());
+                    }
+                }
+            }
+            Some(SrvAction::Edit(i)) => {
+                if let Some(s) = self.servers.get(i) {
+                    self.form = ServerForm { name: s.name.clone(), address: s.address.clone(), editing: Some(s.clone()) };
+                    self.srv_msg = None;
+                }
+            }
+            Some(SrvAction::Delete(i)) => {
+                if self.confirm_delete != Some(i) {
+                    self.confirm_delete = Some(i);
+                } else if let Some(target) = self.servers.get(i).cloned() {
+                    let path = self.servers_path();
+                    let mut list = config::load_servers(&path);
+                    self.srv_msg = match list.iter().position(|e| *e == target) {
+                        Some(pos) => {
+                            list.remove(pos);
+                            match config::save_servers(&path, &list) {
+                                Ok(()) => Msg::ok(format!("« {} » supprimé.", target.name)),
+                                Err(e) => Msg::err(format!("Écriture de servers.json impossible : {e}")),
+                            }
+                        }
+                        None => Msg::err("Ce serveur a déjà été modifié ailleurs : liste relue."),
+                    };
+                    self.reload_servers(&ctx);
+                }
+            }
+            Some(SrvAction::Save) => match config::validate_server(&self.form.name, &self.form.address) {
+                Err(e) => self.srv_msg = Msg::err(e),
+                Ok(entry) => {
+                    let path = self.servers_path();
+                    let mut list = config::load_servers(&path);
+                    let done = match &self.form.editing {
+                        Some(orig) => match list.iter().position(|e| e == orig) {
+                            Some(pos) => {
+                                list[pos] = entry.clone();
+                                true
+                            }
+                            None => false,
+                        },
+                        None => {
+                            list.push(entry.clone());
+                            true
+                        }
+                    };
+                    self.srv_msg = if !done {
+                        Msg::err("Ce serveur a été modifié ailleurs : liste relue, recommencez.")
+                    } else {
+                        match config::save_servers(&path, &list) {
+                            Ok(()) => {
+                                self.form = ServerForm::default();
+                                Msg::ok(format!("« {} » enregistré.", entry.name))
+                            }
+                            Err(e) => Msg::err(format!("Écriture de servers.json impossible : {e}")),
+                        }
+                    };
+                    self.reload_servers(&ctx);
+                }
+            },
+            Some(SrvAction::Cancel) => {
+                self.form = ServerForm::default();
+                self.srv_msg = None;
+            }
+            Some(SrvAction::Refresh) => {
+                self.reload_servers(&ctx);
+                self.srv_msg = None;
+            }
+            None => {}
+        }
+    }
+
+    fn page_skin(&mut self, ui: &mut Ui) {
+        ui.heading("Skin");
+        ui.label(RichText::new("Votre apparence en jeu. Elle est envoyée aux serveurs quand vous vous connectez.").color(MUTED));
+        ui.add_space(4.0);
+        let ctx = ui.ctx().clone();
+        card(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                let k = pixel_scale(ui, 9.0);
+                Frame::new()
+                    .fill(FIELD)
+                    .stroke(Stroke::new(1.0_f32, BORDER))
+                    .corner_radius(8)
+                    .inner_margin(Margin::symmetric(36, 20))
+                    .show(ui, |ui| {
+                        ui.add(egui::Image::new((self.tex.front.id(), Vec2::new(16.0 * k, 32.0 * k))));
+                    });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    let skin_path = self.game_dir().join("skin.png");
+                    if self.skin_custom {
+                        ui.label(RichText::new("Skin personnalisée").font(theme::heading(19.0)));
+                        ui.label(RichText::new(skin_path.display().to_string()).small().color(FAINT));
+                    } else {
+                        ui.label(RichText::new("Skin par défaut du jeu").font(theme::heading(19.0)));
+                        ui.label(RichText::new("Aucune skin.png dans le dossier du jeu.").small().color(FAINT));
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let k2 = pixel_scale(ui, 2.0);
+                        Frame::new().fill(FIELD).corner_radius(4).inner_margin(Margin::same(6)).show(ui, |ui| {
+                            ui.add(egui::Image::new((self.tex.raw.id(), Vec2::splat(64.0 * k2))));
+                        });
+                        ui.label(RichText::new("Texture 64x64").small().color(FAINT));
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Button::new(RichText::new("Choisir une image PNG…").color(Color32::WHITE)).fill(ACCENT)).clicked()
+                        {
+                            self.pick_skin(&ctx);
+                        }
+                        if ui.add_enabled(self.skin_custom, egui::Button::new("Revenir à la skin par défaut")).clicked() {
+                            let dir = self.game_dir();
+                            self.skin_msg = match config::backup_skin(&dir).and_then(|_| std::fs::remove_file(dir.join("skin.png"))) {
+                                Ok(()) => Msg::ok("Skin par défaut rétablie (l'ancienne est gardée dans skin-precedente.png)."),
+                                Err(e) => Msg::err(format!("Impossible de retirer skin.png : {e}")),
+                            };
+                            self.reload_skin(&ctx);
+                        }
+                    });
+                    show_msg(ui, &self.skin_msg);
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Format accepté").font(theme::heading(15.0)).color(MUTED));
+                    for line in [
+                        "Image PNG de 64x64 pixels exactement (format à deux calques).",
+                        "32 Kio au plus : c'est la limite acceptée par les serveurs.",
+                        "Copiée en skin.png dans le dossier du jeu ; l'ancienne est conservée.",
+                        "Prise en compte au prochain lancement du jeu.",
+                    ] {
+                        ui.label(RichText::new(format!("·  {line}")).color(MUTED));
+                    }
+                });
+            });
+        });
+    }
+
+    fn pick_skin(&mut self, ctx: &egui::Context) {
+        let Some(p) = rfd::FileDialog::new().set_title("Choisir une skin (PNG 64x64)").add_filter("Image PNG", &["png"]).pick_file() else {
+            return;
+        };
+        let too_big = std::fs::metadata(&p).map(|m| m.len() > 1 << 20).unwrap_or(false);
+        let res = if too_big {
+            Err(config::SkinError::TooLarge(1 << 20).to_string())
+        } else {
+            std::fs::read(&p)
+                .map_err(|e| format!("Lecture de {} impossible : {e}", p.display()))
+                .and_then(|b| config::install_skin(&self.game_dir(), &b))
+        };
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.skin_msg = match res {
+            Ok(()) => Msg::ok(format!("Skin « {name} » installée.")),
+            Err(e) => Msg::err(format!("« {name} » refusée : {e}")),
+        };
+        self.reload_skin(ctx);
+    }
+
+    fn page_options(&mut self, ui: &mut Ui) {
+        ui.heading("Options");
+        ui.add_space(4.0);
+        let ctx = ui.ctx().clone();
+        card(ui, |ui| {
+            ui.label(RichText::new("Dossier du jeu").font(theme::heading(17.0)));
+            ui.label(RichText::new(self.game_dir().display().to_string()).monospace().color(TEXT));
+            ui.label(
+                RichText::new(format!(
+                    "Mondes, options.json, servers.json et skin.png. Par défaut : {}",
+                    config::default_game_dir().display()
+                ))
+                .small()
+                .color(MUTED),
+            );
+            if self.cli_game_dir.is_some() {
+                ui.label(RichText::new("Imposé par --game-dir pour cette session.").small().color(WARN));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Parcourir…").clicked() {
+                    if let Some(d) =
+                        rfd::FileDialog::new().set_title("Dossier du jeu Ferrocube").set_directory(self.game_dir()).pick_folder()
+                    {
+                        self.set_game_dir(&ctx, Some(d));
+                    }
+                }
+                if ui.button("Ouvrir le dossier").clicked() {
+                    let dir = self.game_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    if let Err(e) = open_folder(&dir) {
+                        self.options_msg = Msg::err(format!("Ouverture du dossier impossible : {e}"));
+                    }
+                }
+                if ui.add_enabled(self.cfg.game_dir.is_some(), egui::Button::new("Par défaut")).clicked() {
+                    self.set_game_dir(&ctx, None);
+                }
+            });
+        });
+        card(ui, |ui| {
+            ui.label(RichText::new("Exécutable du jeu").font(theme::heading(17.0)));
+            match &self.exe {
+                Some(p) => {
+                    ui.label(RichText::new(p.display().to_string()).monospace().color(TEXT));
+                }
+                None => {
+                    ui.label(RichText::new(format!("{} introuvable.", game::EXE_NAME)).color(ERR));
+                }
+            }
+            let mode = if self.cfg.game_exe.is_some() {
+                "Choisi manuellement."
+            } else {
+                "Détection automatique : à côté du launcher, puis target/release et target/debug."
+            };
+            ui.label(RichText::new(mode).small().color(MUTED));
+            ui.horizontal(|ui| {
+                if ui.button("Parcourir…").clicked() {
+                    self.pick_exe();
+                }
+                if ui.add_enabled(self.cfg.game_exe.is_some(), egui::Button::new("Détection automatique")).clicked() {
+                    self.cfg.game_exe = None;
+                    self.save_cfg();
+                    self.exe = game::detect(None);
+                }
+                if ui.button("Rechercher à nouveau").clicked() {
+                    self.exe = game::detect(self.cfg.game_exe.as_deref());
+                }
+            });
+            egui::CollapsingHeader::new(RichText::new("Emplacements examinés").color(MUTED)).show(ui, |ui| {
+                for p in game::candidates() {
+                    let found = p.is_file();
+                    ui.horizontal(|ui| {
+                        dot(ui, if found { OK } else { FAINT });
+                        ui.label(RichText::new(p.display().to_string()).small().monospace().color(if found { TEXT } else { FAINT }));
+                    });
+                }
+            });
+        });
+        card(ui, |ui| {
+            ui.label(RichText::new("Lancement").font(theme::heading(17.0)));
+            ui.label(RichText::new("Arguments supplémentaires").color(MUTED));
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.cfg.extra_args)
+                    .hint_text("ex. --width 1280 --height 720")
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace)
+                    .margin(Margin::symmetric(8, 6)),
+            );
+            if r.lost_focus() || (r.changed() && !r.has_focus()) {
+                self.save_cfg();
+            }
+            if let Some(exe) = &self.exe {
+                let spec = LaunchSpec {
+                    exe: exe.clone(),
+                    game_dir: self.game_dir(),
+                    username: self.cfg.username.clone(),
+                    connect: None,
+                    extra: game::split_args(&self.cfg.extra_args),
+                };
+                ui.label(RichText::new("Commande lancée en solo :").small().color(MUTED));
+                Frame::new().fill(FIELD).corner_radius(6).inner_margin(Margin::same(8)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(spec.display()).small().monospace().color(TEXT));
+                });
+            }
+            if ui.checkbox(&mut self.cfg.minimize_on_launch, "Réduire le launcher pendant la partie").changed() {
+                self.save_cfg();
+            }
+            ui.label(RichText::new("Le jeu est natif (Rust) : aucun réglage de mémoire Java n'est nécessaire.").small().color(FAINT));
+        });
+        show_msg(ui, &self.options_msg);
+        ui.label(RichText::new(format!("Réglages du launcher : {}", self.cfg_path.display())).small().color(FAINT));
+    }
+
+    fn page_log(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Journal");
+            ui.add_space(8.0);
+            if let Some(r) = &self.running {
+                dot(ui, OK);
+                ui.label(RichText::new(format!("{} — en cours depuis {}", r.label, fmt_dur(r.started.elapsed()))).color(MUTED));
+            } else if let Some(m) = &self.last_exit {
+                ui.label(RichText::new(&m.text).color(if m.ok { MUTED } else { ERR }));
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.running.is_some() && ui.add(danger_button("Forcer l'arrêt")).clicked() {
+                    self.kill();
+                }
+                if ui.add_enabled(!self.log.is_empty(), egui::Button::new("Effacer")).clicked() {
+                    self.log.clear();
+                }
+                if ui.add_enabled(!self.log.is_empty(), egui::Button::new("Copier")).clicked() {
+                    let all = self.log.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+                    ui.ctx().copy_text(all);
+                }
+            });
+        });
+        ui.label(RichText::new("Sortie standard et erreurs du jeu lancé depuis le launcher.").color(MUTED));
+        Frame::new().fill(FIELD).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(8).inner_margin(Margin::same(12)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_height(ui.available_height());
+            if self.log.is_empty() {
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        RichText::new("Aucune sortie pour l'instant.\nLancez une partie : ce que le jeu écrit s'affichera ici.")
+                            .color(FAINT),
+                    );
+                });
+                return;
+            }
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let row = ui.text_style_height(&egui::TextStyle::Monospace);
+            egui::ScrollArea::both().stick_to_bottom(true).auto_shrink(false).show_rows(ui, row, self.log.len(), |ui, range| {
+                for l in self.log.range(range) {
+                    let c = if l.text.starts_with('»') {
+                        theme::ACCENT_HI
+                    } else if l.text.contains("ERROR") || l.text.contains("panicked") {
+                        ERR
+                    } else if l.text.contains("WARN") {
+                        WARN
+                    } else if l.stderr {
+                        MUTED
+                    } else {
+                        TEXT
+                    };
+                    ui.add(egui::Label::new(RichText::new(&l.text).monospace().color(c)).extend());
+                }
+            });
+        });
+    }
+}
+
+impl eframe::App for Launcher {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll(ctx);
+        self.automation(ctx);
+        self.close_guard(ctx);
+        egui::SidePanel::left("nav")
+            .exact_width(236.0)
+            .resizable(false)
+            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(14, 18)))
+            .show(ctx, |ui| self.sidebar(ui));
+        egui::CentralPanel::default().frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(30, 22))).show(ctx, |ui| {
+            if self.page == Page::Log {
+                self.page_log(ui);
+                return;
+            }
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(860.0));
+                match self.page {
+                    Page::Play => self.page_play(ui),
+                    Page::Servers => self.page_servers(ui),
+                    Page::Skin => self.page_skin(ui),
+                    Page::Options => self.page_options(ui),
+                    Page::Log => {}
+                }
+            });
+        });
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        theme::BG.to_normalized_gamma_f32()
+    }
+}
+
+// ----- Petits composants -----
+
+/// Échelle proche de `want` qui tombe sur un nombre entier de pixels physiques (pixel art net).
+fn pixel_scale(ui: &Ui, want: f32) -> f32 {
+    let ppp = ui.ctx().pixels_per_point();
+    (want * ppp).round().max(1.0) / ppp
+}
+
+fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    Frame::new()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0_f32, BORDER))
+        .corner_radius(10)
+        .inner_margin(Margin::same(18))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+fn banner(ui: &mut Ui, color: Color32, add: impl FnOnce(&mut Ui)) {
+    Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, color)).corner_radius(8).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    });
+}
+
+fn show_msg(ui: &mut Ui, m: &Option<Msg>) {
+    if let Some(m) = m {
+        ui.label(RichText::new(&m.text).color(if m.ok { OK } else { ERR }));
+    }
+}
+
+fn primary_button(ui: &mut Ui, text: &str, enabled: bool, size: Vec2) -> egui::Response {
+    let b = egui::Button::new(RichText::new(text).font(theme::heading(if size.y > 40.0 { 18.0 } else { 15.0 })).color(Color32::WHITE))
+        .fill(if enabled { ACCENT } else { hex(0x3A3F47) })
+        .stroke(Stroke::NONE)
+        .min_size(size)
+        .corner_radius(8);
+    ui.add_enabled(enabled, b).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn danger_button(text: &str) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).color(Color32::WHITE)).fill(hex(0x9C3426))
+}
+
+fn dot(ui: &mut Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4.0, color);
+}
+
+fn reach_badge(ui: &mut Ui, r: Option<&Reach>) {
+    let (c, t) = match r {
+        Some(Reach::Up(d)) => (OK, format!("Joignable · {} ms", d.as_millis())),
+        Some(Reach::Down(why)) => (ERR, format!("Hors ligne ({why})")),
+        _ => (FAINT, "Test…".to_string()),
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        dot(ui, c);
+        ui.label(RichText::new(t).small().color(MUTED));
+    });
+}
+
+fn nav_item(ui: &mut Ui, label: &str, active: bool, badge: Option<Color32>) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
+    let p = ui.painter();
+    let fill = if active {
+        CARD_HI
+    } else if resp.hovered() {
+        CARD
+    } else {
+        Color32::TRANSPARENT
+    };
+    p.rect_filled(rect, CornerRadius::same(7), fill);
+    if active {
+        p.rect_filled(egui::Rect::from_min_size(rect.min + Vec2::new(0.0, 9.0), Vec2::new(3.0, 22.0)), CornerRadius::same(2), ACCENT);
+    }
+    let font = if active { theme::heading(15.5) } else { FontId::new(15.5, FontFamily::Proportional) };
+    p.text(rect.left_center() + Vec2::new(18.0, 0.0), Align2::LEFT_CENTER, label, font, if active { TEXT } else { MUTED });
+    if let Some(c) = badge {
+        p.circle_filled(rect.right_center() - Vec2::new(16.0, 0.0), 4.0, c);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn fmt_dur(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}h{:02}", s / 3600, (s % 3600) / 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+fn open_folder(dir: &Path) -> std::io::Result<()> {
+    let prog = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(prog).arg(dir).spawn().map(|_| ())
+}
