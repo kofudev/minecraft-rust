@@ -24,8 +24,7 @@ pub fn attack(level: &mut Level, p: &mut PlayerState, id: EntityId) {
     let held = p.inv.held().clone();
     let (base, _) = items::attack_stats(&held);
     // Force (+3 par niveau) et faiblesse (-4 par niveau) : modificateurs additifs de dégâts d'attaque.
-    let base = (base
-        + p.effect_amp("strength").map(|a| 3.0 * (a as f32 + 1.0)).unwrap_or(0.0)
+    let base = (base + p.effect_amp("strength").map(|a| 3.0 * (a as f32 + 1.0)).unwrap_or(0.0)
         - p.effect_amp("weakness").map(|a| 4.0 * (a as f32 + 1.0)).unwrap_or(0.0))
     .max(0.0);
     let crit = strength > 0.9 && p.body.fall_distance > 0.0 && !p.body.on_ground && !p.body.in_water && !p.body.sprinting;

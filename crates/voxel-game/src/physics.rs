@@ -90,6 +90,8 @@ pub struct PlayerBody {
     pub stuck_speed: DVec3,
     /// Atterrissage du dernier tick (rempli par `tick_player`).
     pub landed: Option<Landed>,
+    /// Bonus de saut de l'effet « Saut amélioré » (0.1 × (niveau + 1)), posé par l'appelant.
+    pub jump_boost: f32,
 }
 
 impl PlayerBody {
@@ -120,6 +122,7 @@ impl PlayerBody {
             using_item: false,
             stuck_speed: DVec3::ZERO,
             landed: None,
+            jump_boost: 0.0,
         }
     }
     pub fn height(&self) -> f64 {
@@ -854,7 +857,8 @@ pub fn tick_player<W: BlockGetter + ?Sized>(world: &W, body: &mut PlayerBody, in
 
 /// `LivingEntity.jump`.
 fn jump<W: BlockGetter + ?Sized>(world: &W, body: &mut PlayerBody) {
-    let f = JUMP_POWER * jump_factor(world, body.pos);
+    // `getJumpUpwardsMotion` + `getJumpBoostModifier` (0.1 × (niveau + 1)).
+    let f = JUMP_POWER * jump_factor(world, body.pos) + body.jump_boost as f64;
     body.vel.y = f;
     if body.sprinting {
         let rad = body.yaw * (std::f32::consts::PI / 180.0);

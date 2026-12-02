@@ -349,7 +349,13 @@ pub fn animate(m: &mut EntityModel, type_name: &str, a: &Anim) {
             if t == "sheep" && a.eat_ticks > 0.0 {
                 // SheepModel.setLivingAnimations : tête baissée vers l'herbe, mâchonnement.
                 let (k, pt) = (a.eat_ticks, 0.0);
-                let down = if (4.0..=36.0).contains(&k) { 1.0 } else if k < 4.0 { k / 4.0 } else { -(k - 40.0 - pt) / 4.0 };
+                let down = if (4.0..=36.0).contains(&k) {
+                    1.0
+                } else if k < 4.0 {
+                    k / 4.0
+                } else {
+                    -(k - 40.0 - pt) / 4.0
+                };
                 let ang = if k > 4.0 && k <= 36.0 { PI / 5.0 + 0.219_911_5 * ((k - 4.0) / 32.0 * 28.7).sin() } else { PI / 5.0 };
                 set(m, "head", |p| {
                     p.pivot.y = 6.0 + down * 9.0;

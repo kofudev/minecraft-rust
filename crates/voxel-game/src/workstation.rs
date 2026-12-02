@@ -57,7 +57,14 @@ impl PlayerState {
     }
 
     /// Après un clic valide : recalcul du résultat d'enclume, facturation, usure du bloc.
-    pub fn after_workstation_click(&mut self, level: &mut Level, w: &OpenWindow, ext: &mut [ItemStack], pre: Option<AnvilResult>, taken: bool) {
+    pub fn after_workstation_click(
+        &mut self,
+        level: &mut Level,
+        w: &OpenWindow,
+        ext: &mut [ItemStack],
+        pre: Option<AnvilResult>,
+        taken: bool,
+    ) {
         if w.ty != WindowType::Anvil {
             return;
         }

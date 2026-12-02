@@ -79,7 +79,7 @@ pub fn drag_preview(button: u8, carried: &ItemStack, targets: &[(usize, ItemStac
 
 impl ContainerScreen {
     pub fn new(window: u8, kind: WindowKind) -> Option<Self> {
-        let layout = layout(kind)?;
+        let layout = layout(kind).or_else(|| super::workstations::layout(kind))?;
         Some(ContainerScreen {
             window,
             kind,
@@ -163,6 +163,10 @@ impl Screen for ContainerScreen {
         if self.kind == WindowKind::PlayerInventory && self.window == 0 {
             draw_player_preview(ui, ox, oy, &s.inventory);
         }
+        super::workstations::render_background(self.kind, ui, s, self.window, tex, ox, oy);
+        if self.kind == WindowKind::PlayerInventory {
+            super::workstations::render_effects(ui, s, ox, oy);
+        }
         let props = s.window.as_ref().filter(|w| w.id == self.window).map(|w| w.props).unwrap_or([0; 16]);
         if matches!(self.kind, WindowKind::Furnace | WindowKind::BlastFurnace | WindowKind::Smoker) {
             // Flamme (getFuelProgress) et flèche (getCookProgress), `AbstractFurnaceScreen`.
@@ -175,7 +179,13 @@ impl Screen for ContainerScreen {
             ui.d.blit(tex, ox + 79, oy + 34, 176, 14, cook + 1, 16);
         }
         // Titres (couleur 0x404040, sans ombre).
-        let title = if self.window == 0 { "Artisanat".to_string() } else { s.window.as_ref().map(|w| w.title.clone()).unwrap_or_default() };
+        let title = if self.window == 0 {
+            "Artisanat".to_string()
+        } else if let Some(t) = super::workstations::title(self.kind) {
+            t.to_string()
+        } else {
+            s.window.as_ref().map(|w| w.title.clone()).unwrap_or_default()
+        };
         let (tx, ty) = match self.layout.title {
             Some(p) => p,
             None => ((self.layout.w - ui.width(&title)) / 2, self.layout.title_y),
@@ -246,9 +256,11 @@ impl Screen for ContainerScreen {
             crate::gui::item::draw_item_overlay(ui.d, ui.assets, &c, mx - 8, my - 8, txt.as_deref());
         } else if let Some(i) = self.hovered {
             if let Some(st) = slots.get(i).filter(|st| !st.is_empty()) {
-                let lines = tooltip_lines(st);
+                let lines = super::workstations::stack_tooltip(st).unwrap_or_else(|| tooltip_lines(st));
                 ui.tooltip(&lines, mx, my);
             }
+        } else if let Some(lines) = super::workstations::offer_tooltip(self.kind, s, self.window, ox, oy, (mx, my)) {
+            ui.tooltip(&lines, mx, my);
         }
     }
     fn mouse_down(&mut self, cx: &mut Cx, x: i32, y: i32, button: u8) -> Action {
@@ -256,6 +268,10 @@ impl Screen for ContainerScreen {
         let shift = cx.shift;
         let now = cx.ticks;
         let Some(s) = cx.session.as_deref_mut() else { return Action::None };
+        if button == 0 && super::workstations::mouse_down(self.kind, s, self.window, self.origin.0, self.origin.1, x, y) {
+            self.skip_release = true;
+            return Action::None;
+        }
         self.double =
             slot.is_some() && self.last_click.1 == slot && self.last_click.2 == button && now.saturating_sub(self.last_click.0) <= 5;
         self.last_click = (now, slot, button);

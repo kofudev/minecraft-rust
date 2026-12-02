@@ -215,7 +215,10 @@ fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<Pen
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-    let hello = match read_frame_limited::<C2S, _>(&mut DeadlineReader { stream: &mut stream, deadline: Instant::now() + HELLO_TIMEOUT }, MAX_C2S_FRAME_SIZE) {
+    let hello = match read_frame_limited::<C2S, _>(
+        &mut DeadlineReader { stream: &mut stream, deadline: Instant::now() + HELLO_TIMEOUT },
+        MAX_C2S_FRAME_SIZE,
+    ) {
         Ok(m) => m,
         Err(FrameError::TooLarge(n)) => return refuse(&mut stream, &format!("Trame trop grande ({n} octets)")),
         Err(e) => return refuse(&mut stream, &format!("Handshake invalide : {e}")),

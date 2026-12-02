@@ -96,6 +96,8 @@ pub struct RenderView {
     /// Ne pas dessiner le joueur local (id) en première personne.
     pub local_entity: Option<u32>,
     pub hide_hand: bool,
+    /// Facteur de vision nocturne (0..1) pour la lightmap.
+    pub night_vision: f32,
     pub settings: RenderSettings,
 }
 
@@ -118,6 +120,7 @@ impl Default for RenderView {
             third_person: 0,
             local_entity: None,
             hide_hand: true,
+            night_vision: 0.0,
             settings: RenderSettings::default(),
         }
     }
@@ -569,7 +572,7 @@ impl WorldRenderer {
         gfx.queue.write_buffer(&self.g.globals_buffer, 0, bytemuck::bytes_of(&globals));
         // Lightmap (LightTexture) recalculée à chaque frame : jour/nuit sans remaillage.
         let sun = env::sun_brightness(env::celestial_angle(world.day_time, 1.0, dim), world.rain, world.thunder);
-        let lm = env::lightmap(dim, sun, self.torch_flicker, s.brightness, 0.0);
+        let lm = env::lightmap(dim, sun, self.torch_flicker, s.brightness, view.night_vision);
         gfx.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.lightmap,

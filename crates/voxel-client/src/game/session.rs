@@ -40,13 +40,29 @@ pub enum SessionEvent {
     CloseWindow(u8),
     Death(String),
     Disconnected(String),
-    Sound { name: String, pos: DVec3, volume: f32, pitch: f32, category: SoundCategory },
-    Particles { kind: ParticleKind, pos: DVec3, spread: glam::Vec3, speed: f32, count: u16 },
+    Sound {
+        name: String,
+        pos: DVec3,
+        volume: f32,
+        pitch: f32,
+        category: SoundCategory,
+    },
+    Particles {
+        kind: ParticleKind,
+        pos: DVec3,
+        spread: glam::Vec3,
+        speed: f32,
+        count: u16,
+    },
     SignEditor(BlockPos),
     Respawned,
     Explosion(DVec3, f32),
     /// Particules de frappe pendant le minage local (`ParticleManager.addBlockHitEffects` vanilla).
-    BlockHit { pos: BlockPos, face: voxel_core::Direction, state: voxel_core::BlockStateId },
+    BlockHit {
+        pos: BlockPos,
+        face: voxel_core::Direction,
+        state: voxel_core::BlockStateId,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -170,8 +186,18 @@ impl Session {
         matches!(self.game_mode, GameMode::Survival | GameMode::Adventure)
     }
     pub fn effect(&self, name: &str) -> Option<u8> {
-        let id = voxel_core::registry().effects.iter().find(|e| e.name == name)?.id;
+        // Les noms du registry sont en CamelCase (« NightVision ») : comparaison normalisée.
+        let id = voxel_game::potion::effect_id(name)?;
         self.effects.get(&id).map(|e| e.0)
+    }
+    /// `GameRenderer.getNightVisionBrightness` : 1 (puis clignotement sous 10 s) avec la vision nocturne.
+    pub fn night_vision_factor(&self, partial: f32) -> f32 {
+        let Some(id) = voxel_game::potion::effect_id("night_vision") else { return 0.0 };
+        match self.effects.get(&id) {
+            Some(&(_, d)) if d > 200 => 1.0,
+            Some(&(_, d)) if d > 0 => 0.7 + ((d as f32 - partial) * std::f32::consts::PI * 0.2).sin() * 0.3,
+            _ => 0.0,
+        }
     }
 
     pub fn add_chat(&mut self, text: String) {

@@ -458,7 +458,11 @@ fn enchanting_table() -> RgbaImage {
     slot(&mut img, 34, 46); // lapis (35,47)
     player_inventory(&mut img, 84, 142);
     // Boutons d'offre.
-    for (y, body, edge, light) in [(166, rgb(0x8C8A86), rgb(0x3A3838), rgb(0xC4C2BE)), (185, rgb(0x6A6866), rgb(0x2A2828), rgb(0x8C8A86)), (204, rgb(0x9A94B8), rgb(0x3A3358), rgb(0xD8D2F0))] {
+    for (y, body, edge, light) in [
+        (166, rgb(0x8C8A86), rgb(0x3A3838), rgb(0xC4C2BE)),
+        (185, rgb(0x6A6866), rgb(0x2A2828), rgb(0x8C8A86)),
+        (204, rgb(0x9A94B8), rgb(0x3A3358), rgb(0xD8D2F0)),
+    ] {
         img.rect(0, y, 108, 19, body);
         img.frame(0, y, 108, 19, edge);
         img.hline(1, y + 1, 106, light);
@@ -489,7 +493,7 @@ fn anvil() -> RgbaImage {
     slot(&mut img, 26, 46); // gauche (27,47)
     slot(&mut img, 75, 46); // droite (76,47)
     sized_slot(&mut img, 129, 42, 26); // résultat (134,47)
-    // Champ de nom.
+                                       // Champ de nom.
     img.rect(59, 20, 110, 16, rgb(0x141416));
     img.rect(60, 21, 108, 14, rgb(0x3A3838));
     // Flèche / symbole « + » entre les slots.
@@ -521,7 +525,7 @@ fn brewing_stand() -> RgbaImage {
     slot(&mut img, 101, 50); // bouteille 3 (102,51)
     slot(&mut img, 78, 16); // ingrédient (79,17)
     slot(&mut img, 16, 16); // carburant (17,17)
-    // Bâti : tube de bulles, rail du carburant, flèche vide.
+                            // Bâti : tube de bulles, rail du carburant, flèche vide.
     img.rect(60, 44, 18, 4, rgb(0x3A3838));
     img.frame(60, 44, 18, 4, OUT);
     img.rect(63, 14, 12, 29, rgb(0x6A6866));

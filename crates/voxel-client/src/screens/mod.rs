@@ -5,6 +5,7 @@ pub mod ingame;
 pub mod multiplayer;
 pub mod options;
 pub mod title;
+pub mod workstations;
 pub mod worlds;
 
 use crate::audio::Audio;

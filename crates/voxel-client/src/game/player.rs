@@ -324,6 +324,9 @@ impl Session {
     /// Tick du joueur local (20 Hz) : entrées -> physique -> réseau -> actions.
     pub fn tick_local(&mut self, c: &Controls, paused: bool) {
         let status_bars = self.has_status_bars();
+        let fx = |name: &str| voxel_game::potion::effect_id(name).and_then(|id| self.effects.get(&id)).map(|e| e.0);
+        let jump_boost = fx("jump_boost").map(|a| 0.1 * (a as f32 + 1.0)).unwrap_or(0.0);
+        let breathing = fx("water_breathing").is_some() || fx("conduit_power").is_some();
         let p = &mut self.player;
         p.prev_pos = p.body.pos;
         p.prev_camera_y = p.camera_y;
@@ -384,6 +387,7 @@ impl Session {
         p.body.yaw = p.yaw;
         p.body.pitch = p.pitch;
         p.body.using_item = c.use_item && using_item_kind(&self.inventory[36 + self.selected as usize % 9], self.food, self.game_mode);
+        p.body.jump_boost = jump_boost;
         let world = &self.world;
         physics::tick_player(world, &mut p.body, &input, &mut p.abilities);
         if !p.body.sprinting {
@@ -401,10 +405,6 @@ impl Session {
         let (w, l) = eye_fluid(world, eye);
         p.eye_in_water = w;
         p.eye_in_lava = l;
-        let breathing = self
-            .effects
-            .keys()
-            .any(|id| registry().effects.iter().any(|e| e.id == *id && (e.name == "water_breathing" || e.name == "conduit_power")));
         if w && !breathing && status_bars {
             p.air = (p.air - 1).max(-20);
         } else {

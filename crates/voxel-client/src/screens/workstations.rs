@@ -123,8 +123,8 @@ fn draw_glyph(ui: &mut Ui, code: u32, x: i32, y: i32, color: u32) {
         for i in 0..=steps {
             let px = x0 + (x1 - x0) * i / steps;
             let py = y0 + (y1 - y0) * i / steps;
-            // La grille 3x4 est étirée à 5x7 pixels.
-            ui.fill(x + px * 2, y + py * 2 + (py > 0) as i32 - (py == 3) as i32 * 0, x + px * 2 + 1, y + py * 2 + 2, color);
+            // La grille 3x4 est étirée à 5x7 pixels (1 px sur 2).
+            ui.fill(x + px * 2, y + py * 2, x + px * 2 + 1, y + py * 2 + 1, color);
         }
     }
 }
@@ -269,7 +269,8 @@ pub fn offer_tooltip(kind: WindowKind, s: &Session, window: u8, ox: i32, oy: i32
         let (id, lvl) = (p[4 + l] as i32, p[7 + l] as i32);
         if id >= 0 && lvl > 0 {
             if let Some(d) = registry().enchantment(id as u16) {
-                let name = if d.max_level <= 1 && lvl <= 1 { d.display_name.clone() } else { format!("{} {}", d.display_name, roman(lvl as u32)) };
+                let name =
+                    if d.max_level <= 1 && lvl <= 1 { d.display_name.clone() } else { format!("{} {}", d.display_name, roman(lvl as u32)) };
                 lines.push(format!("§f{name} . . . ?"));
             }
         }

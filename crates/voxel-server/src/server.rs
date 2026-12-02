@@ -662,7 +662,8 @@ impl Server {
             // `ServerWorld.tick` 1.16.5 : un minuteur nul est d'abord initialisé (sans changer la météo) ;
             // la météo ne bascule qu'à l'expiration d'un minuteur en cours. Un monde neuf commence donc au sec.
             if self.meta.rain_time <= 0 {
-                self.meta.rain_time = if self.meta.raining { 12000 + rng_val.rem_euclid(12000) } else { 12000 + rng_val.rem_euclid(168000) };
+                self.meta.rain_time =
+                    if self.meta.raining { 12000 + rng_val.rem_euclid(12000) } else { 12000 + rng_val.rem_euclid(168000) };
             } else {
                 self.meta.rain_time -= 1;
                 if self.meta.rain_time <= 0 {

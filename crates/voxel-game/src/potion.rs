@@ -25,10 +25,38 @@ pub fn effect_id(name: &str) -> Option<u16> {
 pub fn effect_name(id: u16) -> &'static str {
     // Noms snake_case des effets vanilla 1.16.5 par id (palette du protocole).
     const N: [&str; 32] = [
-        "speed", "slowness", "haste", "mining_fatigue", "strength", "instant_health", "instant_damage", "jump_boost", "nausea",
-        "regeneration", "resistance", "fire_resistance", "water_breathing", "invisibility", "blindness", "night_vision", "hunger",
-        "weakness", "poison", "wither", "health_boost", "absorption", "saturation", "glowing", "levitation", "luck", "unluck",
-        "slow_falling", "conduit_power", "dolphins_grace", "bad_omen", "hero_of_the_village",
+        "speed",
+        "slowness",
+        "haste",
+        "mining_fatigue",
+        "strength",
+        "instant_health",
+        "instant_damage",
+        "jump_boost",
+        "nausea",
+        "regeneration",
+        "resistance",
+        "fire_resistance",
+        "water_breathing",
+        "invisibility",
+        "blindness",
+        "night_vision",
+        "hunger",
+        "weakness",
+        "poison",
+        "wither",
+        "health_boost",
+        "absorption",
+        "saturation",
+        "glowing",
+        "levitation",
+        "luck",
+        "unluck",
+        "slow_falling",
+        "conduit_power",
+        "dolphins_grace",
+        "bad_omen",
+        "hero_of_the_village",
     ];
     // Les ids du registry minecraft-data sont 1-based pour ces effets.
     N.get((id as usize).wrapping_sub(1)).copied().unwrap_or("")
@@ -44,7 +72,15 @@ pub fn potion_effects(potion: &str) -> Vec<(&'static str, i32, u8)> {
             None => (p, false, false),
         },
     };
-    let t = |normal: i32, lng: i32, str_: i32| if long { lng } else if strong { str_ } else { normal };
+    let t = |normal: i32, lng: i32, str_: i32| {
+        if long {
+            lng
+        } else if strong {
+            str_
+        } else {
+            normal
+        }
+    };
     let a = strong as u8;
     match base {
         "night_vision" => vec![("night_vision", t(3600, 9600, 0), 0)],
@@ -148,9 +184,10 @@ mod tests {
 
     #[test]
     fn effect_names_resolve_and_match_ids() {
-        for (i, n) in ["speed", "slowness", "strength", "instant_health", "jump_boost", "regeneration", "night_vision", "poison", "slow_falling"]
-            .iter()
-            .enumerate()
+        for (i, n) in
+            ["speed", "slowness", "strength", "instant_health", "jump_boost", "regeneration", "night_vision", "poison", "slow_falling"]
+                .iter()
+                .enumerate()
         {
             let id = effect_id(n).unwrap_or_else(|| panic!("{n} ({i})"));
             assert_eq!(effect_name(id), *n);

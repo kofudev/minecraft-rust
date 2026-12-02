@@ -70,7 +70,11 @@ fn armor(r: &mut Rng, name: &str) -> RgbaImage {
         paint_box(&mut img, u, v, w, h, d, |f, x, y| {
             if overlay {
                 // Coutures du cuir : points clairs sur les bords des faces.
-                return if (x + y) % 4 == 0 && (x == 0 || y == 0) && !matches!(f, Face::Top | Face::Bottom) { rgb(0xFFFFFF) } else { [0; 4] };
+                return if (x + y) % 4 == 0 && (x == 0 || y == 0) && !matches!(f, Face::Top | Face::Bottom) {
+                    rgb(0xFFFFFF)
+                } else {
+                    [0; 4]
+                };
             }
             let k = match f {
                 Face::Top => 1.1,
@@ -94,7 +98,6 @@ fn armor(r: &mut Rng, name: &str) -> RgbaImage {
     }
     img
 }
-
 
 #[derive(Clone, Copy, PartialEq)]
 enum Face {

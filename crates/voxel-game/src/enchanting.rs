@@ -144,7 +144,13 @@ pub fn category_accepts(cat: &str, name: &str, damageable: bool) -> bool {
         "bow" => name == "bow",
         "crossbow" => name == "crossbow",
         "breakable" => damageable,
-        "wearable" => armor_piece(name).is_some() || name == "elytra" || name == "carved_pumpkin" || name.ends_with("_head") || name.ends_with("_skull"),
+        "wearable" => {
+            armor_piece(name).is_some()
+                || name == "elytra"
+                || name == "carved_pumpkin"
+                || name.ends_with("_head")
+                || name.ends_with("_skull")
+        }
         "vanishable" => damageable || name == "compass" || name == "carved_pumpkin" || name.ends_with("_head") || name.ends_with("_skull"),
         _ => false,
     }

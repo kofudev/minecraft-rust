@@ -47,7 +47,8 @@ pub fn populate(world: &mut ClientWorld, view: &mut RenderView) {
                     e.meta.flags = 4;
                 }
                 "zombie" => {
-                    e.equipment = ["iron_sword", "", "iron_boots", "iron_leggings", "iron_chestplate", "iron_helmet"].map(|n| ItemStack::of(n, 1));
+                    e.equipment =
+                        ["iron_sword", "", "iron_boots", "iron_leggings", "iron_chestplate", "iron_helmet"].map(|n| ItemStack::of(n, 1));
                 }
                 "skeleton" => e.equipment[0] = ItemStack::of("bow", 1),
                 "sheep" => e.eat_ticks = 20,
@@ -65,7 +66,11 @@ pub fn populate(world: &mut ClientWorld, view: &mut RenderView) {
         let pl = ClientEntity::new(200, EntityKind::Player { name: "Steve".into() }, p, yaw, 0.0, yaw + 20.0, EntityMeta::default());
         let mut pl = pl;
         pl.equipment = ["diamond_sword", "", "diamond_boots", "golden_leggings", "diamond_chestplate", "leather_helmet"].map(|n| {
-            if n.is_empty() { ItemStack::EMPTY } else { ItemStack::of(n, 1) }
+            if n.is_empty() {
+                ItemStack::EMPTY
+            } else {
+                ItemStack::of(n, 1)
+            }
         });
         world.entities.insert(pl.id, pl);
         for (i, v) in [1u16, 20, 150].iter().enumerate() {

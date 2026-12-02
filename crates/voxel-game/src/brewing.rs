@@ -209,12 +209,21 @@ mod tests {
     fn no_fuel_no_brew_and_invalid_ingredient() {
         let mut be = stand(slots(make_potion("potion", "water"), "nether_wart", 0));
         run(&mut be, 500);
-        assert_eq!(potion_of(&match &be { BlockEntity::Brewing { items, .. } => items[0].clone(), _ => unreachable!() }), Some("water"));
+        assert_eq!(
+            potion_of(&match &be {
+                BlockEntity::Brewing { items, .. } => items[0].clone(),
+                _ => unreachable!(),
+            }),
+            Some("water")
+        );
         let mut be = stand(slots(make_potion("potion", "water"), "stick", 1));
         run(&mut be, 10);
         assert_eq!(window_properties(&be)[0], 0);
         // Redstone sur potion de vitesse prolonge ; poudre de blaze seule ne fait rien.
-        assert_eq!(react(&ItemStack::of("redstone", 1), &make_potion("potion", "swiftness")).and_then(|p| potion_of(&p).map(String::from)), Some("long_swiftness".into()));
+        assert_eq!(
+            react(&ItemStack::of("redstone", 1), &make_potion("potion", "swiftness")).and_then(|p| potion_of(&p).map(String::from)),
+            Some("long_swiftness".into())
+        );
         assert!(react(&ItemStack::of("blaze_powder", 1), &make_potion("potion", "swiftness")).is_none());
     }
 

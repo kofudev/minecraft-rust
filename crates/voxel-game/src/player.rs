@@ -207,7 +207,13 @@ impl DamageCause {
     fn bypasses_armor(self) -> bool {
         matches!(
             self,
-            DamageCause::Fall | DamageCause::Drown | DamageCause::Starve | DamageCause::Void | DamageCause::OnFire | DamageCause::Kill | DamageCause::Magic
+            DamageCause::Fall
+                | DamageCause::Drown
+                | DamageCause::Starve
+                | DamageCause::Void
+                | DamageCause::OnFire
+                | DamageCause::Kill
+                | DamageCause::Magic
         )
     }
     fn death_message(self, name: &str) -> String {
@@ -509,7 +515,8 @@ impl PlayerState {
             if self.body.fall_distance > 0.0 {
                 let mult = physics::landing_multiplier(level, pos, self.body.sneaking);
                 let boost = self.effect_amp("jump_boost").map(|a| a as f32 + 1.0).unwrap_or(0.0);
-                let dmg = if self.effect_amp("slow_falling").is_some() { 0.0 } else { ((self.body.fall_distance - 3.0 - boost) * mult).ceil() };
+                let dmg =
+                    if self.effect_amp("slow_falling").is_some() { 0.0 } else { ((self.body.fall_distance - 3.0 - boost) * mult).ceil() };
                 if dmg > 0.0 {
                     self.damage(level, dmg, DamageCause::Fall);
                     let snd = if dmg > 4.0 { "entity.player.big_fall" } else { "entity.player.small_fall" };
@@ -1336,7 +1343,8 @@ impl PlayerState {
                         let mut drag = std::mem::take(&mut self.drag);
                         // Enclume : retrait du résultat refusé si les niveaux manquent (`canTakeStack`).
                         let anvil_pre = (w.ty == WindowType::Anvil).then(|| crate::anvil::compute(&ext[0], &ext[1], creative));
-                        let refused = (slot == 2 || mode == ClickMode::PickupAll) && anvil_pre.as_ref().is_some_and(|r| !crate::anvil::can_take(r, self.xp_level, creative));
+                        let refused = (slot == 2 || mode == ClickMode::PickupAll)
+                            && anvil_pre.as_ref().is_some_and(|r| !crate::anvil::can_take(r, self.xp_level, creative));
                         let res = if refused {
                             Err(inventory::InvalidClick)
                         } else {

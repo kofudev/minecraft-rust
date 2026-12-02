@@ -115,9 +115,8 @@ fn model_quads(m: &EntityModel, root: &Mat4, baby: bool) -> Vec<[CubeVertex; 4]>
                 }
                 base *= Mat4::from_translation(Vec3::new(0.0, b.head_y / 16.0, b.head_z / 16.0));
             } else {
-                base = base
-                    * Mat4::from_scale(Vec3::splat(1.0 / b.body_scale))
-                    * Mat4::from_translation(Vec3::new(0.0, b.body_y / 16.0, 0.0));
+                base =
+                    base * Mat4::from_scale(Vec3::splat(1.0 / b.body_scale)) * Mat4::from_translation(Vec3::new(0.0, b.body_y / 16.0, 0.0));
             }
         }
         let pm = base * p.matrix();
@@ -204,7 +203,12 @@ impl EntityRenderer {
         );
         let mut textures = FxHashMap::default();
         for (name, img) in &assets.textures {
-            if name.starts_with("entity/") || name.starts_with("models/") || name.starts_with("misc/") || name.starts_with("particle/") || name == "font/ascii" {
+            if name.starts_with("entity/")
+                || name.starts_with("models/")
+                || name.starts_with("misc/")
+                || name.starts_with("particle/")
+                || name == "font/ascii"
+            {
                 textures.insert(name.clone(), g.texture_group(gfx, img, false, name));
             }
         }
@@ -328,7 +332,9 @@ impl EntityRenderer {
                             let f = (1.0 - fuse / 10.0).clamp(0.0, 1.0);
                             scale = 1.0 + f * f * f * f * 0.3;
                         }
-                        let m = Mat4::from_translation(rel) * Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
+                        let m = Mat4::from_translation(rel)
+                            * Mat4::from_scale(Vec3::splat(scale))
+                            * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
                         let tnt = voxel_core::registry().default_state("tnt");
                         self.block_model(tables, tnt, BlockPos::from_vec(pos), &m, light, false);
                     } else if model_for(t).is_some() {
@@ -522,7 +528,11 @@ impl EntityRenderer {
             animate(&mut m, if t == "player" { "zombie" } else { t }, &anim);
             let pick = |this: &Self, suffix: &str| -> String {
                 let pack = format!("models/armor/{mat}_layer_{layer}{suffix}");
-                if this.textures.contains_key(&pack) { pack } else { format!("entity/armor/{mat}_layer_{layer}{suffix}") }
+                if this.textures.contains_key(&pack) {
+                    pack
+                } else {
+                    format!("entity/armor/{mat}_layer_{layer}{suffix}")
+                }
             };
             let tint = if mat == "leather" { stack.tag.as_ref().and_then(|t| t.color).unwrap_or(0xA06540) } else { 0xFFFFFF };
             let rgb = [(tint >> 16 & 255) as f32 / 255.0, (tint >> 8 & 255) as f32 / 255.0, (tint & 255) as f32 / 255.0];
@@ -554,7 +564,10 @@ impl EntityRenderer {
             ([0.0, 90.0, 55.0], [0.0, 4.0, 2.5], 0.85)
         } else if is_block {
             ([75.0, 45.0, 0.0], [0.0, 2.5, 0.0], 0.375)
-        } else if ["_sword", "_pickaxe", "_axe", "_shovel", "_hoe"].iter().any(|s| name.ends_with(s)) || name == "stick" || name == "trident" {
+        } else if ["_sword", "_pickaxe", "_axe", "_shovel", "_hoe"].iter().any(|s| name.ends_with(s))
+            || name == "stick"
+            || name == "trident"
+        {
             ([0.0, -90.0, 55.0], [0.0, 4.0, 0.5], 0.85)
         } else {
             ([0.0, 0.0, 0.0], [0.0, 3.0, 1.0], 0.55)
@@ -1094,7 +1107,7 @@ fn raster_quads(
                     }
                     let z = w0 * a.z + w1 * b.z + w2 * c.z;
                     let i = (y * bw + x) as usize;
-                    if z < depth[i] {
+                    if z > depth[i] {
                         continue;
                     }
                     let u = w0 * q[tri[0]].uv[0] + w1 * q[tri[1]].uv[0] + w2 * q[tri[2]].uv[0];
@@ -1130,11 +1143,13 @@ pub fn render_player_preview(assets: &Assets, equipment: &[ItemStack; 6], mx: f3
     const SS: u32 = 2;
     let (bw, bh) = (w * SS, h * SS);
     let mut buf = image::RgbaImage::new(bw, bh);
-    let mut depth = vec![f32::NEG_INFINITY; (bw * bh) as usize];
+    let mut depth = vec![f32::INFINITY; (bw * bh) as usize];
     let (f, f1) = ((mx / 40.0).atan(), (my / 40.0).atan());
     let body_yaw = 180.0 + f * 20.0;
     let a = Anim { net_head_yaw: f * 20.0, head_pitch: -f1 * 20.0, on_ground: true, ..Default::default() };
-    let root = Mat4::from_rotation_y((180.0 - body_yaw).to_radians()) * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0)) * Mat4::from_translation(Vec3::new(0.0, -1.501, 0.0));
+    let root = Mat4::from_rotation_y((180.0 - body_yaw).to_radians())
+        * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0))
+        * Mat4::from_translation(Vec3::new(0.0, -1.501, 0.0));
     // View : Rz(180) puis Rx(f1 * 20 deg) comme `drawEntityOnScreen`.
     let view = Mat4::from_rotation_z(PI) * Mat4::from_rotation_x(f1 * 20f32.to_radians());
     let k = w as f32 / 51.0 * SS as f32;
@@ -1153,7 +1168,11 @@ pub fn render_player_preview(assets: &Assets, equipment: &[ItemStack; 6], mx: f3
         let quads = model_quads(&am, &root, false);
         let pick = |suffix: &str| {
             let pack = format!("models/armor/{mat}_layer_{layer}{suffix}");
-            if assets.textures.contains_key(&pack) { pack } else { format!("entity/armor/{mat}_layer_{layer}{suffix}") }
+            if assets.textures.contains_key(&pack) {
+                pack
+            } else {
+                format!("entity/armor/{mat}_layer_{layer}{suffix}")
+            }
         };
         let tint = if mat == "leather" { stack.tag.as_ref().and_then(|t| t.color).unwrap_or(0xA06540) } else { 0xFFFFFF };
         let rgb = [(tint >> 16 & 255) as f32 / 255.0, (tint >> 8 & 255) as f32 / 255.0, (tint & 255) as f32 / 255.0];

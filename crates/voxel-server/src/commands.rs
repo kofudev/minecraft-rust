@@ -1,12 +1,12 @@
 //! Commandes de chat / console (`/gamemode`, `/tp`, `/time`, `/give`...).
 use crate::server::Server;
 use glam::DVec3;
-use voxel_core::{registry, BlockPos, Difficulty, Dimension, GameMode, ItemStack};
+use voxel_core::{registry, BlockGetter, BlockPos, Difficulty, Dimension, GameMode, ItemStack};
 use voxel_net::{ChatKind, S2C};
 
 const HELP: &str = "Commandes : /help, /list, /seed, /gamemode <mode> [joueur], /tp <x y z | joueur> [cible], /time set|add|query, \
 /give <joueur> <objet> [n], /weather clear|rain|thunder, /kill [joueur], /difficulty <niv>, /spawnpoint [joueur] [x y z], \
-/setworldspawn [x y z], /dimension <overworld|the_nether|the_end> (test, non vanilla), /say <msg>, /gamerule <règle> [valeur], /op /deop <joueur>, /save-all, /stop";
+/setworldspawn [x y z], /setblock <x y z> <bloc>, /fill <x1 y1 z1> <x2 y2 z2> <bloc>, /dimension <overworld|the_nether|the_end> (test, non vanilla), /say <msg>, /gamerule <règle> [valeur], /op /deop <joueur>, /save-all, /stop";
 
 /// Exécute une commande (sans le '/'). `sender` = index de session, `None` = console.
 pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<String> {
@@ -87,11 +87,8 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
             if p.dead {
                 return vec!["Vous êtes mort".into()];
             }
-            p.portal.request = Some(voxel_game::portal::PortalRequest {
-                dest,
-                kind: voxel_game::portal::PortalKind::Command,
-                axis: voxel_core::Axis::X,
-            });
+            p.portal.request =
+                Some(voxel_game::portal::PortalRequest { dest, kind: voxel_game::portal::PortalKind::Command, axis: voxel_core::Axis::X });
             vec![format!("Transfert vers {}...", dest.name())]
         }
         "tp" | "teleport" => {
@@ -251,6 +248,58 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
             }
             None => vec![format!("Difficulté actuelle : {}", server.meta.difficulty.name())],
         },
+        // /setblock x y z bloc[props] et /fill x1 y1 z1 x2 y2 z2 bloc[props] (vanilla 1.16.5, mode « replace »,
+        // limite vanilla de 32768 blocs pour /fill).
+        "setblock" | "fill" => {
+            let need = if cmd == "setblock" { 5 } else { 8 };
+            if args.len() < need {
+                return vec![format!(
+                    "Usage : /{cmd} {}",
+                    if cmd == "setblock" { "<x y z> <bloc>" } else { "<x1 y1 z1> <x2 y2 z2> <bloc>" }
+                )];
+            }
+            let Some(i) = sender.filter(|&i| i < server.sessions.len()) else { return vec!["Commande réservée aux joueurs".into()] };
+            let base = server.sessions[i].p.body.pos;
+            let dim = server.sessions[i].p.dimension;
+            let parse = |a: &[&str]| -> Option<BlockPos> {
+                Some(BlockPos::from_vec(DVec3::new(coord(base.x, a[0])?, coord(base.y, a[1])?, coord(base.z, a[2])?)))
+            };
+            let (Some(p1), p2) = (parse(&args[1..4]), if cmd == "fill" { parse(&args[4..7]) } else { parse(&args[1..4]) }) else {
+                return vec!["Coordonnées invalides".into()];
+            };
+            let Some(p2) = p2 else { return vec!["Coordonnées invalides".into()] };
+            let Some(state) = registry().parse_state(args[need - 1]) else { return vec![format!("Bloc inconnu : {}", args[need - 1])] };
+            let (min, max) = (
+                BlockPos::new(p1.x.min(p2.x), p1.y.min(p2.y), p1.z.min(p2.z)),
+                BlockPos::new(p1.x.max(p2.x), p1.y.max(p2.y), p1.z.max(p2.z)),
+            );
+            let volume = (max.x - min.x + 1) as i64 * (max.y - min.y + 1) as i64 * (max.z - min.z + 1) as i64;
+            if volume > 32768 {
+                return vec![format!("Trop de blocs dans la zone (maximum 32768, demandé {volume})")];
+            }
+            let Some(w) = server.worlds.get_mut(&dim) else { return vec!["Dimension non chargée".into()] };
+            let mut n = 0;
+            for x in min.x..=max.x {
+                for y in min.y.max(0)..=max.y.min(255) {
+                    for z in min.z..=max.z {
+                        let p = BlockPos::new(x, y, z);
+                        if w.level.is_loaded(p)
+                            && w.level.get(p) != state
+                            && w.level.set_block(p, state, voxel_game::level::UPDATE_NEIGHBORS)
+                        {
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            if n == 0 {
+                vec!["Aucun bloc modifié".into()]
+            } else if cmd == "setblock" {
+                vec![format!("Bloc modifié en {}, {}, {}", min.x, min.y, min.z)]
+            } else {
+                vec![format!("{n} bloc(s) remplacé(s)")]
+            }
+        }
         "spawnpoint" => {
             let t = match targets(server, args.get(1).copied()) {
                 Ok(t) => t,

@@ -591,6 +591,7 @@ impl Client {
             third_person: self.third_person,
             local_entity: Some(s.entity_id),
             hide_hand: self.hide_gui || s.game_mode == GameMode::Spectator,
+            night_vision: s.night_vision_factor(partial),
             settings: self.settings.render_settings(),
         }
     }
