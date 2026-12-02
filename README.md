@@ -14,6 +14,7 @@ le plus fidèlement possible le comportement, la génération et l'interface de 
 
 > État réel, preuves et écarts : voir [`docs/PARITY.md`](docs/PARITY.md) (matrice de parité),
 > [`.project/EVIDENCE.md`](.project/EVIDENCE.md) (tests et captures exécutés) et la section *Limites* ci-dessous.
+> Guide de démonstration en 5 minutes : [`docs/DEMO.md`](docs/DEMO.md).
 
 ## Captures (jeu réellement lancé, rendu logiciel sous Xvfb)
 
