@@ -246,7 +246,11 @@ pub fn run_dedicated(root: &Path) -> Result<(), ServerError> {
     let mut srv = Server::open(&root.join(&cfg.level_name), &settings, opts)?;
     let addr = srv.bind(cfg.addr())?;
     if !cfg.bind.is_loopback() {
-        log::warn!("Écoute sur {addr} : aucune authentification, réservé au réseau local de confiance");
+        if cfg.require_password {
+            log::warn!("Écoute sur {addr} : comptes avec mot de passe, mais transport non chiffré (mots de passe en clair sur le réseau)");
+        } else {
+            log::warn!("Écoute sur {addr} : aucune authentification, réservé au réseau local de confiance");
+        }
     }
     let control = srv.control();
     let console = control.console.clone();

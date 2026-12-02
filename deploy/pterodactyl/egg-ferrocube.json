@@ -3,7 +3,7 @@
     "meta": { "version": "PTDL_v2", "update_url": null },
     "exported_at": "2026-12-02T00:00:00+00:00",
     "name": "Ferrocube",
-    "author": "kofudev",
+    "author": "kofudev@users.noreply.github.com",
     "description": "Serveur dédié Ferrocube (Rust). Construit depuis les sources (dépôt Git) ou télécharge un binaire Linux x86_64 précompilé. Aucune authentification : réservez-le à des joueurs de confiance.",
     "features": null,
     "docker_images": { "Debian 13 (glibc 2.41)": "ghcr.io/parkervcp/yolks:debian" },
