@@ -56,3 +56,8 @@ T054,P0,G6,fidelity-reviewer,T053,Matrice de parité,Preuves par feature,verifie
 T055,P0,G6,security-reviewer,T053,Audit final assets et réseau,Rapport sans secrets ni assets propriétaires,verified
 T056,P0,G6,release-engineer,T053 T055,CI et packaging original-only,Build et dossier propre,implemented-unverified
 T057,P0,G6,release-engineer,T056,README et soutenance,Démo reproductible,implemented-unverified
+T058,P1,G5,asset-data-engineer,T027,"Resource packs vanilla (dossier resourcepacks, zip/dossier, pack.mcmeta pack_format 6, écran d'ordre)",Pack appliqué par capture,not-started
+T059,P1,G5,gameplay-survival,T015,"Data packs 1.16.5 (recettes, loot tables, tags, fonctions .mcfunction, load/tick)",Recette et fonction testées,not-started
+T060,P1,G5,network-server,T021,"Plugins serveur Rhai sandboxés (évènements, commandes, API monde/joueurs)",Plugin exemple testé,not-started
+T061,P1,G5,qa-verifier,T060,"Commandes /locate /effect, complétion Tab, renommage enclume",Tests + capture,in-progress
+T062,P1,G5,asset-data-engineer,T004,"Pack communautaire libre (VoxeLibre/Pixel Perfection CC BY-SA)",Captures + décodage sons,in-progress
