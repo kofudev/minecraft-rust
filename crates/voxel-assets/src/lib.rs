@@ -10,6 +10,7 @@
 //! importé localement depuis un JAR 1.16.5 légitime les remplace sans changer le code.
 
 pub mod atlas;
+pub mod community;
 pub mod fallback;
 pub mod font;
 pub mod import;

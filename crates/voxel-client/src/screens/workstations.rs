@@ -203,11 +203,7 @@ pub fn render_background(kind: WindowKind, ui: &mut Ui, s: &Session, window: u8,
             let (right, out) = (slot_stack(s, window, 1), slot_stack(s, window, 2));
             let active = !left.is_empty();
             ui.d.blit(tex, ox + 59, oy + 20, 0, if active { 166 } else { 182 }, 110, 16);
-            if active {
-                // Le renommage n'est pas pris en charge par le protocole : le nom est affiché en lecture seule.
-                let name = crate::gui::item::stack_display_name(&left);
-                ui.text(&name, ox + 62, oy + 24, 0xFFE0_E0E0);
-            }
+            // Le champ de renommage (35 caractères, `C2S::RenameItem`) est dessiné par `ContainerScreen`.
             if (active || !right.is_empty()) && out.is_empty() {
                 ui.d.blit(tex, ox + 99, oy + 45, 176, 0, 28, 21);
             }

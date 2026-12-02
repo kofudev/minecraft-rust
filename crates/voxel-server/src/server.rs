@@ -80,6 +80,8 @@ pub(crate) struct Session {
     pub ka_pending: bool,
     pub kick: Option<String>,
     pub op: bool,
+    /// Tick de la dernière complétion traitée (cadence limitée).
+    pub last_tab: u64,
     pub last_broadcast: (DVec3, f32, f32),
 }
 
@@ -485,6 +487,7 @@ impl Server {
             ka_pending: false,
             kick: None,
             op,
+            last_tab: 0,
             last_broadcast: (DVec3::NAN, 0.0, 0.0),
         });
         if let Some(w) = self.worlds.get_mut(&self.sessions.last().unwrap().p.dimension) {
@@ -544,6 +547,7 @@ impl Server {
                 .filter(|s| !s.p.dead && s.p.mode != GameMode::Spectator)
                 .map(|s| (s.p.dimension, s.p.aabb()))
                 .collect();
+            let player_names: Vec<String> = self.sessions.iter().map(|s| s.p.name.clone()).collect();
             for _ in 0..512 {
                 let msg = match self.sessions[i].conn.rx.try_recv() {
                     Ok(m) => m,
@@ -629,11 +633,15 @@ impl Server {
                     }
                     C2S::LeaveBed => s.p.wake_up(),
                     C2S::PickBlock { pos } => s.p.handle_pick_block(level, pos),
-                    // Complétion et renommage : implémentés par l'agent commandes (réponse vide en attendant).
-                    C2S::TabComplete { id, .. } => {
-                        let _ = s.conn.send(S2C::TabCompleteResult { id, start: 0, matches: Vec::new() });
+                    // Complétion : cadence limitée (au plus une requête tous les 2 ticks, les autres sont ignorées).
+                    C2S::TabComplete { id, text } => {
+                        if self.tick >= s.last_tab + 2 {
+                            s.last_tab = self.tick;
+                            let (start, matches) = crate::completion::complete(&text, s.op, &player_names);
+                            let _ = s.conn.send(S2C::TabCompleteResult { id, start, matches });
+                        }
                     }
-                    C2S::RenameItem { .. } => {}
+                    C2S::RenameItem { name } => s.p.rename_item(level, &name),
                     C2S::Disconnect => {
                         s.kick.get_or_insert_with(|| "Déconnecté".into());
                     }

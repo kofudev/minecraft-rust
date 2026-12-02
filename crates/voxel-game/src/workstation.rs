@@ -97,7 +97,27 @@ impl PlayerState {
                 }
             }
         }
-        ext[2] = anvil::compute(&ext[0], &ext[1], creative).output;
+        ext[2] = anvil::compute(&ext[0], &ext[1], creative, &w.rename).output;
+    }
+
+    /// `C2S::RenameItem` : nouveau texte du champ de l'enclume (`RepairContainer.setItemName`), recalcul du résultat.
+    pub fn rename_item(&mut self, level: &Level, name: &str) {
+        let creative = self.creative();
+        let Some(w) = self.window.as_mut() else { return };
+        if w.ty != WindowType::Anvil {
+            return;
+        }
+        // Trop long : ignoré (le nom précédent reste, comme `validateName` vanilla).
+        let Some(n) = anvil::sanitize_name(name) else { return };
+        w.rename = n;
+        let rename = w.rename.clone();
+        if let WindowSource::Workstation { items, .. } = &mut w.source {
+            if items.len() >= 3 {
+                items[2] = anvil::compute(&items[0], &items[1], creative, &rename).output;
+            }
+        }
+        self.send_window(level);
+        self.sync_window_props(level);
     }
 
     /// Propriétés de fenêtre (offres d'enchantement, coût d'enclume, progression de l'alambic).
@@ -113,7 +133,7 @@ impl PlayerState {
             WindowType::Anvil => {
                 let Some((_, _, items)) = self.workstation_items() else { return };
                 let mut p = [0i16; 10];
-                p[0] = anvil::compute(&items[0], &items[1], creative).cost as i16;
+                p[0] = anvil::compute(&items[0], &items[1], creative, &w.rename).cost as i16;
                 (p, 1)
             }
             WindowType::Brewing => {
@@ -197,6 +217,32 @@ impl PlayerState {
             self.effects.push(ActiveEffect { id, amp, duration });
         }
         self.out.push(S2C::Effect { id, amplifier: amp, duration, remove: false });
+    }
+
+    /// `/effect give` : les effets instantanés s'appliquent une fois, les autres sont ajoutés (remplacés
+    /// sans condition, contrairement à `add_effect`, comme `LivingEntity.addPotionEffect` via la commande).
+    pub fn give_effect(&mut self, level: &mut Level, name: &str, duration: i32, amp: u8) -> bool {
+        let Some(id) = potion::effect_id(name) else { return false };
+        let n = potion::effect_name(id);
+        if matches!(n, "instant_health" | "instant_damage") {
+            self.apply_instant(level, n, amp);
+            return true;
+        }
+        self.effects.retain(|e| e.id != id);
+        self.effects.push(ActiveEffect { id, amp, duration });
+        self.out.push(S2C::Effect { id, amplifier: amp, duration, remove: false });
+        true
+    }
+
+    /// `/effect clear <joueur> <effet>` : retire un effet précis ; faux s'il n'était pas actif.
+    pub fn remove_effect(&mut self, name: &str) -> bool {
+        let Some(id) = potion::effect_id(name) else { return false };
+        let had = self.effects.iter().any(|e| e.id == id);
+        self.effects.retain(|e| e.id != id);
+        if had {
+            self.out.push(S2C::Effect { id, amplifier: 0, duration: 0, remove: true });
+        }
+        had
     }
 
     pub fn clear_effects(&mut self) {

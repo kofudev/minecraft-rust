@@ -156,18 +156,61 @@ impl Screen for DeathScreen {
 
 // ------------------------------------------------------------------ tchat
 
+/// Suggestions de commande (interface `CommandSuggestionHelper` vanilla 1.13+).
+#[derive(Default)]
+struct Suggest {
+    /// Texte pour lequel les suggestions ont été reçues, début du mot remplacé (en caractères).
+    for_text: String,
+    start: usize,
+    items: Vec<String>,
+    sel: usize,
+    /// Dernière requête envoyée : (identifiant, texte).
+    sent: Option<(u32, String)>,
+    /// Tick de la dernière modification du texte (debounce).
+    changed_at: u64,
+    last_seen: String,
+}
+
+const SUGGEST_ROWS: usize = 10;
+
 pub struct ChatScreen {
     field: TextField,
     history_pos: Option<usize>,
     draft: String,
     blink: u64,
+    sg: Suggest,
 }
 
 impl ChatScreen {
+    /// Suggestions affichables : texte courant identique à celui de la réponse.
+    fn visible(&self) -> bool {
+        !self.sg.items.is_empty() && self.sg.for_text == self.field.text && self.field.text.starts_with('/')
+    }
+
+    /// Remplace le mot courant par la suggestion sélectionnée (touche Tab).
+    fn apply_selected(&mut self) {
+        if !self.visible() {
+            return;
+        }
+        let chars: Vec<char> = self.field.text.chars().collect();
+        let start = self.sg.start.min(chars.len());
+        let cur = self.field.cursor.min(chars.len());
+        if start > cur {
+            return;
+        }
+        let mut t: String = chars[..start].iter().collect();
+        t.push_str(&self.sg.items[self.sg.sel]);
+        let cursor = t.chars().count();
+        t.extend(chars[cur..].iter());
+        self.field.set(&t);
+        self.field.cursor = cursor.min(self.field.text.chars().count());
+        self.sg.items.clear();
+    }
+
     pub fn new(initial: &str) -> Self {
         let mut field = TextField::new(initial, 256);
         field.bordered = false;
-        ChatScreen { field, history_pos: None, draft: String::new(), blink: 0 }
+        ChatScreen { field, history_pos: None, draft: String::new(), blink: 0, sg: Suggest::default() }
     }
 }
 
@@ -182,14 +225,70 @@ impl Screen for ChatScreen {
     fn over_world(&self) -> bool {
         true
     }
-    fn tick(&mut self, _cx: &mut Cx) -> Action {
+    fn tick(&mut self, cx: &mut Cx) -> Action {
         self.blink += 1;
+        let ticks = self.blink;
+        if self.field.text != self.sg.last_seen {
+            self.sg.last_seen = self.field.text.clone();
+            self.sg.changed_at = ticks;
+        }
+        let Some(s) = cx.session.as_deref_mut() else { return Action::None };
+        // Réponse du serveur (seule la plus récente demande compte).
+        if let (Some((id, start, m)), Some((sid, text))) = (s.tab_result.take(), self.sg.sent.clone()) {
+            if id == sid {
+                self.sg.for_text = text;
+                self.sg.start = start as usize;
+                self.sg.items = m;
+                self.sg.sel = 0;
+            }
+        }
+        if !self.field.text.starts_with('/') {
+            self.sg.items.clear();
+            self.sg.sent = None;
+        } else if self.sg.sent.as_ref().map(|x| x.1.as_str()) != Some(self.field.text.as_str()) && ticks >= self.sg.changed_at + 3 {
+            // Debounce de 3 ticks (le serveur limite à une requête tous les 2 ticks).
+            s.tab_id = s.tab_id.wrapping_add(1);
+            let (id, text) = (s.tab_id, self.field.text.clone());
+            self.sg.sent = Some((id, text.clone()));
+            s.send(C2S::TabComplete { id, text });
+        }
         Action::None
     }
     fn render(&mut self, ui: &mut Ui, _cx: &mut Cx) {
         let (w, h) = (ui.w(), ui.h());
         ui.fill(2, h - 14, w - 2, h - 2, 0x8000_0000);
         self.field.render(ui, 4, h - 12, w - 4, 12, true, self.blink, 0xFFFF_FFFF);
+        if !self.visible() {
+            return;
+        }
+        let chars: Vec<char> = self.field.text.chars().collect();
+        let start = self.sg.start.min(chars.len());
+        // Texte « fantôme » : fin de la suggestion sélectionnée après le curseur.
+        let word: String = chars[start..].iter().collect();
+        let sel = &self.sg.items[self.sg.sel];
+        if self.field.cursor >= chars.len() && sel.starts_with(&word) && sel.len() > word.len() {
+            let x = 4 + ui.width(&self.field.text);
+            ui.text(&sel[word.len()..], x, h - 12, 0xFF80_8080);
+        }
+        // Boîte des suggestions au-dessus du champ, alignée sur le mot courant.
+        let n = self.sg.items.len();
+        let rows = n.min(SUGGEST_ROWS);
+        let first = self.sg.sel.saturating_sub(rows - 1).min(n - rows);
+        let first = if self.sg.sel < first { self.sg.sel } else { first };
+        let bw = self.sg.items.iter().map(|m| ui.width(m)).max().unwrap_or(0) + 1;
+        let prefix: String = chars[..start].iter().collect();
+        let x = (4 + ui.width(&prefix) - 1).clamp(2, (w - bw - 2).max(2));
+        let y1 = h - 14;
+        let y0 = y1 - rows as i32 * 12;
+        ui.fill(x, y0, x + bw + 1, y1, 0xD020_2020);
+        for (k, m) in self.sg.items.iter().enumerate().skip(first).take(rows) {
+            let y = y0 + (k - first) as i32 * 12;
+            ui.text(m, x + 1, y + 2, if k == self.sg.sel { 0xFFFF_FF00 } else { 0xFFAA_AAAA });
+        }
+        if n > rows {
+            let t = format!("({}/{})", self.sg.sel + 1, n);
+            ui.text(&t, x + 1, y0 - 10, 0xFF80_8080);
+        }
     }
     fn key(&mut self, cx: &mut Cx, k: &KeyInput) -> Action {
         let Some(s) = cx.session.as_deref_mut() else { return Action::Pop };
@@ -205,6 +304,15 @@ impl Screen for ChatScreen {
                     s.send(C2S::Chat { text });
                 }
                 Action::Pop
+            }
+            KeyCode::Tab => {
+                self.apply_selected();
+                Action::None
+            }
+            KeyCode::ArrowUp | KeyCode::ArrowDown if self.visible() => {
+                let n = self.sg.items.len();
+                self.sg.sel = if k.code == KeyCode::ArrowUp { (self.sg.sel + n - 1) % n } else { (self.sg.sel + 1) % n };
+                Action::None
             }
             KeyCode::ArrowUp | KeyCode::ArrowDown => {
                 let n = s.sent_history.len();

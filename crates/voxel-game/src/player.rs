@@ -65,6 +65,8 @@ pub struct OpenWindow {
     pub ty: WindowType,
     pub source: WindowSource,
     pub last_props: [i16; 10],
+    /// Texte du champ de renommage de l'enclume (`C2S::RenameItem`).
+    pub rename: String,
 }
 
 /// Utilisation d'objet en cours (manger, boire).
@@ -1248,7 +1250,7 @@ impl PlayerState {
             let pitch = level.rng.next_f32() * 0.1 + 0.9;
             level.play_sound(positions[0].center(), snd, SoundCategory::Blocks, 0.5, pitch, None);
         }
-        self.window = Some(OpenWindow { id, ty, source, last_props: [i16::MIN; 10] });
+        self.window = Some(OpenWindow { id, ty, source, last_props: [i16::MIN; 10], rename: String::new() });
         self.out.push(S2C::OpenWindow { window: id, kind, title });
         self.send_window(level);
     }
@@ -1362,7 +1364,7 @@ impl PlayerState {
                     Some(mut ext) => {
                         let mut drag = std::mem::take(&mut self.drag);
                         // Enclume : retrait du résultat refusé si les niveaux manquent (`canTakeStack`).
-                        let anvil_pre = (w.ty == WindowType::Anvil).then(|| crate::anvil::compute(&ext[0], &ext[1], creative));
+                        let anvil_pre = (w.ty == WindowType::Anvil).then(|| crate::anvil::compute(&ext[0], &ext[1], creative, &w.rename));
                         let refused = (slot == 2 || mode == ClickMode::PickupAll)
                             && anvil_pre.as_ref().is_some_and(|r| !crate::anvil::can_take(r, self.xp_level, creative));
                         let res = if refused {
@@ -2163,6 +2165,33 @@ mod tests {
         assert_eq!(p.xp_level, 6);
         let WindowSource::Workstation { items, .. } = &p.window.as_ref().unwrap().source else { panic!() };
         assert!(items[0].is_empty() && items[1].is_empty() && items[2].is_empty());
+    }
+
+    #[test]
+    fn anvil_rename_costs_a_level_and_clearing_removes_the_name() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        p.inv.main[0] = ItemStack::of("iron_sword", 1);
+        p.xp_level = 5;
+        let id = open_at(&mut p, &mut l, "anvil");
+        p.handle_click(&mut l, id, 30, 0, ClickMode::QuickMove);
+        p.rename_item(&l, "Excalibur");
+        let WindowSource::Workstation { items, .. } = &p.window.as_ref().unwrap().source else { panic!() };
+        assert_eq!(items[2].tag.as_ref().and_then(|t| t.display_name.clone()).as_deref(), Some("Excalibur"));
+        p.rename_item(&l, &"x".repeat(40));
+        assert_eq!(p.window.as_ref().unwrap().rename, "Excalibur", "nom trop long ignoré");
+        p.handle_click(&mut l, id, 2, 0, ClickMode::Pickup);
+        assert_eq!(p.inv.carried.display_name(), "Excalibur");
+        assert_eq!(p.xp_level, 4, "renommage : 1 niveau");
+        // Retrait du nom : nom vide, +1 niveau.
+        let named = std::mem::take(&mut p.inv.carried);
+        p.inv.main[1] = named;
+        p.handle_click(&mut l, id, 31, 0, ClickMode::QuickMove);
+        p.rename_item(&l, "");
+        let WindowSource::Workstation { items, .. } = &p.window.as_ref().unwrap().source else { panic!() };
+        assert_eq!(items[2].tag.as_ref().and_then(|t| t.display_name.clone()), None);
+        p.handle_click(&mut l, id, 2, 0, ClickMode::Pickup);
+        assert_eq!(p.xp_level, 3);
     }
 
     #[test]
