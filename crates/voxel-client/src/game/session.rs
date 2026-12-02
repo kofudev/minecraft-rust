@@ -361,6 +361,7 @@ impl Session {
                     match event {
                         EntityEvent::SwingMainHand | EntityEvent::SwingOffHand => e.swing_ticks = 6,
                         EntityEvent::Hurt => e.hurt_ticks = 10,
+                        EntityEvent::Special(10) => e.eat_ticks = 40,
                         EntityEvent::Death => {
                             e.hurt_ticks = 10;
                             e.death_ticks = 1;
@@ -527,6 +528,7 @@ impl Session {
             e.limb_swing_amount += (f - e.limb_swing_amount) * 0.4;
             e.limb_swing += e.limb_swing_amount;
             e.swing_ticks = e.swing_ticks.saturating_sub(1);
+            e.eat_ticks = e.eat_ticks.saturating_sub(1);
             e.hurt_ticks = e.hurt_ticks.saturating_sub(1);
             if e.death_ticks > 0 {
                 e.death_ticks += 1;

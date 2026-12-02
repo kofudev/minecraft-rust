@@ -89,7 +89,9 @@ pub(crate) struct World {
     cache: FxHashMap<ChunkPos, Arc<Vec<u8>>>,
     /// Chunks à garder chargés (rayon de chargement des joueurs).
     keep: FxHashSet<ChunkPos>,
-    wanted_dirty: bool,
+    pub(crate) wanted_dirty: bool,
+    /// Chunks retenus pour un transfert de dimension en cours (chunk -> tick d'expiration).
+    pub(crate) tickets: FxHashMap<ChunkPos, u64>,
     /// Chunks dont la version persistée contient des entités (à réécrire même vides).
     ent_chunks: FxHashSet<ChunkPos>,
 }
@@ -120,6 +122,7 @@ pub struct Server {
     pool: GenPool,
     stores: FxHashMap<Dimension, Arc<RegionStore>>,
     pub(crate) sessions: Vec<Session>,
+    pub(crate) transfers: Vec<crate::dimension::Pending>,
     logins: Receiver<PendingLogin>,
     pub(crate) logins_tx: Sender<PendingLogin>,
     console: Receiver<String>,
@@ -192,6 +195,7 @@ impl Server {
             gens.insert(dim, Arc::from(voxel_world::generator_for(dim, meta.seed)));
             stores.insert(dim, Arc::new(RegionStore::new(storage::dimension_dir(dir, dim))));
             let mut level = Level::new(dim, meta.seed);
+            level.portals = crate::dimension::load_poi(dir, dim);
             level.rules = meta.rules.clone();
             level.difficulty = meta.difficulty;
             level.time = meta.world_age;
@@ -204,6 +208,7 @@ impl Server {
                     cache: FxHashMap::default(),
                     keep: FxHashSet::default(),
                     wanted_dirty: true,
+                    tickets: FxHashMap::default(),
                     ent_chunks: FxHashSet::default(),
                 },
             );
@@ -245,6 +250,7 @@ impl Server {
             pool,
             stores,
             sessions: Vec::new(),
+            transfers: Vec::new(),
             logins,
             logins_tx,
             console,
@@ -335,6 +341,7 @@ impl Server {
             }
         }
         self.process_messages();
+        self.process_portals();
         self.tick_time();
         self.manage_chunks();
         // Tick des niveaux habités.
@@ -585,7 +592,7 @@ impl Server {
                     C2S::ClickSlot { window, slot, button, mode } => s.p.handle_click(level, window, slot, button, mode),
                     C2S::CloseWindow { .. } => s.p.close_window(level),
                     C2S::CreativeSetSlot { slot, stack } => s.p.handle_creative_set(level, slot, stack),
-                    C2S::WindowButton { .. } => {}
+                    C2S::WindowButton { window, button } => s.p.handle_window_button(level, window, button),
                     C2S::UpdateSign { pos, lines } => update_sign(level, &s.p, pos, lines),
                     C2S::Chat { text } => {
                         // Borne AVANT le filtrage : le coût reste O(1 Kio) quel que soit le texte reçu.
@@ -602,7 +609,14 @@ impl Server {
                         }
                     }
                     C2S::Respawn => {
-                        if s.p.dead {
+                        if s.p.dead && s.p.dimension != Dimension::Overworld {
+                            // Mort hors Overworld : retour en Overworld (traité par `process_portals`).
+                            s.p.portal.request = Some(voxel_game::portal::PortalRequest {
+                                dest: Dimension::Overworld,
+                                kind: voxel_game::portal::PortalKind::Respawn,
+                                axis: voxel_core::Axis::X,
+                            });
+                        } else if s.p.dead {
                             let spawn = respawn_point(level, &s.p, &self.meta);
                             s.p.respawn(spawn);
                         }
@@ -733,6 +747,11 @@ impl Server {
                 }
             }
             let w = self.worlds.get_mut(dim).unwrap();
+            w.tickets.retain(|_, exp| *exp > self.tick);
+            for cp in w.tickets.keys() {
+                keep.insert(*cp);
+                prio.entry(*cp).or_insert(0);
+            }
             let wanted: Vec<(ChunkPos, i64)> = prio.into_iter().filter(|(p, _)| !w.level.chunks.contains_key(p)).collect();
             self.pool.set_wanted(*dim, &wanted);
             w.keep = keep;
@@ -1048,6 +1067,7 @@ impl Server {
         }
         let mut n = 0;
         for (dim, w) in self.worlds.iter_mut() {
+            crate::dimension::save_poi(&self.dir, *dim, &w.level.portals);
             let all: FxHashSet<ChunkPos> = w.level.chunks.keys().copied().collect();
             let mut ents = voxel_game::entity::save_chunk_entities(&w.level, &all);
             for c in w.level.chunks.values_mut() {
@@ -1114,7 +1134,7 @@ impl Drop for Server {
 }
 
 /// Point de réapparition : lit (s'il existe encore) sinon point du monde.
-fn respawn_point(level: &Level, p: &PlayerState, meta: &LevelData) -> DVec3 {
+pub(crate) fn respawn_point(level: &Level, p: &PlayerState, meta: &LevelData) -> DVec3 {
     if let Some(bed) = p.spawn {
         if level.is_loaded(bed) && voxel_game::block_info::info(level.get(bed)).kind == voxel_game::block_info::Kind::Bed {
             return DVec3::new(bed.x as f64 + 0.5, bed.y as f64 + 0.5625, bed.z as f64 + 0.5);

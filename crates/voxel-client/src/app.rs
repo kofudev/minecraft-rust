@@ -141,6 +141,7 @@ impl App {
             self.args.assets_dir.clone().or_else(|| Some(paths.imported_assets()).filter(|p| p.join("assets/minecraft").is_dir()));
         let t = Instant::now();
         let assets = Arc::new(Assets::load(&LoadOptions { imported_root: imported }));
+        crate::gui::item::install_lang(assets.lang.clone());
         log::info!("ressources chargées ({:?}) en {:.0} ms", assets.source, t.elapsed().as_secs_f64() * 1000.0);
         let renderer = WorldRenderer::new(&gfx, &assets);
         let gui = GuiRenderer::new(&gfx, assets.clone());
@@ -858,7 +859,14 @@ impl Client {
                     self.screens.clear();
                     self.open_screen(Box::new(screens::ingame::DeathScreen::new(&msg, hardcore)));
                 }
-                SessionEvent::Respawned => self.screens.retain(|sc| sc.name() != "death"),
+                SessionEvent::Respawned => {
+                    self.screens.retain(|sc| sc.name() != "death");
+                    // Changement de dimension : écran « terrain » jusqu'à l'arrivée des chunks.
+                    if self.screens.iter().all(|sc| sc.name() != "loading") {
+                        self.loading_ticks = 0;
+                        self.open_screen(Box::new(screens::ingame::LoadingScreen::new("Chargement du terrain")));
+                    }
+                }
                 SessionEvent::Disconnected(reason) => {
                     let single = self.session.as_ref().map(|s| s.singleplayer).unwrap_or(false);
                     self.quit_to_title(Some((if single { "Partie interrompue".into() } else { "Connexion perdue".into() }, reason)));

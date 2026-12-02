@@ -11,6 +11,7 @@
 pub mod combat;
 pub mod commands;
 pub mod config;
+pub mod dimension;
 pub mod genpool;
 pub mod net;
 pub mod server;

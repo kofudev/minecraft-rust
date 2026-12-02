@@ -42,6 +42,8 @@ pub struct ClientEntity {
     pub equipment: [ItemStack; 6],
     /// Ticks d'animation : balancement de bras, dégâts (rouge), mort.
     pub swing_ticks: u8,
+    /// Ticks restants de l'animation « mange de l'herbe » (mouton, `Special(10)`).
+    pub eat_ticks: u8,
     pub hurt_ticks: u8,
     pub death_ticks: u16,
     /// Phase de marche (animation des membres), comme limbSwing vanilla.
@@ -75,6 +77,7 @@ impl ClientEntity {
             meta,
             equipment: Default::default(),
             swing_ticks: 0,
+            eat_ticks: 0,
             hurt_ticks: 0,
             death_ticks: 0,
             limb_swing: 0.0,

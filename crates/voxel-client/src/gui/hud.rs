@@ -227,7 +227,7 @@ impl Hud {
         }
         // Nom de l'objet tenu (fondu sur 10 ticks).
         if self.held_fade > 0 && !s.held().is_empty() {
-            let name = s.held().display_name();
+            let name = crate::gui::item::stack_display_name(s.held());
             let custom = s.held().tag.as_ref().and_then(|t| t.display_name.as_ref()).is_some();
             let text = if custom { format!("§o{name}") } else { name };
             let a = ((self.held_fade * 256) / 10).min(255);

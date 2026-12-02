@@ -97,6 +97,8 @@ pub struct Level {
     pub player_effects: Vec<crate::mob::PlayerEffect>,
     /// État des mobs (apparition, budget de navigation).
     pub mobs: crate::spawn::MobWorldState,
+    /// Index des blocs portail du Nether (POI).
+    pub portals: crate::portal::PortalIndex,
 }
 
 impl Level {
@@ -125,6 +127,7 @@ impl Level {
             players: Vec::new(),
             player_effects: Vec::new(),
             mobs: crate::spawn::MobWorldState::default(),
+            portals: Default::default(),
         }
     }
 
@@ -163,6 +166,7 @@ impl Level {
         // Fluides (onBlockAdded) et redstone (onBlockAdded / onReplaced / observateurs).
         crate::fluid::on_block_set(self, pos, old, state);
         crate::redstone::on_block_set(self, pos, old, state);
+        crate::portal::on_block_set(self, pos, old, state);
         true
     }
 
@@ -235,6 +239,7 @@ impl Level {
         let items: Vec<ItemStack> = match self.block_entity(pos) {
             Some(BlockEntity::Container { items, .. }) => items.clone(),
             Some(BlockEntity::Furnace { items, .. }) => items.to_vec(),
+            Some(BlockEntity::Brewing { items, .. }) => items.to_vec(),
             _ => return,
         };
         for it in items {
@@ -401,6 +406,35 @@ impl Level {
                 self.set_block(p, ns, 0);
             }
         }
+        // Alambics.
+        let stands: Vec<BlockPos> = ticking
+            .iter()
+            .filter_map(|c| self.chunks.get(c))
+            .flat_map(|c| c.block_entities.iter().filter(|(_, be)| matches!(be, BlockEntity::Brewing { .. })).map(|(p, _)| *p))
+            .collect();
+        for p in stands {
+            let Some(c) = self.chunks.get_mut(&p.chunk()) else { continue };
+            let Some(be) = c.block_entities.get_mut(&p) else { continue };
+            let before = crate::brewing::bottles(be);
+            let r = crate::brewing::tick_brewing(be);
+            let after = crate::brewing::bottles(be);
+            if r.changed {
+                c.dirty = true;
+            }
+            if r.items_changed {
+                self.be_dirty.insert(p);
+            }
+            if r.finished {
+                self.play_sound(p.center(), "block.brewing_stand.brew", SoundCategory::Blocks, 1.0, 1.0, None);
+            }
+            if before != after {
+                let mut s = self.get(p);
+                for (i, on) in after.iter().enumerate() {
+                    s = registry().set_prop(s, &format!("has_bottle_{i}"), if *on { "true" } else { "false" });
+                }
+                self.set_block(p, s, 0);
+            }
+        }
         crate::spawn::tick(self, ticking);
         crate::redstone::tick(self);
         crate::entity::tick_entities(self);
@@ -456,6 +490,7 @@ pub fn default_block_entity(state: BlockStateId) -> Option<BlockEntity> {
         "furnace" => Some(crate::smelting::new_furnace(FurnaceKind::Furnace)),
         "smoker" => Some(crate::smelting::new_furnace(FurnaceKind::Smoker)),
         "blast_furnace" => Some(crate::smelting::new_furnace(FurnaceKind::BlastFurnace)),
+        "brewing_stand" => Some(crate::brewing::new_brewing()),
         _ if info(state).kind == Kind::Sign || info(state).kind == Kind::WallSign => {
             Some(BlockEntity::Sign { lines: Default::default(), color: "black".into() })
         }

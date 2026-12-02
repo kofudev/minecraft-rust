@@ -3,13 +3,14 @@
 //! chaque frame puis dessinée par texture (peu d'entités : coût CPU faible, aucun buffer par entité).
 use super::blockinfo::{face_shade, BlockTables, Tint};
 use super::camera::Camera;
-use super::entity_models::{animate, emit_cube, model_for, sheep_wool, Anim, CubeVertex, EntityModel};
+use super::entity_models::{animate, armor_model, emit_cube, model_for, sheep_wool, Anim, CubeVertex, EntityModel};
 use super::gpu::{self, DepthMode, GpuCtx};
 use crate::game::world::{ClientEntity, ClientWorld};
 use crate::gfx::Gfx;
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Vec3};
 use rustc_hash::FxHashMap;
+use std::f32::consts::PI;
 use std::sync::Arc;
 use voxel_assets::{Assets, BakedModel, FontMetrics, ItemModel};
 use voxel_core::{registry, BlockGetter, BlockPos, BlockStateId, ItemId, ItemStack};
@@ -82,6 +83,8 @@ pub struct EntityRenderer {
     item_cache: FxHashMap<ItemId, Arc<Vec<ItemQuad>>>,
     font: FontMetrics,
     font_cell: (f32, f32),
+    /// Creeper : âge d'apparition du gonflement (id -> âge fractionnaire).
+    swell_start: FxHashMap<u32, f32>,
     pub rendered: usize,
 }
 
@@ -96,6 +99,63 @@ fn sheep_color(c: u32) -> [f32; 3] {
     }
     let d = DYE[(c as usize) & 15];
     [(d >> 16 & 255) as f32 / 255.0 * 0.75, (d >> 8 & 255) as f32 / 255.0 * 0.75, (d & 255) as f32 / 255.0 * 0.75]
+}
+
+/// Quads d'un modèle (parties visibles, échelle bébé `AgeableModel`) transformés par `root`.
+fn model_quads(m: &EntityModel, root: &Mat4, baby: bool) -> Vec<[CubeVertex; 4]> {
+    let mut quads: Vec<[CubeVertex; 4]> = Vec::new();
+    for p in m.parts.iter().filter(|p| p.visible) {
+        let mut base = *root;
+        if baby {
+            // AgeableModel : tête et corps mis à l'échelle séparément.
+            let b = m.baby;
+            if p.head {
+                if b.head_scaled {
+                    base *= Mat4::from_scale(Vec3::splat(1.5 / b.head_scale));
+                }
+                base *= Mat4::from_translation(Vec3::new(0.0, b.head_y / 16.0, b.head_z / 16.0));
+            } else {
+                base = base
+                    * Mat4::from_scale(Vec3::splat(1.0 / b.body_scale))
+                    * Mat4::from_translation(Vec3::new(0.0, b.body_y / 16.0, 0.0));
+            }
+        }
+        let pm = base * p.matrix();
+        for c in &p.cubes {
+            emit_cube(&mut quads, &pm, c, m.tex_w, m.tex_h);
+        }
+    }
+    quads
+}
+
+/// Matériau d'armure (`ArmorMaterial`) d'un objet porté dans l'emplacement `slot` (5 tête .. 2 pieds).
+pub fn armor_material(name: &str, slot: u8) -> Option<&'static str> {
+    let (mat, piece) = name.rsplit_once('_')?;
+    let ok = matches!((piece, slot), ("helmet", 5) | ("chestplate", 4) | ("leggings", 3) | ("boots", 2));
+    if !ok {
+        return None;
+    }
+    Some(match mat {
+        "leather" => "leather",
+        "chainmail" => "chainmail",
+        "iron" => "iron",
+        "golden" => "gold",
+        "diamond" => "diamond",
+        "netherite" => "netherite",
+        _ => return None,
+    })
+}
+
+/// Couleur de l'orbe d'XP (`ExperienceOrbRenderer`) pour l'âge `t` en ticks : (r, g, b) 0..255.
+pub fn xp_orb_color(t: f32) -> [u8; 3] {
+    let f = t / 2.0;
+    [(((f).sin() + 1.0) * 0.5 * 255.0) as u8, 255, (((f + 4.188_790_3).sin() + 1.0) * 0.1 * 255.0) as u8]
+}
+
+/// Icône 0..10 de l'orbe selon sa valeur (`getTextureByXP`).
+pub fn xp_orb_icon(v: u16) -> u32 {
+    const T: [u16; 10] = [3, 7, 17, 37, 73, 149, 307, 617, 1237, 2477];
+    T.iter().filter(|&&t| v >= t).count() as u32
 }
 
 fn wrap_deg(a: f32) -> f32 {
@@ -144,7 +204,7 @@ impl EntityRenderer {
         );
         let mut textures = FxHashMap::default();
         for (name, img) in &assets.textures {
-            if name.starts_with("entity/") || name.starts_with("misc/") || name.starts_with("particle/") || name == "font/ascii" {
+            if name.starts_with("entity/") || name.starts_with("models/") || name.starts_with("misc/") || name.starts_with("particle/") || name == "font/ascii" {
                 textures.insert(name.clone(), g.texture_group(gfx, img, false, name));
             }
         }
@@ -180,6 +240,7 @@ impl EntityRenderer {
             item_cache: FxHashMap::default(),
             font: assets.font.clone(),
             font_cell: (font_img.width() as f32 / 16.0, font_img.height() as f32 / 16.0),
+            swell_start: FxHashMap::default(),
             rendered: 0,
         };
         r.set_atlas(gfx, g, atlas_view);
@@ -242,7 +303,7 @@ impl EntityRenderer {
             let mut opacity = 1.0f32;
             match &e.kind {
                 EntityKind::Player { name } => {
-                    shadow = self.living(e, "player", rel, pt, light);
+                    shadow = self.living(e, "player", rel, pt, light, tables);
                     if Some(id) != local && pos.distance_squared(eye) < 64.0 * 64.0 {
                         let label = e.meta.custom_name.clone().unwrap_or_else(|| name.clone());
                         self.name_tag(
@@ -271,7 +332,7 @@ impl EntityRenderer {
                         let tnt = voxel_core::registry().default_state("tnt");
                         self.block_model(tables, tnt, BlockPos::from_vec(pos), &m, light, false);
                     } else if model_for(t).is_some() {
-                        shadow = self.living(e, t, rel, pt, light);
+                        shadow = self.living(e, t, rel, pt, light, tables);
                         if let Some(n) = &e.meta.custom_name {
                             self.name_tag(cam, rel + Vec3::new(0.0, 2.3, 0.0), n, light, false);
                         }
@@ -288,7 +349,10 @@ impl EntityRenderer {
                     let m = Mat4::from_translation(rel) * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
                     self.block_model(tables, *state, BlockPos::from_vec(pos), &m, light, false);
                 }
-                EntityKind::ExperienceOrb { .. } => shadow = 0.15,
+                EntityKind::ExperienceOrb { value } => {
+                    self.xp_orb(cam, *value, e, rel, pt);
+                    shadow = 0.15;
+                }
             }
             if shadows && shadow > 0.0 {
                 // getDistanceToCamera renvoie la distance au carré (vanilla).
@@ -300,7 +364,8 @@ impl EntityRenderer {
     }
 
     /// LivingRenderer.render ; renvoie le rayon d'ombre.
-    fn living(&mut self, e: &ClientEntity, t: &str, rel: Vec3, pt: f32, light: [u8; 2]) -> f32 {
+    #[allow(clippy::too_many_arguments)]
+    fn living(&mut self, e: &ClientEntity, t: &str, rel: Vec3, pt: f32, light: [u8; 2], tables: &BlockTables) -> f32 {
         let Some(mut m) = model_for(t) else { return 0.0 };
         let body = lerp_angle(pt, e.prev_yaw, e.yaw);
         let head = lerp_angle(pt, e.prev_head_yaw, e.head_yaw);
@@ -319,17 +384,99 @@ impl EntityRenderer {
             swing: swing_progress,
             sneaking: e.meta.sneaking,
             on_ground: e.on_ground,
+            eat_ticks: if e.eat_ticks > 0 { (e.eat_ticks as f32 - pt).max(0.01) } else { 0.0 },
         };
         animate(&mut m, t, &a);
+        let hp = a.head_pitch.to_radians();
+        let hy = a.net_head_yaw.to_radians();
+        let bow = e.equipment[0].name().ends_with("bow") && matches!(t, "skeleton" | "stray" | "wither_skeleton");
+        if bow {
+            // SkeletonModel (bras tendus vers l'avant, arc tenu).
+            if let Some(p) = m.part_mut("right_arm") {
+                p.rot = Vec3::new(-PI / 2.0 + hp, -0.1 + hy, 0.0);
+            }
+            if let Some(p) = m.part_mut("left_arm") {
+                p.rot = Vec3::new(-1.5 + hp, 0.1 + hy + 0.4, 0.0);
+            }
+        }
+        let carried = (t == "enderman" && e.meta.variant != 0).then_some(e.meta.variant);
+        let angry = t == "enderman" && e.meta.flags & 4 != 0;
+        if t == "enderman" {
+            if carried.is_some() {
+                for (n, z) in [("right_arm", 0.05), ("left_arm", -0.05)] {
+                    if let Some(p) = m.part_mut(n) {
+                        p.rot.x = -0.5;
+                        p.rot.z = z;
+                    }
+                }
+            }
+            if angry {
+                // Bouche ouverte : la mâchoire (couche « hat ») bascule.
+                if let Some(p) = m.part_mut("hat") {
+                    p.rot.x -= 0.3;
+                }
+            }
+        }
         let mut root = Mat4::from_translation(rel) * Mat4::from_rotation_y((180.0 - body).to_radians());
         if e.death_ticks > 0 {
             let f = ((e.death_ticks as f32 + pt - 1.0) / 20.0 * 1.6).max(0.0).sqrt().min(1.0);
             root *= Mat4::from_rotation_z((f * m.death_rot).to_radians());
         }
-        root = root * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0)) * Mat4::from_translation(Vec3::new(0.0, -1.501, 0.0));
+        if angry {
+            // EndermanRenderer.getRenderOffset : tremblement quand il crie.
+            let h = (e.id.wrapping_mul(2654435761) ^ (e.age.wrapping_mul(40503))) as f32;
+            root = Mat4::from_translation(Vec3::new((h * 0.37).sin() * 0.02, 0.0, (h * 0.91).cos() * 0.02)) * root;
+        }
+        root = root * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
+        let mut swell = 0.0f32;
+        if t == "creeper" {
+            // CreeperRenderer.preRenderCallback : gonflement (mèche de 30 ticks).
+            if e.meta.flags & 1 != 0 {
+                let start = *self.swell_start.entry(e.id).or_insert(e.age as f32 + pt);
+                swell = ((e.age as f32 + pt - start).clamp(0.0, 30.0) / 28.0).min(1.0);
+                let mut f = swell;
+                let f2 = 1.0 + (f * 100.0).sin() * f * 0.01;
+                f = (f * f) * (f * f);
+                let (sxz, sy) = ((1.0 + f * 0.4) * f2, (1.0 + f * 0.1) / f2);
+                root *= Mat4::from_scale(Vec3::new(sxz, sy, sxz));
+            } else {
+                self.swell_start.remove(&e.id);
+            }
+        }
+        root *= Mat4::from_translation(Vec3::new(0.0, -1.501, 0.0));
         let hurt = e.hurt_ticks > 0 || e.death_ticks > 0;
         let texture = if t == "player" { "entity/steve" } else { m.texture };
         self.emit_model(&m, &root, texture, [1.0; 3], light, hurt, e.meta.baby);
+        if swell > 0.0 {
+            let f = swell * swell * swell * swell;
+            if ((f * 10.0) as i32) % 2 != 0 {
+                // Flash blanc (getOverlayProgress) : le modèle est redessiné en blanc translucide.
+                let big = Mat4::from_scale(Vec3::splat(1.002));
+                self.emit_model_ex(&m, &(root * big), "misc/white", [1.0, 1.0, 1.0, f.clamp(0.5, 1.0)], light, false, false, true);
+            }
+        }
+        match t {
+            "spider" | "cave_spider" => self.emit_model_ex(&m, &root, "entity/spider_eyes", [1.0; 4], [240, 240], false, false, true),
+            "enderman" => self.emit_model_ex(&m, &root, "entity/enderman/enderman_eyes", [1.0; 4], [240, 240], false, false, true),
+            _ => {}
+        }
+        if let Some(state) = carried {
+            // EndermanHeldBlockLayer.
+            let bm = root
+                * Mat4::from_translation(Vec3::new(0.0, 0.6875, -0.75))
+                * Mat4::from_rotation_x(20f32.to_radians())
+                * Mat4::from_rotation_y(45f32.to_radians())
+                * Mat4::from_translation(Vec3::new(0.25, 0.1875, 0.25))
+                * Mat4::from_scale(Vec3::new(-0.5, -0.5, 0.5))
+                * Mat4::from_rotation_y(90f32.to_radians());
+            self.block_model(tables, state as BlockStateId, BlockPos::ZERO, &bm, light, false);
+        }
+        if matches!(t, "player" | "zombie" | "husk" | "drowned" | "skeleton" | "stray" | "wither_skeleton") {
+            self.armor_layers(e, t, &a, &root, light, hurt);
+            if !e.meta.baby {
+                self.held_item(e, &m, &root, light, tables);
+            }
+        }
         // Contrat serveur (mob.rs) : flags & 2 = mouton tondu.
         if t == "sheep" && e.meta.flags & 2 == 0 {
             let mut w = sheep_wool();
@@ -340,34 +487,112 @@ impl EntityRenderer {
         m.shadow
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn emit_model(&mut self, m: &EntityModel, root: &Mat4, texture: &str, rgb: [f32; 3], light: [u8; 2], hurt: bool, baby: bool) {
-        let tex = if self.textures.contains_key(texture) { texture } else { "entity/steve" };
-        let mut quads: Vec<[CubeVertex; 4]> = Vec::new();
-        for p in m.parts.iter().filter(|p| p.visible) {
-            let mut base = *root;
-            if baby {
-                // AgeableModel : tête et corps mis à l'échelle séparément.
-                let b = m.baby;
-                if p.head {
-                    if b.head_scaled {
-                        base *= Mat4::from_scale(Vec3::splat(1.5 / b.head_scale));
-                    }
-                    base *= Mat4::from_translation(Vec3::new(0.0, b.head_y / 16.0, b.head_z / 16.0));
-                } else {
-                    base = base
-                        * Mat4::from_scale(Vec3::splat(1.0 / b.body_scale))
-                        * Mat4::from_translation(Vec3::new(0.0, b.body_y / 16.0, 0.0));
-                }
+    /// Orbe d'expérience : sprite face caméra, teinte animée, lumière maximale.
+    fn xp_orb(&mut self, cam: &Camera, value: u16, e: &ClientEntity, rel: Vec3, pt: f32) {
+        let i = xp_orb_icon(value);
+        let (cu, cv) = ((i % 4) as f32 * 0.25, (i / 4) as f32 * 0.25);
+        let [r, g, b] = xp_orb_color(e.age as f32 + pt);
+        let col = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 0.5];
+        let c = rel + Vec3::new(0.0, 0.1, 0.0);
+        let at = |x: f32, y: f32| c + cam.right * (x * 0.3) + cam.up * (y * 0.3);
+        self.batch.quad(
+            true,
+            "entity/experience_orb",
+            [
+                ev(at(-0.5, -0.25), [cu, cv + 0.25], col, Vec3::ZERO, [240, 240], false),
+                ev(at(0.5, -0.25), [cu + 0.25, cv + 0.25], col, Vec3::ZERO, [240, 240], false),
+                ev(at(0.5, 0.75), [cu + 0.25, cv], col, Vec3::ZERO, [240, 240], false),
+                ev(at(-0.5, 0.75), [cu, cv], col, Vec3::ZERO, [240, 240], false),
+            ],
+        );
+    }
+
+    /// `BipedArmorLayer` : une couche par emplacement (cuir teinté + surcouche non teintée).
+    fn armor_layers(&mut self, e: &ClientEntity, t: &str, a: &Anim, root: &Mat4, light: [u8; 2], hurt: bool) {
+        for slot in [5u8, 4, 3, 2] {
+            let stack = &e.equipment[slot as usize];
+            if stack.is_empty() {
+                continue;
             }
-            let pm = base * p.matrix();
-            for c in &p.cubes {
-                emit_cube(&mut quads, &pm, c, m.tex_w, m.tex_h);
+            let Some(mat) = armor_material(stack.name(), slot) else { continue };
+            let layer = if slot == 3 { 2 } else { 1 };
+            let mut m = armor_model(if slot == 3 { 0.5 } else { 1.0 }, slot);
+            let mut anim = *a;
+            anim.eat_ticks = 0.0;
+            animate(&mut m, if t == "player" { "zombie" } else { t }, &anim);
+            let pick = |this: &Self, suffix: &str| -> String {
+                let pack = format!("models/armor/{mat}_layer_{layer}{suffix}");
+                if this.textures.contains_key(&pack) { pack } else { format!("entity/armor/{mat}_layer_{layer}{suffix}") }
+            };
+            let tint = if mat == "leather" { stack.tag.as_ref().and_then(|t| t.color).unwrap_or(0xA06540) } else { 0xFFFFFF };
+            let rgb = [(tint >> 16 & 255) as f32 / 255.0, (tint >> 8 & 255) as f32 / 255.0, (tint & 255) as f32 / 255.0];
+            let tex = pick(self, "");
+            self.emit_model(&m, root, &tex, rgb, light, hurt, e.meta.baby);
+            if mat == "leather" {
+                let tex = pick(self, "_overlay");
+                self.emit_model_ex(&m, root, &tex, [1.0; 4], light, hurt, e.meta.baby, true);
             }
         }
-        let col = [rgb[0], rgb[1], rgb[2], 1.0];
+    }
+
+    /// `HeldItemLayer` : objet de la main droite, transformation « third person » de l'objet.
+    fn held_item(&mut self, e: &ClientEntity, m: &EntityModel, root: &Mat4, light: [u8; 2], tables: &BlockTables) {
+        let stack = &e.equipment[0];
+        if stack.is_empty() {
+            return;
+        }
+        let Some(arm) = m.parts.iter().find(|p| p.name == "right_arm") else { return };
+        let name = stack.name();
+        let is_block = matches!(self.items.get(stack.item as usize), Some(ItemModel::Block { .. }))
+            || self.baked_items.get(stack.item as usize).map(|b| b.is_some()).unwrap_or(false);
+        // Display « thirdperson_righthand » (rotation XYZ en degrés, translation en pixels, échelle).
+        let (rot, tr, sc): ([f32; 3], [f32; 3], f32) = if name == "bow" {
+            ([-80.0, 260.0, -40.0], [-1.0, -2.0, 2.5], 0.9)
+        } else if name == "crossbow" {
+            ([-90.0, 0.0, -60.0], [2.0, 0.1, -3.0], 0.9)
+        } else if name == "fishing_rod" || name == "carrot_on_a_stick" || name == "warped_fungus_on_a_stick" {
+            ([0.0, 90.0, 55.0], [0.0, 4.0, 2.5], 0.85)
+        } else if is_block {
+            ([75.0, 45.0, 0.0], [0.0, 2.5, 0.0], 0.375)
+        } else if ["_sword", "_pickaxe", "_axe", "_shovel", "_hoe"].iter().any(|s| name.ends_with(s)) || name == "stick" || name == "trident" {
+            ([0.0, -90.0, 55.0], [0.0, 4.0, 0.5], 0.85)
+        } else {
+            ([0.0, 0.0, 0.0], [0.0, 3.0, 1.0], 0.55)
+        };
+        let item_t = Mat4::from_translation(Vec3::from(tr) / 16.0)
+            * Mat4::from_euler(glam::EulerRot::XYZ, rot[0].to_radians(), rot[1].to_radians(), rot[2].to_radians())
+            * Mat4::from_scale(Vec3::splat(sc))
+            * Mat4::from_translation(Vec3::splat(-0.5));
+        let mm = *root
+            * arm.matrix()
+            * Mat4::from_rotation_x(-PI / 2.0)
+            * Mat4::from_rotation_y(PI)
+            * Mat4::from_translation(Vec3::new(1.0 / 16.0, 0.125, -0.625))
+            * item_t;
+        self.item_model(stack, &mm, light, tables);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_model(&mut self, m: &EntityModel, root: &Mat4, texture: &str, rgb: [f32; 3], light: [u8; 2], hurt: bool, baby: bool) {
+        self.emit_model_ex(m, root, texture, [rgb[0], rgb[1], rgb[2], 1.0], light, hurt, baby, false);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_model_ex(
+        &mut self,
+        m: &EntityModel,
+        root: &Mat4,
+        texture: &str,
+        col: [f32; 4],
+        light: [u8; 2],
+        hurt: bool,
+        baby: bool,
+        translucent: bool,
+    ) {
+        let tex = if self.textures.contains_key(texture) { texture } else { "entity/steve" };
+        let quads = model_quads(m, root, baby);
         for q in quads {
-            self.batch.quad(false, tex, q.map(|v| ev(v.pos, v.uv, col, v.normal, light, hurt)));
+            self.batch.quad(translucent, tex, q.map(|v| ev(v.pos, v.uv, col, v.normal, light, hurt)));
         }
     }
 
@@ -823,5 +1048,174 @@ fn item_tint(t: Tint) -> u32 {
         Tint::Foliage => 0x48B518,
         Tint::Water => 0x3F76E4,
         Tint::Constant(c) => c,
+    }
+}
+
+/// Rasterise `quads` (ortho) dans `buf` avec tampon de profondeur ; `tex` échantillonnée au plus proche,
+/// `tint` multiplicatif, `alpha_blend` pour les surcouches. `to_screen` renvoie (x, y, profondeur).
+#[allow(clippy::too_many_arguments)]
+fn raster_quads(
+    buf: &mut image::RgbaImage,
+    depth: &mut [f32],
+    quads: &[[CubeVertex; 4]],
+    tex: &image::RgbaImage,
+    tint: [f32; 3],
+    view: &Mat4,
+    origin: Vec3,
+    scale: f32,
+    alpha_blend: bool,
+) {
+    let (bw, bh) = (buf.width() as i32, buf.height() as i32);
+    let (tw, th) = (tex.width() as f32, tex.height() as f32);
+    let nm = glam::Mat3::from_mat4(*view);
+    for q in quads {
+        let n = (nm * q[0].normal).normalize_or_zero();
+        let shade = 0.62 + 0.28 * n.z.abs() + 0.10 * (-n.y).max(0.0);
+        let sv = q.map(|v| {
+            let p = view.transform_point3(v.pos);
+            Vec3::new(origin.x + p.x * scale, origin.y + p.y * scale, p.z)
+        });
+        for tri in [[0usize, 1, 2], [0, 2, 3]] {
+            let (a, b, c) = (sv[tri[0]], sv[tri[1]], sv[tri[2]]);
+            let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let (x0, x1) = (a.x.min(b.x).min(c.x).floor().max(0.0) as i32, a.x.max(b.x).max(c.x).ceil().min(bw as f32 - 1.0) as i32);
+            let (y0, y1) = (a.y.min(b.y).min(c.y).floor().max(0.0) as i32, a.y.max(b.y).max(c.y).ceil().min(bh as f32 - 1.0) as i32);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
+                    let w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                        continue;
+                    }
+                    let z = w0 * a.z + w1 * b.z + w2 * c.z;
+                    let i = (y * bw + x) as usize;
+                    if z < depth[i] {
+                        continue;
+                    }
+                    let u = w0 * q[tri[0]].uv[0] + w1 * q[tri[1]].uv[0] + w2 * q[tri[2]].uv[0];
+                    let v = w0 * q[tri[0]].uv[1] + w1 * q[tri[1]].uv[1] + w2 * q[tri[2]].uv[1];
+                    let t = tex.get_pixel(((u * tw) as u32).min(tex.width() - 1), ((v * th) as u32).min(tex.height() - 1)).0;
+                    if t[3] < 16 {
+                        continue;
+                    }
+                    let col = [
+                        (t[0] as f32 * tint[0] * shade).min(255.0),
+                        (t[1] as f32 * tint[1] * shade).min(255.0),
+                        (t[2] as f32 * tint[2] * shade).min(255.0),
+                    ];
+                    let out = if alpha_blend && t[3] < 255 {
+                        let o = buf.get_pixel(x as u32, y as u32).0;
+                        let k = t[3] as f32 / 255.0;
+                        [0, 1, 2].map(|j| (o[j] as f32 * (1.0 - k) + col[j] * k) as u8)
+                    } else {
+                        [col[0] as u8, col[1] as u8, col[2] as u8]
+                    };
+                    buf.put_pixel(x as u32, y as u32, image::Rgba([out[0], out[1], out[2], 255]));
+                    depth[i] = z;
+                }
+            }
+        }
+    }
+}
+
+/// Aperçu 3D du joueur de l'inventaire (`InventoryScreen.drawEntityOnScreen`) rasterisé sur le CPU :
+/// modèle `player` + armure, suit la souris. `mx`, `my` = décalage vanilla de la souris
+/// (`guiLeft + 51 - mouseX`, `guiTop + 75 - 50 - mouseY`). Image `w` x `h` (zone 51x72 mise à l'échelle).
+pub fn render_player_preview(assets: &Assets, equipment: &[ItemStack; 6], mx: f32, my: f32, w: u32, h: u32) -> image::RgbaImage {
+    const SS: u32 = 2;
+    let (bw, bh) = (w * SS, h * SS);
+    let mut buf = image::RgbaImage::new(bw, bh);
+    let mut depth = vec![f32::NEG_INFINITY; (bw * bh) as usize];
+    let (f, f1) = ((mx / 40.0).atan(), (my / 40.0).atan());
+    let body_yaw = 180.0 + f * 20.0;
+    let a = Anim { net_head_yaw: f * 20.0, head_pitch: -f1 * 20.0, on_ground: true, ..Default::default() };
+    let root = Mat4::from_rotation_y((180.0 - body_yaw).to_radians()) * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0)) * Mat4::from_translation(Vec3::new(0.0, -1.501, 0.0));
+    // View : Rz(180) puis Rx(f1 * 20 deg) comme `drawEntityOnScreen`.
+    let view = Mat4::from_rotation_z(PI) * Mat4::from_rotation_x(f1 * 20f32.to_radians());
+    let k = w as f32 / 51.0 * SS as f32;
+    let origin = Vec3::new(25.5 * k, 67.0 * k, 0.0);
+    let scale = 30.0 * k;
+    let tex_of = |name: &str| assets.textures.get(name).unwrap_or_else(|| assets.texture("entity/steve"));
+    let mut m = model_for("player").expect("modèle joueur");
+    animate(&mut m, "player", &a);
+    raster_quads(&mut buf, &mut depth, &model_quads(&m, &root, false), tex_of("entity/steve"), [1.0; 3], &view, origin, scale, false);
+    for slot in [5u8, 4, 3, 2] {
+        let stack = &equipment[slot as usize];
+        let Some(mat) = (!stack.is_empty()).then(|| armor_material(stack.name(), slot)).flatten() else { continue };
+        let layer = if slot == 3 { 2 } else { 1 };
+        let mut am = armor_model(if slot == 3 { 0.5 } else { 1.0 }, slot);
+        animate(&mut am, "zombie", &a);
+        let quads = model_quads(&am, &root, false);
+        let pick = |suffix: &str| {
+            let pack = format!("models/armor/{mat}_layer_{layer}{suffix}");
+            if assets.textures.contains_key(&pack) { pack } else { format!("entity/armor/{mat}_layer_{layer}{suffix}") }
+        };
+        let tint = if mat == "leather" { stack.tag.as_ref().and_then(|t| t.color).unwrap_or(0xA06540) } else { 0xFFFFFF };
+        let rgb = [(tint >> 16 & 255) as f32 / 255.0, (tint >> 8 & 255) as f32 / 255.0, (tint & 255) as f32 / 255.0];
+        raster_quads(&mut buf, &mut depth, &quads, tex_of(&pick("")), rgb, &view, origin, scale, false);
+        if mat == "leather" {
+            raster_quads(&mut buf, &mut depth, &quads, tex_of(&pick("_overlay")), [1.0; 3], &view, origin, scale, true);
+        }
+    }
+    // Réduction SS x SS (moyenne pondérée par l'alpha).
+    let mut out = image::RgbaImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let (mut acc, mut n) = ([0u32; 3], 0u32);
+            for dy in 0..SS {
+                for dx in 0..SS {
+                    let p = buf.get_pixel(x * SS + dx, y * SS + dy).0;
+                    if p[3] > 0 {
+                        for j in 0..3 {
+                            acc[j] += p[j] as u32;
+                        }
+                        n += 1;
+                    }
+                }
+            }
+            if n > 0 {
+                out.put_pixel(x, y, image::Rgba([(acc[0] / n) as u8, (acc[1] / n) as u8, (acc[2] / n) as u8, (255 * n / (SS * SS)) as u8]));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sheep_wool_colors_follow_dye_table() {
+        assert_eq!(sheep_color(0), [0.9019608; 3]);
+        let o = sheep_color(1); // orange 0xF9801D x 0.75
+        assert!((o[0] - 0xF9 as f32 / 255.0 * 0.75).abs() < 1e-6);
+        assert!((o[1] - 0x80 as f32 / 255.0 * 0.75).abs() < 1e-6);
+        assert!((o[2] - 0x1D as f32 / 255.0 * 0.75).abs() < 1e-6);
+        let b = sheep_color(15); // noir
+        assert!(b[0] < 0.12 && b[1] < 0.12);
+    }
+
+    #[test]
+    fn armor_materials_and_slots() {
+        assert_eq!(armor_material("iron_helmet", 5), Some("iron"));
+        assert_eq!(armor_material("golden_boots", 2), Some("gold"));
+        assert_eq!(armor_material("iron_helmet", 4), None);
+        assert_eq!(armor_material("turtle_helmet", 5), None);
+        assert_eq!(armor_material("netherite_leggings", 3), Some("netherite"));
+    }
+
+    #[test]
+    fn xp_orb_icons_and_colors() {
+        assert_eq!(xp_orb_icon(1), 0);
+        assert_eq!(xp_orb_icon(3), 1);
+        assert_eq!(xp_orb_icon(17), 3);
+        assert_eq!(xp_orb_icon(5000), 10);
+        assert_eq!(xp_orb_color(0.0), [127, 255, (((4.188_790_3f32).sin() + 1.0) * 0.1 * 255.0) as u8]);
     }
 }

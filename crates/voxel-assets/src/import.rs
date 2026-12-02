@@ -57,6 +57,28 @@ const MAX_JSON: u64 = 4 << 20;
 const MAX_OGG: u64 = 8 << 20;
 const MAX_SOUND_TOTAL: u64 = 384 << 20;
 const MAX_WALK: usize = 60_000;
+/// Bornes du fichier de langue : entrées, taille de clé et de valeur.
+const MAX_LANG_ENTRIES: usize = 20_000;
+const MAX_LANG_STR: usize = 1024;
+
+/// Analyse un `lang/*.json` vanilla (objet plat clé -> texte) en ignorant les entrées non textuelles
+/// ou démesurées ; renvoie une table vide si le JSON est invalide.
+pub fn parse_lang(json: &str) -> rustc_hash::FxHashMap<String, String> {
+    let mut out = rustc_hash::FxHashMap::default();
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(json) else { return out };
+    for (k, v) in map {
+        if out.len() >= MAX_LANG_ENTRIES {
+            log::warn!("import : fichier de langue tronqué à {MAX_LANG_ENTRIES} entrées");
+            break;
+        }
+        if let serde_json::Value::String(s) = v {
+            if k.len() <= MAX_LANG_STR && s.len() <= MAX_LANG_STR {
+                out.insert(k, s);
+            }
+        }
+    }
+    out
+}
 
 /// Valide un chemin relatif d'archive (séparateur `/`) et le convertit en `PathBuf`.
 pub fn safe_relative(name: &str) -> Result<PathBuf, ImportError> {
@@ -314,6 +336,9 @@ pub fn load_pack(root: &Path) -> Result<RawPack, ImportError> {
             }
         }
     }
+    if let Some(s) = read_bounded(&base.join("lang").join("fr_fr.json"), MAX_JSON).and_then(|d| String::from_utf8(d).ok()) {
+        pack.lang = parse_lang(&s);
+    }
     pack.sounds = load_sounds(&base);
     if pack.textures.is_empty() && pack.models.is_empty() && pack.sounds.events.is_empty() {
         return Err(ImportError::Empty(root.display().to_string()));
@@ -503,6 +528,25 @@ mod tests {
         assert!(matches!(copy_sounds_from_index(&mc, index.as_bytes(), &out), Err(ImportError::Hash(_))));
         let _ = std::fs::remove_dir_all(&mc);
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn langue_chargee_et_bornee() {
+        let l = parse_lang(r#"{"item.minecraft.apple":"Pomme","block.minecraft.stone":"Pierre","n":3,"x":null}"#);
+        assert_eq!(l.len(), 2);
+        assert_eq!(l["item.minecraft.apple"], "Pomme");
+        assert!(parse_lang("pas du json").is_empty());
+        let long = format!(r#"{{"a":"{}"}}"#, "x".repeat(MAX_LANG_STR + 1));
+        assert!(parse_lang(&long).is_empty());
+        // Pack importé complet avec langue.
+        let dir = tmpdir("lang");
+        std::fs::create_dir_all(dir.join("assets/minecraft/lang")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/minecraft/textures/block")).unwrap();
+        std::fs::write(dir.join("assets/minecraft/textures/block/stone.png"), png(16, 16)).unwrap();
+        std::fs::write(dir.join("assets/minecraft/lang/fr_fr.json"), r#"{"item.minecraft.apple":"Pomme"}"#).unwrap();
+        let pack = load_pack(&dir).unwrap();
+        assert_eq!(pack.lang.get("item.minecraft.apple").map(String::as_str), Some("Pomme"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

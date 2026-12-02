@@ -382,6 +382,9 @@ pub fn update_shape(
     let r = registry();
     let k = info(state).kind;
     let same_block = r.block_id_of(nstate) == r.block_id_of(state);
+    if crate::portal::is_nether_portal(state) {
+        return crate::portal::update_shape(level, state, pos, dir, nstate);
+    }
     match k {
         Kind::Door { .. } => {
             let lower = prop(state, "half") == "lower";
@@ -921,6 +924,20 @@ fn toggle_sound(level: &mut Level, pos: BlockPos, opening: bool, wooden: bool, k
 /// `onBlockActivated`.
 pub fn use_block(level: &mut Level, pos: BlockPos, state: BlockStateId, player_facing: Direction) -> Interaction {
     let r = registry();
+    // Postes de travail : table d'enchantement, enclumes, alambic.
+    match r.block_of(state).name.as_str() {
+        "enchanting_table" => return Interaction::Open { ty: WindowType::Enchanting, title: "Enchant".into(), positions: vec![pos] },
+        "anvil" | "chipped_anvil" | "damaged_anvil" => {
+            return Interaction::Open { ty: WindowType::Anvil, title: "Repair & Name".into(), positions: vec![pos] }
+        }
+        "brewing_stand" => {
+            if level.block_entity(pos).is_none() {
+                level.set_block_entity(pos, crate::brewing::new_brewing());
+            }
+            return Interaction::Open { ty: WindowType::Brewing, title: "Brewing Stand".into(), positions: vec![pos] };
+        }
+        _ => {}
+    }
     match info(state).kind {
         Kind::Door { iron: false } => {
             let open = prop(state, "open") != "true";

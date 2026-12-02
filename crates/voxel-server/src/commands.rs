@@ -1,12 +1,12 @@
 //! Commandes de chat / console (`/gamemode`, `/tp`, `/time`, `/give`...).
 use crate::server::Server;
 use glam::DVec3;
-use voxel_core::{registry, BlockPos, Difficulty, GameMode, ItemStack};
+use voxel_core::{registry, BlockPos, Difficulty, Dimension, GameMode, ItemStack};
 use voxel_net::{ChatKind, S2C};
 
 const HELP: &str = "Commandes : /help, /list, /seed, /gamemode <mode> [joueur], /tp <x y z | joueur> [cible], /time set|add|query, \
 /give <joueur> <objet> [n], /weather clear|rain|thunder, /kill [joueur], /difficulty <niv>, /spawnpoint [joueur] [x y z], \
-/setworldspawn [x y z], /say <msg>, /gamerule <règle> [valeur], /op /deop <joueur>, /save-all, /stop";
+/setworldspawn [x y z], /dimension <overworld|the_nether|the_end> (test, non vanilla), /say <msg>, /gamerule <règle> [valeur], /op /deop <joueur>, /save-all, /stop";
 
 /// Exécute une commande (sans le '/'). `sender` = index de session, `None` = console.
 pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<String> {
@@ -72,6 +72,27 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
                     .collect(),
                 Err(e) => vec![e],
             }
+        }
+        // Commande de test NON vanilla : voyage comme par un portail (échelle 8, portail trouvé/créé,
+        // plateforme de l'End) sans en exiger un.
+        "dimension" => {
+            let dest = match args.get(1).copied() {
+                Some("overworld") => Dimension::Overworld,
+                Some("the_nether") | Some("nether") => Dimension::Nether,
+                Some("the_end") | Some("end") => Dimension::End,
+                _ => return vec!["Usage : /dimension <overworld|the_nether|the_end>".into()],
+            };
+            let Some(i) = sender else { return vec!["/dimension : commande de joueur".into()] };
+            let p = &mut server.sessions[i].p;
+            if p.dead {
+                return vec!["Vous êtes mort".into()];
+            }
+            p.portal.request = Some(voxel_game::portal::PortalRequest {
+                dest,
+                kind: voxel_game::portal::PortalKind::Command,
+                axis: voxel_core::Axis::X,
+            });
+            vec![format!("Transfert vers {}...", dest.name())]
         }
         "tp" | "teleport" => {
             let (who, dest): (Vec<usize>, Option<DVec3>) = match args.len() {

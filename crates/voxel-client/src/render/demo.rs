@@ -40,6 +40,19 @@ pub fn populate(world: &mut ClientWorld, view: &mut RenderView) {
                 yaw,
                 EntityMeta { variant: (i as u32 * 3) % 16, ..Default::default() },
             );
+            match *k {
+                "creeper" => e.meta.flags = 1,
+                "enderman" => {
+                    e.meta.variant = voxel_core::registry().default_state("grass_block") as u32;
+                    e.meta.flags = 4;
+                }
+                "zombie" => {
+                    e.equipment = ["iron_sword", "", "iron_boots", "iron_leggings", "iron_chestplate", "iron_helmet"].map(|n| ItemStack::of(n, 1));
+                }
+                "skeleton" => e.equipment[0] = ItemStack::of("bow", 1),
+                "sheep" => e.eat_ticks = 20,
+                _ => {}
+            }
             e.limb_swing = i as f32 * 2.0;
             e.limb_swing_amount = 0.6;
             e.prev_limb_swing_amount = 0.6;
@@ -50,7 +63,17 @@ pub fn populate(world: &mut ClientWorld, view: &mut RenderView) {
         p.y = ground(world, p.x, p.z);
         let yaw = view.yaw + 160.0;
         let pl = ClientEntity::new(200, EntityKind::Player { name: "Steve".into() }, p, yaw, 0.0, yaw + 20.0, EntityMeta::default());
+        let mut pl = pl;
+        pl.equipment = ["diamond_sword", "", "diamond_boots", "golden_leggings", "diamond_chestplate", "leather_helmet"].map(|n| {
+            if n.is_empty() { ItemStack::EMPTY } else { ItemStack::of(n, 1) }
+        });
         world.entities.insert(pl.id, pl);
+        for (i, v) in [1u16, 20, 150].iter().enumerate() {
+            let mut p = view.eye + d * 5.0 - side * (1.0 + i as f64 * 0.7);
+            p.y = ground(world, p.x, p.z) + 0.6;
+            let o = ClientEntity::new(400 + i as u32, EntityKind::ExperienceOrb { value: *v }, p, 0.0, 0.0, 0.0, EntityMeta::default());
+            world.entities.insert(o.id, o);
+        }
         for (i, name) in ["diamond_sword", "oak_log", "apple"].iter().enumerate() {
             let mut p = view.eye + d * 5.0 + side * (i as f64 * 0.8);
             p.y = ground(world, p.x, p.z);

@@ -30,7 +30,71 @@ pub const NAMES: &[&str] = &[
     "experience_orb",
     "minecart",
     "projectiles/arrow",
+    "armor/leather_layer_1",
+    "armor/leather_layer_2",
+    "armor/leather_layer_1_overlay",
+    "armor/leather_layer_2_overlay",
+    "armor/chainmail_layer_1",
+    "armor/chainmail_layer_2",
+    "armor/iron_layer_1",
+    "armor/iron_layer_2",
+    "armor/gold_layer_1",
+    "armor/gold_layer_2",
+    "armor/diamond_layer_1",
+    "armor/diamond_layer_2",
+    "armor/netherite_layer_1",
+    "armor/netherite_layer_2",
 ];
+
+/// Armure portée (`BipedArmorLayer`), 64x32 aux boîtes du `BipedModel` : tête (0,0) 8x8x8,
+/// chapeau (32,0), torse (16,16) 8x12x4, bras (40,16) 4x12x4, jambes (0,16) 4x12x4.
+/// `layer2` = jambières (torse + jambes seulement). Dessin original : plaques à rivets.
+fn armor(r: &mut Rng, name: &str) -> RgbaImage {
+    let layer2 = name.contains("layer_2");
+    let mat = name.trim_start_matches("armor/").split("_layer").next().unwrap_or("iron");
+    let base = match mat {
+        "leather" => rgb(0xC8C4BC),
+        "chainmail" => rgb(0x8A8E94),
+        "gold" => rgb(0xE8C040),
+        "diamond" => rgb(0x40D8C8),
+        "netherite" => rgb(0x4A4448),
+        _ => rgb(0xD0D2D6),
+    };
+    let overlay = name.ends_with("overlay");
+    let mut img = new_img(64, 32);
+    let mut boxes: Vec<(i32, i32, i32, i32, i32)> = vec![(16, 16, 8, 12, 4), (0, 16, 4, 12, 4)];
+    if !layer2 {
+        boxes.extend([(0, 0, 8, 8, 8), (40, 16, 4, 12, 4)]);
+    }
+    for (u, v, w, h, d) in boxes {
+        paint_box(&mut img, u, v, w, h, d, |f, x, y| {
+            if overlay {
+                // Coutures du cuir : points clairs sur les bords des faces.
+                return if (x + y) % 4 == 0 && (x == 0 || y == 0) && !matches!(f, Face::Top | Face::Bottom) { rgb(0xFFFFFF) } else { [0; 4] };
+            }
+            let k = match f {
+                Face::Top => 1.1,
+                Face::Bottom => 0.7,
+                _ => 1.0 - 0.015 * y as f32,
+            };
+            let mut c = shade(base, k * (1.0 + (r.f() - 0.5) * 0.12));
+            if mat == "chainmail" && (x + y) % 2 == 0 {
+                c = shade(c, 0.78);
+            }
+            if x % 4 == 1 && y % 5 == 2 {
+                c = shade(c, 1.2);
+            }
+            c
+        });
+    }
+    if !overlay && !layer2 {
+        // Fente de visière sur le devant du casque.
+        let (fx, fy) = front(0, 0, 8);
+        img.hline(fx + 1, fy + 4, 6, shade(base, 0.35));
+    }
+    img
+}
+
 
 #[derive(Clone, Copy, PartialEq)]
 enum Face {
@@ -347,6 +411,7 @@ pub fn generate(name: &str) -> RgbaImage {
         "chest/normal_left" | "chest/normal_right" => chest(r, rgb(0xA07840), rgb(0x4A3418), rgb(0xA8A8B0), 15),
         "chest/trapped" => chest(r, rgb(0xA07840), rgb(0x8A2A20), rgb(0xA8A8B0), 14),
         "chest/ender" => chest(r, rgb(0x1A2A28), rgb(0x0A1210), rgb(0x40C8A0), 14),
+        n if n.starts_with("armor/") => armor(r, n),
         "experience_orb" => {
             // 4x4 cellules de 16x16, orbes de tailles croissantes (gris-vert teinté par le client).
             let mut img = new_img(64, 64);

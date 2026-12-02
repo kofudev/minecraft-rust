@@ -189,6 +189,12 @@ pub enum WindowType {
     Chest {
         rows: u8,
     },
+    /// Table d'enchantement : 0 = objet, 1 = lapis-lazuli (état propre à la fenêtre).
+    Enchanting,
+    /// Enclume : 0 = gauche, 1 = droite, 2 = résultat.
+    Anvil,
+    /// Alambic : 0..=2 bouteilles, 3 ingrédient, 4 poudre de blaze.
+    Brewing,
 }
 
 impl WindowType {
@@ -199,6 +205,9 @@ impl WindowType {
             WindowType::Crafting => 9,
             WindowType::Furnace => 3,
             WindowType::Chest { rows } => rows as usize * 9,
+            WindowType::Enchanting => 2,
+            WindowType::Anvil => 3,
+            WindowType::Brewing => 5,
         }
     }
 }
@@ -220,6 +229,14 @@ pub enum Rule {
     FurnaceFuel,
     /// Sortie de four (pas de dépôt).
     Output,
+    /// Objet à enchanter (1 seul).
+    EnchantItem,
+    Lapis,
+    /// Résultat de l'enclume (retrait seulement ; consommation faite par l'appelant).
+    AnvilOutput,
+    BrewBottle,
+    BrewIngredient,
+    BrewFuel,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -271,6 +288,25 @@ pub fn layout(t: WindowType) -> Vec<SlotDef> {
             }
             inv_slots(&mut v);
         }
+        WindowType::Enchanting => {
+            v.push(SlotDef { storage: Storage::Ext(0), rule: Rule::EnchantItem });
+            v.push(SlotDef { storage: Storage::Ext(1), rule: Rule::Lapis });
+            inv_slots(&mut v);
+        }
+        WindowType::Anvil => {
+            v.push(SlotDef { storage: Storage::Ext(0), rule: Rule::Any });
+            v.push(SlotDef { storage: Storage::Ext(1), rule: Rule::Any });
+            v.push(SlotDef { storage: Storage::Ext(2), rule: Rule::AnvilOutput });
+            inv_slots(&mut v);
+        }
+        WindowType::Brewing => {
+            for i in 0..3 {
+                v.push(SlotDef { storage: Storage::Ext(i), rule: Rule::BrewBottle });
+            }
+            v.push(SlotDef { storage: Storage::Ext(3), rule: Rule::BrewIngredient });
+            v.push(SlotDef { storage: Storage::Ext(4), rule: Rule::BrewFuel });
+            inv_slots(&mut v);
+        }
     }
     v
 }
@@ -292,6 +328,8 @@ pub struct ClickOutcome {
     pub crafted: u32,
     /// Objets retirés de la sortie d'un four (XP).
     pub smelted_taken: u32,
+    /// Le résultat de l'enclume a été retiré (l'appelant facture les niveaux et consomme les entrées).
+    pub anvil_taken: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -366,7 +404,12 @@ impl<'a> Window<'a> {
     fn may_place(&self, i: usize, s: &ItemStack) -> bool {
         match self.rule(i) {
             Rule::Any => true,
-            Rule::Result | Rule::Output => false,
+            Rule::Result | Rule::Output | Rule::AnvilOutput => false,
+            Rule::EnchantItem => true,
+            Rule::Lapis => s.name() == "lapis_lazuli",
+            Rule::BrewBottle => crate::brewing::is_bottle(s),
+            Rule::BrewIngredient => crate::brewing::ingredient_item_valid(s),
+            Rule::BrewFuel => s.name() == "blaze_powder",
             Rule::Armor(a) => armor_slot_of(s.item) == Some(a),
             Rule::FurnaceFuel => crate::smelting::is_fuel(s.item) || s.name() == "bucket",
         }
@@ -374,7 +417,7 @@ impl<'a> Window<'a> {
     /// `Slot.getItemStackLimit`.
     fn limit(&self, i: usize, _s: &ItemStack) -> u8 {
         match self.rule(i) {
-            Rule::Armor(_) => 1,
+            Rule::Armor(_) | Rule::EnchantItem | Rule::BrewBottle => 1,
             _ => 64,
         }
     }
@@ -410,6 +453,7 @@ impl<'a> Window<'a> {
                 self.refresh();
             }
             Rule::Output => self.out.smelted_taken += taken.count as u32,
+            Rule::AnvilOutput => self.out.anvil_taken = true,
             _ => {}
         }
     }
@@ -517,6 +561,42 @@ impl<'a> Window<'a> {
                     }
                 } else {
                     self.merge(&mut s, 3, 39, false)
+                }
+            }
+            WindowType::Enchanting => {
+                if index < 2 {
+                    self.merge(&mut s, 2, 38, true)
+                } else if s.name() == "lapis_lazuli" {
+                    self.merge(&mut s, 1, 2, true)
+                } else if self.get(0).is_empty() {
+                    let single = s.split(1);
+                    self.set(0, single);
+                    true
+                } else {
+                    false
+                }
+            }
+            WindowType::Anvil => {
+                if index < 3 {
+                    self.merge(&mut s, 3, 39, true)
+                } else {
+                    self.merge(&mut s, 0, 2, false)
+                }
+            }
+            WindowType::Brewing => {
+                if index < 5 {
+                    self.merge(&mut s, 5, 41, true)
+                } else if s.name() == "blaze_powder" {
+                    // Carburant d'abord, puis ingrédient (force) s'il reste de la poudre.
+                    self.merge(&mut s, 4, 5, false) || self.merge(&mut s, 3, 4, false)
+                } else if crate::brewing::ingredient_item_valid(&s) {
+                    self.merge(&mut s, 3, 4, false)
+                } else if crate::brewing::is_bottle(&s) && s.count == 1 {
+                    self.merge(&mut s, 0, 3, false)
+                } else if index < 32 {
+                    self.merge(&mut s, 32, 41, false)
+                } else {
+                    self.merge(&mut s, 5, 32, false)
                 }
             }
             WindowType::Chest { rows } => {

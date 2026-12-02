@@ -5,9 +5,12 @@
 //! fournit le temps de minage (`break_progress_per_tick`) pour l'animation de casse.
 
 pub mod ai;
+pub mod anvil;
 pub mod block_info;
 pub mod blocks;
+pub mod brewing;
 pub mod crafting;
+pub mod enchanting;
 pub mod entity;
 pub mod fluid;
 pub mod growth;
@@ -18,11 +21,14 @@ pub mod level;
 pub mod loot;
 pub mod mob;
 pub mod physics;
+pub mod potion;
 pub mod player;
+pub mod portal;
 pub mod redstone;
 pub mod projectile;
 pub mod rng;
 pub mod smelting;
 pub mod spawn;
+pub mod workstation;
 
 pub use level::{Broadcast, GameRules, Level};

@@ -61,6 +61,8 @@ pub struct Assets {
     pub item_models: ItemModels,
     pub font: FontMetrics,
     pub sounds: SoundLibrary,
+    /// Traductions du pack importé (`lang/fr_fr.json`), clé vanilla -> texte. Vide avec le pack de secours.
+    pub lang: FxHashMap<String, String>,
 }
 
 impl Assets {
@@ -83,7 +85,14 @@ impl Assets {
         let (atlas, block_models, item_models) = model::bake_all(&mut pack);
         let font = font::FontMetrics::from_image(pack.textures.get("font/ascii"));
         let sounds = std::mem::take(&mut pack.sounds);
-        Assets { source, atlas, textures: pack.textures, block_models, item_models, font, sounds }
+        let lang = std::mem::take(&mut pack.lang);
+        Assets { source, atlas, textures: pack.textures, block_models, item_models, font, sounds, lang }
+    }
+
+    /// Nom traduit d'un objet ou bloc (`item.minecraft.x` puis `block.minecraft.x`), None sans traduction.
+    pub fn translated_name(&self, name: &str) -> Option<&str> {
+        let n = name.strip_prefix("minecraft:").unwrap_or(name);
+        self.lang.get(&format!("item.minecraft.{n}")).or_else(|| self.lang.get(&format!("block.minecraft.{n}"))).map(String::as_str)
     }
 
     /// Texture hors atlas ; une texture « manquante » (damier) si absente.
@@ -104,6 +113,8 @@ pub struct RawPack {
     /// JSON `models/<chemin>.json` par nom ("block/cube_all", "item/stick").
     pub models: FxHashMap<String, String>,
     pub sounds: SoundLibrary,
+    /// Langue du pack importé (`lang/fr_fr.json`), vide sinon.
+    pub lang: FxHashMap<String, String>,
 }
 
 /// Répertoire conventionnel de l'import local (exclu de Git).

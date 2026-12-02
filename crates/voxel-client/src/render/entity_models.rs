@@ -90,6 +90,8 @@ pub struct Anim {
     pub swing: f32,
     pub sneaking: bool,
     pub on_ground: bool,
+    /// Ticks restants de l'animation « le mouton mange » (40 -> 0), 0 = aucune.
+    pub eat_ticks: f32,
 }
 
 const BIPED_BABY: Baby = Baby { head_scaled: true, head_y: 16.0, head_z: 0.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 };
@@ -115,6 +117,26 @@ fn biped(texture: &'static str, th: f32, player: bool) -> EntityModel {
         parts.push(Part::new("left_leg", [1.9, 12.0, 0.0]).mcube(0.0, 16.0, [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], 0.0));
     }
     EntityModel { texture, tex_w: 64.0, tex_h: th, parts, baby: BIPED_BABY, death_rot: 90.0, shadow: 0.5 }
+}
+
+/// Modèle d'armure `BipedModel` (couche 1 : `grow` 1.0 ; jambières : 0.5), textures 64x32.
+/// `slot` : 5 tête, 4 torse, 3 jambes, 2 pieds (visibilité des parties comme `setSlotVisibility`).
+pub fn armor_model(grow: f32, slot: u8) -> EntityModel {
+    let mut m = biped("models/armor", 32.0, false);
+    m.parts.retain(|p| p.name != "hat");
+    for p in m.parts.iter_mut() {
+        for c in p.cubes.iter_mut() {
+            c.grow = grow;
+        }
+        p.visible = match slot {
+            5 => p.name == "head",
+            4 => matches!(p.name, "body" | "right_arm" | "left_arm"),
+            3 => matches!(p.name, "body" | "right_leg" | "left_leg"),
+            _ => matches!(p.name, "right_leg" | "left_leg"),
+        };
+    }
+    // Les jambières ont les jambes sans le décalage de 0.0 du torse (BipedModel(0.5)).
+    m
 }
 
 fn quadruped(texture: &'static str, height: f32, baby: Baby, shadow: f32) -> EntityModel {
@@ -324,6 +346,16 @@ pub fn animate(m: &mut EntityModel, type_name: &str, a: &Anim) {
                 p.rot.x = hp;
                 p.rot.y = hy;
             });
+            if t == "sheep" && a.eat_ticks > 0.0 {
+                // SheepModel.setLivingAnimations : tête baissée vers l'herbe, mâchonnement.
+                let (k, pt) = (a.eat_ticks, 0.0);
+                let down = if (4.0..=36.0).contains(&k) { 1.0 } else if k < 4.0 { k / 4.0 } else { -(k - 40.0 - pt) / 4.0 };
+                let ang = if k > 4.0 && k <= 36.0 { PI / 5.0 + 0.219_911_5 * ((k - 4.0) / 32.0 * 28.7).sin() } else { PI / 5.0 };
+                set(m, "head", |p| {
+                    p.pivot.y = 6.0 + down * 9.0;
+                    p.rot.x = ang;
+                });
+            }
             set(m, "body", |p| p.rot.x = PI / 2.0);
             set(m, "leg_back_right", |p| p.rot.x = (ls * 0.6662).cos() * 1.4 * la);
             set(m, "leg_back_left", |p| p.rot.x = (ls * 0.6662 + PI).cos() * 1.4 * la);

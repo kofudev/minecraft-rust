@@ -18,6 +18,9 @@ pub const NAMES: &[&str] = &[
     "container/generic_54",
     "container/dispenser",
     "container/hopper",
+    "container/enchanting_table",
+    "container/anvil",
+    "container/brewing_stand",
     "container/creative_inventory/tabs",
     "container/creative_inventory/tab_items",
     "container/creative_inventory/tab_item_search",
@@ -37,6 +40,9 @@ pub fn generate(name: &str) -> Option<RgbaImage> {
         "container/generic_54" => generic_54(),
         "container/dispenser" => dispenser(),
         "container/hopper" => hopper(),
+        "container/enchanting_table" => enchanting_table(),
+        "container/anvil" => anvil(),
+        "container/brewing_stand" => brewing_stand(),
         "container/creative_inventory/tabs" => creative_tabs(),
         "container/creative_inventory/tab_items" => creative_items(false),
         "container/creative_inventory/tab_item_search" => creative_items(true),
@@ -429,6 +435,114 @@ fn hopper() -> RgbaImage {
     panel(&mut img, 0, 0, 176, 133, true, true);
     slot_grid(&mut img, 43, 19, 5, 1);
     player_inventory(&mut img, 51, 109);
+    img
+}
+
+/// Table d'enchantement (UV vanilla) : fond 176x166 ; boutons d'offre 108x19 en (0,166) normal,
+/// (0,185) désactivé, (0,204) survolé ; icônes de niveau 16x16 en (16*n,223) actives et (16*n,239) grisées.
+fn enchanting_table() -> RgbaImage {
+    let mut img = sheet();
+    panel(&mut img, 0, 0, 176, 166, true, true);
+    // Socle sombre à la place du livre 3D (dessin original, le client ne rend pas le livre).
+    img.rect(8, 14, 46, 57, rgb(0x2A2530));
+    img.frame(8, 14, 46, 57, OUT);
+    img.rect(10, 16, 42, 53, rgb(0x3B2F4A));
+    img.rect(18, 30, 26, 22, rgb(0x6B3FA0));
+    img.frame(18, 30, 26, 22, rgb(0x2A1848));
+    img.vline(31, 30, 22, rgb(0x2A1848));
+    img.hline(22, 36, 6, rgb(0xC9B6E8));
+    img.hline(35, 36, 6, rgb(0xC9B6E8));
+    img.hline(22, 41, 6, rgb(0xC9B6E8));
+    img.hline(35, 41, 6, rgb(0xC9B6E8));
+    slot(&mut img, 14, 46); // objet (15,47)
+    slot(&mut img, 34, 46); // lapis (35,47)
+    player_inventory(&mut img, 84, 142);
+    // Boutons d'offre.
+    for (y, body, edge, light) in [(166, rgb(0x8C8A86), rgb(0x3A3838), rgb(0xC4C2BE)), (185, rgb(0x6A6866), rgb(0x2A2828), rgb(0x8C8A86)), (204, rgb(0x9A94B8), rgb(0x3A3358), rgb(0xD8D2F0))] {
+        img.rect(0, y, 108, 19, body);
+        img.frame(0, y, 108, 19, edge);
+        img.hline(1, y + 1, 106, light);
+        img.vline(1, y + 1, 17, light);
+        img.hline(1, y + 17, 106, shade(body, 0.7));
+        img.vline(106, y + 1, 17, shade(body, 0.7));
+    }
+    // Icônes de niveau : 1, 2, 3 pastilles.
+    for n in 0..3 {
+        for (y, col) in [(223, rgb(0x80FF20)), (239, rgb(0x407F10))] {
+            let x = 16 * n;
+            img.rect(x + 1, y + 1, 14, 14, shade(col, 0.35));
+            img.frame(x + 1, y + 1, 14, 14, col);
+            for k in 0..=n {
+                let cx = x + 8 - n + 2 * k - (n == 0) as i32 * 0;
+                img.rect(cx - (n == 2) as i32 * 0, y + 5, 2, 6, col);
+            }
+        }
+    }
+    img
+}
+
+/// Enclume (UV vanilla) : fond 176x166 ; champ de texte 110x16 en (0,166) actif et (0,182) inactif ;
+/// croix « impossible » 28x21 en (176,0).
+fn anvil() -> RgbaImage {
+    let mut img = sheet();
+    panel(&mut img, 0, 0, 176, 166, true, true);
+    slot(&mut img, 26, 46); // gauche (27,47)
+    slot(&mut img, 75, 46); // droite (76,47)
+    sized_slot(&mut img, 129, 42, 26); // résultat (134,47)
+    // Champ de nom.
+    img.rect(59, 20, 110, 16, rgb(0x141416));
+    img.rect(60, 21, 108, 14, rgb(0x3A3838));
+    // Flèche / symbole « + » entre les slots.
+    img.rect(50, 51, 21, 3, SH);
+    img.rect(58, 43, 3, 19, SH);
+    arrow(&mut img, 99, 46, SH);
+    player_inventory(&mut img, 84, 142);
+    for (y, bg) in [(166, rgb(0x141416)), (182, rgb(0x141416))] {
+        img.rect(0, y, 110, 16, bg);
+        img.rect(1, y + 1, 108, 14, if y == 166 { rgb(0x3A3838) } else { rgb(0x5A5856) });
+    }
+    // Croix rouge 28x21.
+    for k in 0..15 {
+        for t in 0..3 {
+            img.put(176 + 6 + k + t, 3 + k, rgb(0xB02020));
+            img.put(176 + 6 + 14 - k + t, 3 + k, rgb(0xB02020));
+        }
+    }
+    img
+}
+
+/// Alambic (UV vanilla) : fond 176x166 ; flèche de progression 9x28 en (176,0), barre de carburant
+/// 18x4 en (176,29), bulles 12x29 en (185,29).
+fn brewing_stand() -> RgbaImage {
+    let mut img = sheet();
+    panel(&mut img, 0, 0, 176, 166, true, true);
+    slot(&mut img, 55, 50); // bouteille 1 (56,51)
+    slot(&mut img, 78, 57); // bouteille 2 (79,58)
+    slot(&mut img, 101, 50); // bouteille 3 (102,51)
+    slot(&mut img, 78, 16); // ingrédient (79,17)
+    slot(&mut img, 16, 16); // carburant (17,17)
+    // Bâti : tube de bulles, rail du carburant, flèche vide.
+    img.rect(60, 44, 18, 4, rgb(0x3A3838));
+    img.frame(60, 44, 18, 4, OUT);
+    img.rect(63, 14, 12, 29, rgb(0x6A6866));
+    img.frame(63, 14, 12, 29, OUT);
+    img.rect(97, 16, 9, 28, rgb(0x6A6866));
+    img.frame(97, 16, 9, 28, OUT);
+    img.vline(60, 31, 2, SH);
+    player_inventory(&mut img, 84, 142);
+    // Flèche de progression (176,0,9,28) pleine, barre (176,29,18,4), bulles (185,29,12,29).
+    img.rect(176, 0, 9, 28, rgb(0xF0F0F0));
+    img.rect(176, 29, 18, 4, rgb(0xFFC02A));
+    for (i, (x, y, r)) in [(190, 54, 3), (192, 47, 3), (190, 41, 2), (193, 36, 2)].into_iter().enumerate() {
+        let _ = i;
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx * dx + dy * dy <= r * r {
+                    img.put(x + dx, y + dy, rgb(0xE8F4FF));
+                }
+            }
+        }
+    }
     img
 }
 

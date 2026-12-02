@@ -40,6 +40,23 @@ pub enum WindowSource {
     CraftingTable { pos: BlockPos, grid: Vec<ItemStack> },
     /// Coffre(s) / baril / four : entités de bloc (1 ou 2 positions).
     Blocks(Vec<BlockPos>),
+    /// Table d'enchantement / enclume : slots propres au joueur (rendus à la fermeture).
+    Workstation { pos: BlockPos, items: Vec<ItemStack> },
+}
+
+impl WindowSource {
+    /// Objets rendus au joueur à la fermeture (grille, slots d'enclume / de table d'enchantement).
+    pub fn returned_items(self) -> Vec<ItemStack> {
+        match self {
+            WindowSource::CraftingTable { grid, .. } => grid,
+            // Le slot de résultat de l'enclume (3e) n'est qu'un aperçu.
+            WindowSource::Workstation { mut items, .. } => {
+                items.truncate(2);
+                items
+            }
+            WindowSource::Blocks(_) => Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,7 +64,7 @@ pub struct OpenWindow {
     pub id: u8,
     pub ty: WindowType,
     pub source: WindowSource,
-    pub last_props: [i16; 4],
+    pub last_props: [i16; 10],
 }
 
 /// Utilisation d'objet en cours (manger, boire).
@@ -120,6 +137,10 @@ pub struct PlayerState {
     pub drag: DragState,
     pub window: Option<OpenWindow>,
     next_window: u8,
+    /// Effets de potion actifs (`workstation.rs`).
+    pub effects: Vec<crate::potion::ActiveEffect>,
+    /// `xpSeed` : graine des offres d'enchantement.
+    pub xp_seed: i32,
     pub health: f32,
     pub food: u8,
     pub saturation: f32,
@@ -138,6 +159,8 @@ pub struct PlayerState {
     last_damage: f32,
     pub using: Option<Using>,
     pub teleport_pending: Option<u32>,
+    /// État des portails (temps passé, recharge, transfert demandé).
+    pub portal: crate::portal::PortalState,
     /// Crédit de messages `Move` : +1 par tick serveur (plafond 5), -1 par `Move` (anti-accélération par rafale).
     pub move_credit: f32,
     next_teleport: u32,
@@ -176,28 +199,31 @@ pub enum DamageCause {
     Explosion,
     Kill,
     Generic,
+    /// Magie (potion de dégâts, poison) : ignore l'armure.
+    Magic,
 }
 
 impl DamageCause {
     fn bypasses_armor(self) -> bool {
         matches!(
             self,
-            DamageCause::Fall | DamageCause::Drown | DamageCause::Starve | DamageCause::Void | DamageCause::OnFire | DamageCause::Kill
+            DamageCause::Fall | DamageCause::Drown | DamageCause::Starve | DamageCause::Void | DamageCause::OnFire | DamageCause::Kill | DamageCause::Magic
         )
     }
     fn death_message(self, name: &str) -> String {
         match self {
-            DamageCause::Fall => format!("{name} fell from a high place"),
-            DamageCause::Drown => format!("{name} drowned"),
-            DamageCause::Lava => format!("{name} tried to swim in lava"),
-            DamageCause::InFire => format!("{name} went up in flames"),
-            DamageCause::OnFire => format!("{name} burned to death"),
-            DamageCause::Starve => format!("{name} starved to death"),
-            DamageCause::Void => format!("{name} fell out of the world"),
-            DamageCause::Cactus => format!("{name} was pricked to death"),
-            DamageCause::Explosion => format!("{name} blew up"),
-            DamageCause::Kill => format!("{name} was killed"),
-            _ => format!("{name} died"),
+            DamageCause::Fall => format!("{name} a fait une chute mortelle"),
+            DamageCause::Drown => format!("{name} s'est noyé"),
+            DamageCause::Lava => format!("{name} a voulu nager dans la lave"),
+            DamageCause::InFire => format!("{name} a péri dans les flammes"),
+            DamageCause::OnFire => format!("{name} a brûlé vif"),
+            DamageCause::Starve => format!("{name} est mort de faim"),
+            DamageCause::Void => format!("{name} est tombé hors du monde"),
+            DamageCause::Cactus => format!("{name} s'est piqué à mort"),
+            DamageCause::Explosion => format!("{name} a explosé"),
+            DamageCause::Kill => format!("{name} a été tué"),
+            DamageCause::Magic => format!("{name} a été tué par la magie"),
+            _ => format!("{name} est mort"),
         }
     }
 }
@@ -245,6 +271,8 @@ impl PlayerState {
             drag: DragState::default(),
             window: None,
             next_window: 0,
+            effects: Vec::new(),
+            xp_seed: crate::rng::Rng::from_time().next_u32() as i32,
             health: save.health.clamp(0.0, 20.0),
             food: save.food.min(20),
             saturation: save.saturation.clamp(0.0, 20.0),
@@ -262,6 +290,7 @@ impl PlayerState {
             last_damage: 0.0,
             using: None,
             teleport_pending: None,
+            portal: Default::default(),
             move_credit: 5.0,
             next_teleport: 1,
             last_ground: body.pos,
@@ -479,7 +508,8 @@ impl PlayerState {
         } else if ground {
             if self.body.fall_distance > 0.0 {
                 let mult = physics::landing_multiplier(level, pos, self.body.sneaking);
-                let dmg = ((self.body.fall_distance - 3.0) * mult).ceil();
+                let boost = self.effect_amp("jump_boost").map(|a| a as f32 + 1.0).unwrap_or(0.0);
+                let dmg = if self.effect_amp("slow_falling").is_some() { 0.0 } else { ((self.body.fall_distance - 3.0 - boost) * mult).ceil() };
                 if dmg > 0.0 {
                     self.damage(level, dmg, DamageCause::Fall);
                     let snd = if dmg > 4.0 { "entity.player.big_fall" } else { "entity.player.small_fall" };
@@ -671,6 +701,7 @@ impl PlayerState {
         if !held.is_damageable() {
             return;
         }
+        let n = crate::enchanting::damage_after_unbreaking(held, n, &mut level.rng);
         held.damage = held.damage.saturating_add(n);
         if held.damage >= held.max_damage() {
             *held = ItemStack::EMPTY;
@@ -724,6 +755,7 @@ impl PlayerState {
             "water_bucket" | "lava_bucket" => self.place_fluid(level, pos, face, hand, &stack),
             "bone_meal" => self.use_bone_meal(level, pos, hand),
             "flint_and_steel" => self.ignite(level, pos, face),
+            "ender_eye" => self.use_ender_eye(level, pos, hand),
             n if n.ends_with("_hoe") => self.till(level, pos, face),
             _ => self.place_block(level, pos, face, c, hand, &stack, blockers),
         };
@@ -847,6 +879,16 @@ impl PlayerState {
         true
     }
 
+    /// `EnderEyeItem` : œil dans un cadre de portail de l'End (consommé même en créatif, comme vanilla).
+    fn use_ender_eye(&mut self, level: &mut Level, pos: BlockPos, hand: Hand) -> bool {
+        if !crate::portal::use_ender_eye(level, pos) {
+            return false;
+        }
+        self.inv.hand_mut(hand).shrink(1);
+        self.send_hand(hand);
+        true
+    }
+
     fn ignite(&mut self, level: &mut Level, pos: BlockPos, face: Direction) -> bool {
         let r = registry();
         // `TNTBlock.onBlockActivated` : briquet sur la TNT → amorçage.
@@ -895,6 +937,14 @@ impl PlayerState {
         }
         let stack = self.inv.hand(hand).clone();
         if stack.is_empty() {
+            return;
+        }
+        if matches!(stack.name(), "potion" | "milk_bucket") {
+            self.using = Some(Using { hand, ticks_left: 32, item: stack.item });
+            return;
+        }
+        if stack.name() == "glass_bottle" {
+            self.fill_glass_bottle(level, hand);
             return;
         }
         if let Some(food) = registry().food(stack.item) {
@@ -966,8 +1016,14 @@ impl PlayerState {
         let elapsed = 32 - u.ticks_left.min(32);
         if elapsed > 7 && u.ticks_left % 4 == 0 {
             let pitch = 0.9 + level.rng.next_f32() * 0.2;
-            level.play_sound(self.body.pos, "entity.generic.eat", SoundCategory::Players, 0.5, pitch, None);
+            let snd = if matches!(cur.name(), "potion" | "milk_bucket") { "entity.generic.drink" } else { "entity.generic.eat" };
+            level.play_sound(self.body.pos, snd, SoundCategory::Players, 0.5, pitch, None);
             level.broadcast(ChunkPosOf::of(self.body.pos), None, S2C::EntityEvent { id: self.id, event: EntityEvent::EatingParticles });
+        }
+        if u.ticks_left == 0 && matches!(cur.name(), "potion" | "milk_bucket") {
+            self.using = None;
+            self.finish_drink(level, &cur, u.hand);
+            return;
         }
         if u.ticks_left == 0 {
             self.using = None;
@@ -1142,6 +1198,9 @@ impl PlayerState {
         let id = self.next_window;
         let source = match ty {
             WindowType::Crafting => WindowSource::CraftingTable { pos: positions[0], grid: vec![ItemStack::EMPTY; 9] },
+            WindowType::Enchanting | WindowType::Anvil => {
+                WindowSource::Workstation { pos: positions[0], items: vec![ItemStack::EMPTY; ty.ext_size()] }
+            }
             _ => WindowSource::Blocks(positions.clone()),
         };
         let kind = match ty {
@@ -1153,13 +1212,16 @@ impl PlayerState {
                 _ => WindowKind::Furnace,
             },
             WindowType::Player => WindowKind::PlayerInventory,
+            WindowType::Enchanting => WindowKind::EnchantingTable,
+            WindowType::Anvil => WindowKind::Anvil,
+            WindowType::Brewing => WindowKind::BrewingStand,
         };
         if let WindowType::Chest { .. } = ty {
             let snd = if registry().block_of(level.get(positions[0])).name == "barrel" { "block.barrel.open" } else { "block.chest.open" };
             let pitch = level.rng.next_f32() * 0.1 + 0.9;
             level.play_sound(positions[0].center(), snd, SoundCategory::Blocks, 0.5, pitch, None);
         }
-        self.window = Some(OpenWindow { id, ty, source, last_props: [-1; 4] });
+        self.window = Some(OpenWindow { id, ty, source, last_props: [i16::MIN; 10] });
         self.out.push(S2C::OpenWindow { window: id, kind, title });
         self.send_window(level);
     }
@@ -1169,6 +1231,7 @@ impl PlayerState {
         let w = self.window.as_ref()?;
         match &w.source {
             WindowSource::CraftingTable { grid, .. } => Some(grid.clone()),
+            WindowSource::Workstation { items, .. } => Some(items.clone()),
             WindowSource::Blocks(ps) => {
                 let mut v = Vec::new();
                 for p in ps {
@@ -1179,6 +1242,7 @@ impl PlayerState {
                             v.extend(it);
                         }
                         BlockEntity::Furnace { items, .. } => v.extend(items.iter().cloned()),
+                        BlockEntity::Brewing { items, .. } => v.extend(items.iter().cloned()),
                         _ => return None,
                     }
                 }
@@ -1191,6 +1255,7 @@ impl PlayerState {
         let Some(w) = self.window.as_mut() else { return };
         match &mut w.source {
             WindowSource::CraftingTable { grid, .. } => *grid = ext,
+            WindowSource::Workstation { items, .. } => *items = ext,
             WindowSource::Blocks(ps) => {
                 let mut off = 0;
                 for p in ps.clone() {
@@ -1207,6 +1272,13 @@ impl PlayerState {
                             }
                             items.clone_from_slice(&ext[off..off + 3]);
                             off += 3;
+                        }
+                        Some(BlockEntity::Brewing { items, brew_time, .. }) => {
+                            if items[3].item != ext[off + 3].item {
+                                *brew_time = 0; // changement d'ingrédient : la préparation recommence
+                            }
+                            items.clone_from_slice(&ext[off..off + 5]);
+                            off += 5;
                         }
                         _ => {}
                     }
@@ -1234,11 +1306,9 @@ impl PlayerState {
     fn force_close(&mut self, level: &Level) {
         if let Some(w) = self.window.take() {
             self.out.push(S2C::CloseWindow { window: w.id });
-            if let WindowSource::CraftingTable { grid, .. } = w.source {
-                for s in grid {
-                    let left = self.inv.add(s);
-                    let _ = left;
-                }
+            for s in w.source.returned_items() {
+                let left = self.inv.add(s);
+                let _ = left;
             }
             let _ = level;
             self.send_inventory();
@@ -1264,12 +1334,18 @@ impl PlayerState {
                 Some(w) if w.id == window => match self.load_ext(level) {
                     Some(mut ext) => {
                         let mut drag = std::mem::take(&mut self.drag);
-                        let res = {
+                        // Enclume : retrait du résultat refusé si les niveaux manquent (`canTakeStack`).
+                        let anvil_pre = (w.ty == WindowType::Anvil).then(|| crate::anvil::compute(&ext[0], &ext[1], creative));
+                        let refused = (slot == 2 || mode == ClickMode::PickupAll) && anvil_pre.as_ref().is_some_and(|r| !crate::anvil::can_take(r, self.xp_level, creative));
+                        let res = if refused {
+                            Err(inventory::InvalidClick)
+                        } else {
                             let mut win = Window::new(w.ty, &mut self.inv, &mut ext, creative);
                             win.click(slot, button, mode, &mut drag)
                         };
                         self.drag = drag;
-                        if res.is_ok() {
+                        if let Ok(o) = &res {
+                            self.after_workstation_click(level, &w, &mut ext, anvil_pre, o.anvil_taken);
                             self.store_ext(level, ext);
                         }
                         res
@@ -1322,9 +1398,7 @@ impl PlayerState {
                     level.play_sound(ps[0].center(), "block.chest.close", SoundCategory::Blocks, 0.5, pitch, None);
                 }
             }
-            if let WindowSource::CraftingTable { grid, .. } = w.source {
-                give.extend(grid);
-            }
+            give.extend(w.source.returned_items());
         } else {
             give.extend(self.inv.craft.iter_mut().map(std::mem::take));
         }
@@ -1341,11 +1415,12 @@ impl PlayerState {
     fn tick_window(&mut self, level: &mut Level) {
         let Some(w) = self.window.clone() else { return };
         let pos = match &w.source {
-            WindowSource::CraftingTable { pos, .. } => *pos,
+            WindowSource::CraftingTable { pos, .. } | WindowSource::Workstation { pos, .. } => *pos,
             WindowSource::Blocks(ps) => ps[0],
         };
         let block_ok = match &w.source {
             WindowSource::CraftingTable { .. } => info(level.get(pos)).kind == Kind::CraftingTable,
+            WindowSource::Workstation { .. } => crate::workstation::block_matches(level.get(pos), w.ty),
             WindowSource::Blocks(ps) => ps.iter().all(|p| level.block_entity(*p).is_some()),
         };
         if !block_ok || self.body.pos.distance_squared(pos.center()) > 64.0 {
@@ -1357,6 +1432,9 @@ impl PlayerState {
             if ps.iter().any(|p| level.be_dirty.contains(p)) {
                 self.send_window(level);
             }
+            if w.ty == WindowType::Brewing {
+                self.sync_window_props(level);
+            }
             if w.ty == WindowType::Furnace {
                 if let Some(be) = level.block_entity(ps[0]) {
                     let props = smelting::window_properties(be);
@@ -1366,10 +1444,13 @@ impl PlayerState {
                         }
                     }
                     if let Some(ww) = self.window.as_mut() {
-                        ww.last_props = props;
+                        ww.last_props[..4].copy_from_slice(&props);
                     }
                 }
             }
+        }
+        if matches!(w.source, WindowSource::Workstation { .. }) {
+            self.sync_window_props(level);
         }
     }
 
@@ -1389,6 +1470,9 @@ impl PlayerState {
         if !self.mode.takes_damage() && !matches!(cause, DamageCause::Void | DamageCause::Kill) {
             return false;
         }
+        if matches!(cause, DamageCause::Lava | DamageCause::InFire | DamageCause::OnFire) && self.effect_amp("fire_resistance").is_some() {
+            return false;
+        }
         let mut amount = amount;
         if self.hurt_resistant > 10 {
             if amount <= self.last_damage {
@@ -1406,6 +1490,17 @@ impl PlayerState {
             let f = 2.0 + tough / 4.0;
             let g = (armor - amount / f).clamp(armor * 0.2, 20.0);
             amount *= 1.0 - g / 25.0;
+        }
+        // Protection magique des enchantements d'armure (`getDamageAfterMagicAbsorb`, EPF ≤ 20).
+        if !matches!(cause, DamageCause::Void | DamageCause::Kill | DamageCause::Starve) {
+            let epf = crate::enchanting::protection_epf(
+                self.inv.armor.iter(),
+                matches!(cause, DamageCause::Lava | DamageCause::InFire | DamageCause::OnFire),
+                cause == DamageCause::Fall,
+                cause == DamageCause::Explosion,
+                false,
+            );
+            amount = crate::enchanting::after_magic_absorb(amount, epf);
         }
         self.add_exhaustion(0.1);
         self.health = (self.health - amount).max(0.0);
@@ -1428,6 +1523,7 @@ impl PlayerState {
         }
         self.dead = true;
         self.health = 0.0;
+        self.clear_effects();
         self.dig = None;
         self.using = None;
         self.close_window(level);
@@ -1452,6 +1548,20 @@ impl PlayerState {
         self.out.push(S2C::Death { message: msg.clone() });
         self.chat_out.push(msg);
         self.sync_stats();
+    }
+
+    /// Arrivée dans une autre dimension (portail / commande) : le client vide son monde, puis reçoit
+    /// la position (le serveur renvoie ensuite les chunks de la nouvelle dimension).
+    pub fn change_dimension(&mut self, dim: Dimension, pos: DVec3, yaw: f32) {
+        self.dimension = dim;
+        self.body.yaw = yaw;
+        self.dig = None;
+        self.portal.counter = 0;
+        self.portal.cooldown = crate::portal::PLAYER_COOLDOWN;
+        self.portal.request = None;
+        self.out.push(S2C::Respawn { dimension: dim, mode: self.mode });
+        self.teleport(pos);
+        self.send_full_state();
     }
 
     /// Réapparition (`C2S::Respawn`) au point donné.
@@ -1526,9 +1636,11 @@ impl PlayerState {
         if !self.dead {
             self.tick_digging(level);
             self.tick_using(level);
+            self.tick_effects(level);
             self.tick_window(level);
             self.tick_environment(level);
             self.tick_food(level);
+            crate::portal::tick_player(self, level);
         }
         self.sync_stats();
     }
@@ -1545,8 +1657,12 @@ impl PlayerState {
         let eyes_in_water = physics::fluid_at(level, eb)
             .map(|f| f.kind == FluidKind::Water && eye.y < eb.y as f64 + physics::fluid_height(level, eb, &f) as f64)
             .unwrap_or(false);
-        if eyes_in_water && self.mode.takes_damage() {
-            self.air -= 1;
+        if eyes_in_water && self.mode.takes_damage() && self.effect_amp("water_breathing").is_none() {
+            // `decreaseAirSupply` : la respiration évite parfois la perte d'air.
+            let resp = self.inv.armor[3].enchantment_level("respiration") as i32;
+            if !(resp > 0 && level.rng.next_int(resp + 1) > 0) {
+                self.air -= 1;
+            }
             if self.air <= -20 {
                 self.air = 0;
                 self.damage(level, 2.0, DamageCause::Drown);
@@ -1913,5 +2029,189 @@ mod tests {
             })
             .sum();
         assert_eq!(n, 3);
+    }
+
+    fn open_at(p: &mut PlayerState, l: &mut Level, block: &str) -> u8 {
+        let pos = BlockPos::new(1, 64, 0);
+        l.set_block(pos, registry().default_state(block), UPDATE_NEIGHBORS);
+        p.handle_use_item_on(l, pos, Direction::Up, Vec3::new(0.5, 1.0, 0.5), Hand::Main, &[]);
+        p.window.as_ref().expect("fenêtre ouverte").id
+    }
+
+    #[test]
+    fn enchanting_table_enchants_item_and_book() {
+        let mut l = level();
+        let shelf = registry().default_state("bookshelf");
+        for dx in -2i32..=2 {
+            for dz in -2i32..=2 {
+                if dx.abs() == 2 || dz.abs() == 2 {
+                    for dy in 0..=1 {
+                        l.set_block(BlockPos::new(1 + dx, 64 + dy, dz), shelf, 0);
+                    }
+                }
+            }
+        }
+        let mut p = player(GameMode::Survival);
+        p.xp_level = 30;
+        p.xp_seed = 4242;
+        p.inv.main[0] = ItemStack::of("diamond_pickaxe", 1);
+        p.inv.main[1] = ItemStack::of("lapis_lazuli", 5);
+        let id = open_at(&mut p, &mut l, "enchanting_table");
+        assert_eq!(p.window.as_ref().unwrap().ty, WindowType::Enchanting);
+        p.handle_click(&mut l, id, 29, 0, ClickMode::QuickMove);
+        p.handle_click(&mut l, id, 30, 0, ClickMode::QuickMove);
+        p.out.clear();
+        p.tick(&mut l);
+        let props: Vec<_> = p
+            .out
+            .iter()
+            .filter_map(|m| if let S2C::WindowProperty { property, value, .. } = m { Some((*property, *value)) } else { None })
+            .collect();
+        assert_eq!(props.len(), 10, "propriétés 0..9 envoyées : {props:?}");
+        let cost = |i: u16| props.iter().find(|x| x.0 == i).unwrap().1;
+        assert!(cost(0) > 0 && cost(0) <= 10 && cost(1) > 0 && cost(2) == 30, "15 bibliothèques : {props:?}");
+        let seed = p.xp_seed;
+        p.handle_window_button(&mut l, id, 0);
+        assert_eq!(p.xp_level, 29, "1 niveau pour la 1re offre");
+        assert_ne!(p.xp_seed, seed, "nouvelle graine après enchantement");
+        match &p.window.as_ref().unwrap().source {
+            WindowSource::Workstation { items, .. } => {
+                assert!(!items[0].enchantments().is_empty());
+                assert_eq!(items[1].count, 4, "1 lapis consommé");
+            }
+            _ => panic!(),
+        }
+        // Livre : devient un livre enchanté avec enchantements stockés.
+        p.close_window(&mut l);
+        assert!(p.inv.main.iter().any(|s| s.name() == "diamond_pickaxe" && !s.enchantments().is_empty()));
+        p.inv.main.iter_mut().for_each(|s| *s = ItemStack::EMPTY);
+        p.inv.main[0] = ItemStack::of("book", 1);
+        p.inv.main[1] = ItemStack::of("lapis_lazuli", 3);
+        p.xp_level = 30;
+        let id = open_at(&mut p, &mut l, "enchanting_table");
+        p.handle_click(&mut l, id, 29, 0, ClickMode::QuickMove);
+        p.handle_click(&mut l, id, 30, 0, ClickMode::QuickMove);
+        p.handle_window_button(&mut l, id, 2);
+        let WindowSource::Workstation { items, .. } = &p.window.as_ref().unwrap().source else { panic!() };
+        assert_eq!(items[0].name(), "enchanted_book");
+        assert!(!items[0].tag.as_ref().unwrap().stored_enchantments.is_empty());
+        assert_eq!(p.xp_level, 27);
+        // Sans assez de lapis : refus.
+        p.close_window(&mut l);
+    }
+
+    #[test]
+    fn anvil_repairs_and_charges_levels() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        let mut pick = ItemStack::of("iron_pickaxe", 1);
+        pick.damage = 200;
+        p.inv.main[0] = pick;
+        p.inv.main[1] = ItemStack::of("iron_ingot", 4);
+        p.xp_level = 3;
+        let id = open_at(&mut p, &mut l, "anvil");
+        p.handle_click(&mut l, id, 30, 0, ClickMode::QuickMove);
+        p.handle_click(&mut l, id, 31, 0, ClickMode::QuickMove);
+        let WindowSource::Workstation { items, .. } = &p.window.as_ref().unwrap().source else { panic!() };
+        assert_eq!(items[2].name(), "iron_pickaxe", "aperçu du résultat");
+        // 3 niveaux < coût 4 : retrait refusé.
+        p.handle_click(&mut l, id, 2, 0, ClickMode::Pickup);
+        assert!(p.inv.carried.is_empty());
+        p.xp_level = 10;
+        p.handle_click(&mut l, id, 2, 0, ClickMode::Pickup);
+        assert_eq!(p.inv.carried.name(), "iron_pickaxe");
+        assert_eq!(p.inv.carried.damage, 0);
+        assert_eq!(p.xp_level, 6);
+        let WindowSource::Workstation { items, .. } = &p.window.as_ref().unwrap().source else { panic!() };
+        assert!(items[0].is_empty() && items[1].is_empty() && items[2].is_empty());
+    }
+
+    #[test]
+    fn brewing_stand_window_and_potions_effects() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        p.inv.main[0] = crate::potion::make_potion("potion", "water");
+        p.inv.main[1] = ItemStack::of("nether_wart", 1);
+        p.inv.main[2] = ItemStack::of("blaze_powder", 2);
+        let id = open_at(&mut p, &mut l, "brewing_stand");
+        for slot in [32, 33, 34] {
+            p.handle_click(&mut l, id, slot, 0, ClickMode::QuickMove);
+        }
+        let pos = BlockPos::new(1, 64, 0);
+        let Some(BlockEntity::Brewing { items, .. }) = l.block_entity(pos) else { panic!() };
+        assert_eq!(items[0].name(), "potion");
+        assert_eq!(items[3].name(), "nether_wart");
+        assert_eq!(items[4].count, 2);
+        let mut chunks = rustc_hash::FxHashSet::default();
+        chunks.insert(pos.chunk());
+        for _ in 0..402 {
+            l.tick(&chunks);
+        }
+        let Some(BlockEntity::Brewing { items, .. }) = l.block_entity(pos) else { panic!() };
+        assert_eq!(crate::potion::potion_of(&items[0]), Some("awkward"));
+        // Sucre : vitesse en 400 ticks.
+        let Some(BlockEntity::Brewing { items, .. }) = l.block_entity_mut(pos) else { panic!() };
+        items[3] = ItemStack::of("sugar", 1);
+        for _ in 0..402 {
+            l.tick(&chunks);
+        }
+        let Some(BlockEntity::Brewing { items, .. }) = l.block_entity(pos) else { panic!() };
+        assert_eq!(crate::potion::potion_of(&items[0]), Some("swiftness"));
+        let brewed = items[0].clone();
+        // Boire : vitesse (+20 %), la bouteille revient vide, le lait retire l'effet.
+        p.close_window(&mut l);
+        p.inv.main[0] = brewed;
+        p.inv.selected = 0;
+        p.handle_use_item(&mut l, Hand::Main);
+        for _ in 0..33 {
+            p.tick(&mut l);
+        }
+        assert_eq!(p.inv.main[0].name(), "glass_bottle");
+        assert_eq!(p.effect_amp("speed"), Some(0));
+        assert!((p.abilities.walk_speed - 0.12).abs() < 1e-6);
+        assert!(p.out.iter().any(|m| matches!(m, S2C::Effect { remove: false, duration: 3600, .. })));
+        p.inv.main[0] = ItemStack::of("milk_bucket", 1);
+        p.handle_use_item(&mut l, Hand::Main);
+        for _ in 0..33 {
+            p.tick(&mut l);
+        }
+        assert!(p.effects.is_empty());
+        assert!((p.abilities.walk_speed - 0.1).abs() < 1e-6);
+        assert_eq!(p.inv.main[0].name(), "bucket");
+    }
+
+    #[test]
+    fn potion_effects_heal_poison_regen_and_protection() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        p.health = 10.0;
+        p.add_effect("regeneration", 100, 0);
+        for _ in 0..50 {
+            p.tick(&mut l);
+        }
+        assert!(p.health > 10.5, "régénération : {}", p.health);
+        p.effects.clear();
+        p.health = 10.0;
+        p.add_effect("poison", 100, 0);
+        for _ in 0..100 {
+            p.tick(&mut l);
+            p.hurt_resistant = 0;
+        }
+        assert!(p.health < 10.0 && p.health >= 1.0, "le poison ne tue pas : {}", p.health);
+        // Résistance au feu et protection.
+        p.health = 20.0;
+        p.effects.clear();
+        p.add_effect("fire_resistance", 100, 0);
+        assert!(!p.damage(&mut l, 4.0, DamageCause::Lava));
+        p.effects.clear();
+        p.hurt_resistant = 0;
+        let mut boots = ItemStack::of("diamond_boots", 1);
+        let mut tag = voxel_core::item::ItemTag::default();
+        tag.enchantments.push(voxel_core::item::Enchantment { id: registry().enchantment_by_name("protection").unwrap().id, level: 4 });
+        boots.tag = Some(Box::new(tag));
+        p.inv.armor[0] = boots;
+        assert!(p.damage(&mut l, 10.0, DamageCause::Generic));
+        // armure : diamant bottes 3 → 10 × (1 - max(3 - 10/2, 0.6)/25) = 9.76 ; EPF 4 → ×0.84.
+        assert!((p.health - (20.0 - 9.76 * 0.84)).abs() < 0.05, "{}", p.health);
     }
 }
