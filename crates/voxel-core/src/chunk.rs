@@ -373,13 +373,13 @@ impl Chunk {
         let mut c = Chunk::new(pos);
         let mask = r.u16()?;
         let max_state = registry().state_count() as u16;
-        for i in 0..SECTIONS {
+        for (i, slot) in c.sections.iter_mut().enumerate() {
             if mask & (1 << i) != 0 {
                 let mut sec = Section::new_filled(AIR);
                 decode_palette(&mut r, &mut sec.blocks, max_state)?;
                 sec.recount();
                 if !sec.is_empty() {
-                    c.sections[i] = Some(Box::new(sec));
+                    *slot = Some(Box::new(sec));
                 }
             }
         }

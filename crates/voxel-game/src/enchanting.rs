@@ -319,10 +319,10 @@ pub fn compute_offers(stack: &ItemStack, bookshelves: i32, xp_seed: i32) -> Offe
     }
     let mut rand = JavaRandom::new(xp_seed as i64);
     let mut o = Offers::NONE;
-    for j in 0..3 {
-        o.cost[j] = calc_enchantability(&mut rand, j, bookshelves, stack);
-        if o.cost[j] < j as i32 + 1 {
-            o.cost[j] = 0;
+    for (j, cost) in o.cost.iter_mut().enumerate() {
+        *cost = calc_enchantability(&mut rand, j, bookshelves, stack);
+        if *cost < j as i32 + 1 {
+            *cost = 0;
         }
     }
     for k in 0..3 {

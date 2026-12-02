@@ -265,7 +265,7 @@ impl RegionFile {
             return Err(StorageError::Corrupt(format!("version de région {ver}")));
         }
         let mut r = Self::empty();
-        for i in 0..1024 {
+        for (i, entry) in r.entries.iter_mut().enumerate().take(1024) {
             let h = 8 + i * 12;
             let off = u32::from_le_bytes(data[h..h + 4].try_into().unwrap()) as usize;
             let len = u32::from_le_bytes(data[h + 4..h + 8].try_into().unwrap()) as usize;
@@ -277,7 +277,7 @@ impl RegionFile {
                 log::error!("région : entrée {i} hors limites (ignorée)");
                 continue;
             }
-            r.entries[i] = Some(data[off..off + len].to_vec());
+            *entry = Some(data[off..off + len].to_vec());
         }
         Ok(r)
     }

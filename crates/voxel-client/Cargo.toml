@@ -26,7 +26,6 @@ lz4_flex.workspace = true
 rustc-hash.workspace = true
 log.workspace = true
 env_logger.workspace = true
-rayon.workspace = true
 parking_lot.workspace = true
 
 [[bin]]

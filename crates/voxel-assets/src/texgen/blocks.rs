@@ -1609,8 +1609,8 @@ fn animated(name: &str, r: &mut Rng) -> Option<Tex> {
                 .map(|i| {
                     let glow = mix(rgb(0xD05010), rgb(0xFCB040), i as f32 / 2.0);
                     let mut img = noise_tex(&mut r.fork(9), 16, 16, base, 0.7, 1.05, 4);
-                    for k in 0..256 {
-                        if v.edge[k] < 1.0 {
+                    for (k, e) in v.edge.iter().enumerate().take(256) {
+                        if *e < 1.0 {
                             img.put((k % 16) as i32, (k / 16) as i32, glow);
                         }
                     }

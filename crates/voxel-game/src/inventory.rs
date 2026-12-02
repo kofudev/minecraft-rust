@@ -119,13 +119,13 @@ impl PlayerInventory {
                 }
             }
         }
-        for i in 0..36 {
+        for slot in self.main.iter_mut().take(36) {
             if stack.is_empty() {
                 break;
             }
-            if self.main[i].is_empty() {
+            if slot.is_empty() {
                 let n = stack.count.min(max);
-                self.main[i] = stack.split(n);
+                *slot = stack.split(n);
             }
         }
         stack

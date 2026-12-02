@@ -198,11 +198,11 @@ fn gen_canyon(
 ) {
     let mut r = JavaRandom::new(seed);
     let mut f = 1.0f32;
-    for i in 0..256 {
+    for (i, slot) in ctx.rs.iter_mut().enumerate().take(256) {
         if i == 0 || r.next_int_bounded(3) == 0 {
             f = 1.0 + r.next_float() * r.next_float();
         }
-        ctx.rs[i] = f * f;
+        *slot = f * f;
     }
     let mut g = 0f32;
     let mut h = 0f32;
