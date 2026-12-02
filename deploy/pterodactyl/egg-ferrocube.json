@@ -1,0 +1,37 @@
+{
+    "_comment": "Egg Pterodactyl pour le serveur dédié Ferrocube (jeu voxel Rust fidèle à Minecraft Java 1.16.5). Protocole interne : les clients vanilla ne peuvent pas s'y connecter, seul le client Ferrocube.",
+    "meta": { "version": "PTDL_v2", "update_url": null },
+    "exported_at": "2026-12-02T00:00:00+00:00",
+    "name": "Ferrocube",
+    "author": "kofudev",
+    "description": "Serveur dédié Ferrocube (Rust). Construit depuis les sources (dépôt Git) ou télécharge un binaire Linux x86_64 précompilé. Aucune authentification : réservez-le à des joueurs de confiance.",
+    "features": null,
+    "docker_images": { "Debian": "ghcr.io/pterodactyl/yolks:debian" },
+    "file_denylist": [],
+    "startup": "./ferrocube-server --dir .",
+    "config": {
+        "files": "{\n    \"server.properties\": {\n        \"parser\": \"properties\",\n        \"find\": {\n            \"bind\": \"0.0.0.0\",\n            \"server-port\": \"{{server.build.default.port}}\",\n            \"max-players\": \"{{server.build.env.MAX_PLAYERS}}\",\n            \"view-distance\": \"{{server.build.env.VIEW_DISTANCE}}\",\n            \"gamemode\": \"{{server.build.env.GAMEMODE}}\",\n            \"difficulty\": \"{{server.build.env.DIFFICULTY}}\",\n            \"level-seed\": \"{{server.build.env.LEVEL_SEED}}\",\n            \"motd\": \"{{server.build.env.MOTD}}\"\n        }\n    }\n}",
+        "startup": "{\n    \"done\": \"Serveur prêt\"\n}",
+        "logs": "{}",
+        "stop": "stop"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\nset -euo pipefail\ncd /mnt/server\nif [ -n \"${DOWNLOAD_URL:-}\" ]; then\n  echo \"Téléchargement du binaire : ${DOWNLOAD_URL}\"\n  curl -fsSL -o ferrocube-server \"${DOWNLOAD_URL}\"\nelse\n  echo \"Compilation depuis ${GIT_REPO} (${GIT_BRANCH})\"\n  apt-get update -qq && apt-get install -y -qq git pkg-config >/dev/null\n  rm -rf /tmp/src\n  if [ -n \"${GIT_TOKEN:-}\" ]; then\n    REPO=$(echo \"${GIT_REPO}\" | sed \"s#https://#https://oauth2:${GIT_TOKEN}@#\")\n  else\n    REPO=\"${GIT_REPO}\"\n  fi\n  git clone --depth 1 --branch \"${GIT_BRANCH}\" \"${REPO}\" /tmp/src\n  cd /tmp/src && cargo build --release --locked -p voxel-server\n  cp target/release/ferrocube-server /mnt/server/ferrocube-server\n  cd /mnt/server && rm -rf /tmp/src\nfi\nchmod +x ferrocube-server\nif [ ! -f server.properties ]; then\n  printf 'bind=0.0.0.0\\nserver-port=25575\\n' > server.properties\nfi\necho \"Installation terminée.\"",
+            "container": "rust:1-bookworm",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        { "name": "URL du binaire (optionnel)", "description": "Lien direct vers un binaire ferrocube-server Linux x86_64. Laisser vide pour compiler depuis le dépôt Git.", "env_variable": "DOWNLOAD_URL", "default_value": "", "user_viewable": true, "user_editable": true, "rules": "nullable|string|max:512", "field_type": "text" },
+        { "name": "Dépôt Git", "description": "Dépôt des sources de Ferrocube.", "env_variable": "GIT_REPO", "default_value": "https://github.com/kofudev/minecraft-rust", "user_viewable": true, "user_editable": true, "rules": "required|string|max:256", "field_type": "text" },
+        { "name": "Branche", "description": "Branche à compiler.", "env_variable": "GIT_BRANCH", "default_value": "main", "user_viewable": true, "user_editable": true, "rules": "required|string|max:64", "field_type": "text" },
+        { "name": "Jeton GitHub (dépôt privé)", "description": "Jeton d'accès en lecture si le dépôt est privé (stocké par le panel, jamais dans les fichiers du serveur).", "env_variable": "GIT_TOKEN", "default_value": "", "user_viewable": false, "user_editable": true, "rules": "nullable|string|max:256", "field_type": "text" },
+        { "name": "Joueurs max", "description": "Nombre maximal de joueurs.", "env_variable": "MAX_PLAYERS", "default_value": "20", "user_viewable": true, "user_editable": true, "rules": "required|integer|between:1,1000", "field_type": "text" },
+        { "name": "Distance de vue", "description": "En chunks (2 à 32).", "env_variable": "VIEW_DISTANCE", "default_value": "10", "user_viewable": true, "user_editable": true, "rules": "required|integer|between:2,32", "field_type": "text" },
+        { "name": "Mode de jeu", "description": "survival, creative, adventure ou spectator.", "env_variable": "GAMEMODE", "default_value": "survival", "user_viewable": true, "user_editable": true, "rules": "required|string|in:survival,creative,adventure,spectator", "field_type": "text" },
+        { "name": "Difficulté", "description": "peaceful, easy, normal ou hard.", "env_variable": "DIFFICULTY", "default_value": "normal", "user_viewable": true, "user_editable": true, "rules": "required|string|in:peaceful,easy,normal,hard", "field_type": "text" },
+        { "name": "Graine", "description": "Graine du monde (vide = aléatoire).", "env_variable": "LEVEL_SEED", "default_value": "", "user_viewable": true, "user_editable": true, "rules": "nullable|string|max:64", "field_type": "text" },
+        { "name": "Message (MOTD)", "description": "Message affiché dans la liste des serveurs.", "env_variable": "MOTD", "default_value": "Un serveur Ferrocube", "user_viewable": true, "user_editable": true, "rules": "required|string|max:64", "field_type": "text" }
+    ]
+}

@@ -37,6 +37,7 @@ protocole 754). Ex. `registry().default_state("stone") == 1`. Utiliser `registry
 - `cargo fmt` (rustfmt, max_width 140 via rustfmt.toml) et `cargo clippy` sur votre crate avant de rendre.
 - Pas de `unsafe`. Pas de panique sur données externes (réseau, fichiers, packs importés).
 - Ne pas committer (le chef intègre et commit). Ne pas pousser. Ne rien publier.
+- **Règle de l'utilisateur** : aucune mention « Claude », « Anthropic » ni ligne `Co-Authored-By` dans le code, les docs ou les commits.
 - Tests unitaires réels pour la logique (pas de tests factices). Ne jamais déclarer un test passé sans l'avoir exécuté.
 
 ## Format de retour (concis, < 60 lignes)
