@@ -39,20 +39,20 @@ T037,P1,G4,audio-effects,T011,Audio et particules,Events réels et fallback,impl
 T038,P1,G4,gameplay-survival,T028,"Torches, portes, slabs, escaliers",États et collisions,implemented-unverified
 T039,P1,G4,network-server,T023,Chat et drops synchronisés,Deux clients,implemented-unverified
 T040,P1,G4,performance-engineer,T008 T021,Profilage CPU GPU et tick,Bench documenté,implemented-unverified
-T041,P1,G5,dimensions,T030 T021,Nether et portail,Transfert et terrain distinct,in-progress
-T042,P1,G5,dimensions,T041 T036,Biomes/mobs Nether,Tests dimension,not-started
-T043,P2,G5,dimensions,T041,End et dragon,Démo réelle,not-started
+T041,P1,G5,dimensions,T030 T021,Nether et portail,Transfert et terrain distinct,verified
+T042,P1,G5,dimensions,T041 T036,Biomes/mobs Nether,Tests dimension,in-progress
+T043,P2,G5,dimensions,T041,End et dragon,Démo réelle,partial
 T044,P2,G5,gameplay-survival,T038,Redstone et pistons,Propagation et état,verified
 T045,P2,G5,gameplay-survival,T044,Rails et minecart,Déplacement validé,not-started
-T046,P2,G5,gameplay-survival,T033,"Potions, enchantements, XP",Effets et persistance,in-progress
+T046,P2,G5,gameplay-survival,T033,"Potions, enchantements, XP",Effets et persistance,implemented-unverified
 T047,P2,G5,entities-ai,T036,Villageois et commerce,Transactions,not-started
 T048,P2,G5,gameplay-survival,T032,"Pêche, breeding et météo",Tests systèmes,not-started
 T049,P2,G5,worldgen,T030,Structures et génération fidèle,Comparaison fixtures,partial
 T050,P2,G5,persistence,T025 T027,Compatibilité Anvil/NBT,Roundtrip avec fixtures légitimes,not-started
 T051,P2,G5,network-server,T021 T027,Protocole vanilla 754,Interop authentifiée réelle,not-started
 T052,P2,G5,gameplay-survival,T046,Avancements,Critères et UI,not-started
-T053,P0,G6,qa-verifier,T013 T015 T018 T019 T025 T026,QA end-to-end indépendant,fmt clippy test build et smoke,in-progress
-T054,P0,G6,fidelity-reviewer,T053,Matrice de parité,Preuves par feature,implemented-unverified
-T055,P0,G6,security-reviewer,T053,Audit final assets et réseau,Rapport sans secrets ni assets propriétaires,not-started
-T056,P0,G6,release-engineer,T053 T055,CI et packaging original-only,Build et dossier propre,not-started
-T057,P0,G6,release-engineer,T056,README et soutenance,Démo reproductible,not-started
+T053,P0,G6,qa-verifier,T013 T015 T018 T019 T025 T026,QA end-to-end indépendant,fmt clippy test build et smoke,verified
+T054,P0,G6,fidelity-reviewer,T053,Matrice de parité,Preuves par feature,verified
+T055,P0,G6,security-reviewer,T053,Audit final assets et réseau,Rapport sans secrets ni assets propriétaires,verified
+T056,P0,G6,release-engineer,T053 T055,CI et packaging original-only,Build et dossier propre,implemented-unverified
+T057,P0,G6,release-engineer,T056,README et soutenance,Démo reproductible,implemented-unverified

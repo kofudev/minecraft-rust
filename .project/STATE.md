@@ -27,3 +27,9 @@
   (Sonnet), fidelity-reviewer (Sonnet, lecture seule → docs/PARITY.md).
 - 2026-12-02 02:12 UTC : 5e limite d'usage (vague 2 à peine démarrée : dimensions, fidelity-reviewer, enchanting, client-polish).
   Mobs intégrés (886cd0e). Nettoyage des target dirs d'agents terminés (−14 Go). Reprise des 4 agents.
+- 2026-12-02 03:15 UTC : vague 2 livrée et vérifiée — dimensions (8c1353d, portail réel traversé), polish client (51e9dde),
+  enchantement/enclume/alambic (commit enchanting), qualité (614a129 : fmt/clippy -D warnings/277 tests/release --locked),
+  multijoueur réel 2 clients + serveur dédié release depuis dossier neuf (3dbbef5, bug --username corrigé), guide de démo.
+  Vague 3 en cours : combat-items (Sonnet : arc, arbalète, bouclier, projectiles) et nether-mobs (Opus : piglins, hoglins,
+  striders, ghasts, blazes, cubes de magma, squelettes wither + slimes, noyés, husks, strays, sorcières, loups...).
+  Écarts connus à traiter ensuite : renommage à l'enclume (message C2S manquant + champ texte), potions jetables, villages (NBT).
