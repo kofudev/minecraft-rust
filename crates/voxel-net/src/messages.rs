@@ -122,6 +122,15 @@ pub enum C2S {
     PickBlock {
         pos: BlockPos,
     },
+    /// Demande de complétion de commande (texte saisi, avec '/'), comme `CTabCompletePacket` vanilla.
+    TabComplete {
+        id: u32,
+        text: String,
+    },
+    /// Nom saisi dans l'enclume (`CRenameItemPacket` vanilla, 35 caractères max).
+    RenameItem {
+        name: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,6 +379,12 @@ pub enum S2C {
     Air {
         air: i16,
     },
+    /// Suggestions de complétion : `start` = index (en caractères) du début du mot remplacé.
+    TabCompleteResult {
+        id: u32,
+        start: u16,
+        matches: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -564,6 +579,8 @@ impl C2S {
             C2S::LeaveBed => "LeaveBed",
             C2S::Disconnect => "Disconnect",
             C2S::PickBlock { .. } => "PickBlock",
+            C2S::TabComplete { .. } => "TabComplete",
+            C2S::RenameItem { .. } => "RenameItem",
         }
     }
 }

@@ -629,6 +629,11 @@ impl Server {
                     }
                     C2S::LeaveBed => s.p.wake_up(),
                     C2S::PickBlock { pos } => s.p.handle_pick_block(level, pos),
+                    // Complétion et renommage : implémentés par l'agent commandes (réponse vide en attendant).
+                    C2S::TabComplete { id, .. } => {
+                        let _ = s.conn.send(S2C::TabCompleteResult { id, start: 0, matches: Vec::new() });
+                    }
+                    C2S::RenameItem { .. } => {}
                     C2S::Disconnect => {
                         s.kick.get_or_insert_with(|| "Déconnecté".into());
                     }
