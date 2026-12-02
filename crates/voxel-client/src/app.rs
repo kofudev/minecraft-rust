@@ -77,6 +77,10 @@ pub struct Client {
     session: Option<Session>,
     integrated: Option<Integrated>,
     pending: Option<Pending>,
+    /// Mots de passe saisis pendant cette exécution (adresse -> mot de passe), jamais écrits sur disque.
+    passwords: std::collections::HashMap<String, String>,
+    /// Adresse du serveur distant de la partie en cours (pour redemander le mot de passe).
+    remote_addr: Option<String>,
     hud: Hud,
     keys_down: FxHashSet<KeyCode>,
     mouse_down: [bool; 8],
@@ -170,6 +174,8 @@ impl App {
             session: None,
             integrated: None,
             pending: None,
+            passwords: std::collections::HashMap::new(),
+            remote_addr: None,
             hud: Hud::new(),
             keys_down: FxHashSet::default(),
             mouse_down: [false; 8],
@@ -365,6 +371,10 @@ impl Client {
                 self.reinit_top();
             }
             Action::Connect(addr) => self.connect(&addr),
+            Action::Login { addr, password } => {
+                self.passwords.insert(addr.clone(), password);
+                self.connect(&addr);
+            }
             Action::Send(m) => {
                 if let Some(s) = self.session.as_mut() {
                     s.send(m);
@@ -473,13 +483,16 @@ impl Client {
 
     fn connect(&mut self, addr: &str) {
         let user = self.username();
+        let password = self.passwords.get(addr).cloned().unwrap_or_default();
+        let skin = self.paths.load_skin();
+        self.remote_addr = Some(addr.to_string());
         let vd = self.settings.render_distance.clamp(2, 32) as u8;
         let a = addr.to_string();
         let (tx, rx) = crossbeam_channel::bounded(1);
         std::thread::Builder::new()
             .name("connexion".into())
             .spawn(move || {
-                let _ = tx.send(bridge::connect_tcp(&a, &user, vd));
+                let _ = tx.send(bridge::connect_tcp(&a, &user, vd, &password, skin));
             })
             .ok();
         self.pending = Some(Pending::Remote(rx, addr.to_string()));
@@ -529,7 +542,14 @@ impl Client {
 
     fn start_session(&mut self, link: Link, single: bool) {
         let user = self.username();
-        self.session = Some(Session::new(link, &user, single));
+        let mut session = Session::new(link, &user, single);
+        // Sa propre skin (solo comme multijoueur) : vue à la troisième personne et main.
+        session.world.local_name = Some(user.to_ascii_lowercase());
+        let skin = self.paths.load_skin();
+        if !skin.is_empty() {
+            session.world.set_skin(&user, &skin);
+        }
+        self.session = Some(session);
         self.loading_ticks = 0;
         self.hud = Hud::new();
         self.third_person = 0;
@@ -884,6 +904,16 @@ impl Client {
                 }
                 SessionEvent::Disconnected(reason) => {
                     let single = self.session.as_ref().map(|s| s.singleplayer).unwrap_or(false);
+                    // Compte : le serveur demande (ou refuse) le mot de passe -> écran de saisie.
+                    if let (false, Some(msg), Some(addr)) = (single, reason.strip_prefix(voxel_net::AUTH_PREFIX), self.remote_addr.clone())
+                    {
+                        let msg = msg.to_string();
+                        self.passwords.remove(&addr);
+                        self.quit_to_title(None);
+                        let user = self.username();
+                        self.open_screen(Box::new(screens::multiplayer::PasswordScreen::new(&addr, &user, &msg)));
+                        return;
+                    }
                     self.quit_to_title(Some((if single { "Partie interrompue".into() } else { "Connexion perdue".into() }, reason)));
                     return;
                 }

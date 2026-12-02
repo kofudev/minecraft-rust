@@ -88,6 +88,8 @@ impl Conn {
 pub(crate) struct PendingLogin {
     pub username: String,
     pub view_distance: u8,
+    /// Skin PNG 64x64 validée (vide = skin par défaut).
+    pub skin: Vec<u8>,
     pub conn: Conn,
 }
 
@@ -98,10 +100,18 @@ pub(crate) fn local_pair() -> (ClientLink, Conn) {
     (ClientLink::local(c2s_tx, s2c_rx), Conn { tx: s2c_tx, rx: c2s_rx, remote: None, reason: Arc::new(Mutex::new(None)), _stream: None })
 }
 
-/// Valide un `Hello` ; renvoie (nom, distance de vue) ou la raison du refus.
-pub(crate) fn check_hello(msg: &C2S) -> Result<(String, u8), String> {
+/// Contenu utile d'un `Hello` accepté.
+pub(crate) struct HelloInfo {
+    pub username: String,
+    pub view_distance: u8,
+    pub password: String,
+    pub skin: Vec<u8>,
+}
+
+/// Valide un `Hello` ; renvoie ses informations ou la raison du refus. Une skin invalide est ignorée.
+pub(crate) fn check_hello(msg: &C2S) -> Result<HelloInfo, String> {
     match msg {
-        C2S::Hello { protocol, registry_hash, username, view_distance } => {
+        C2S::Hello { protocol, registry_hash, username, view_distance, password, skin } => {
             if *protocol != PROTOCOL_VERSION {
                 return Err(format!("Version de protocole incompatible (serveur {PROTOCOL_VERSION}, client {protocol})"));
             }
@@ -111,7 +121,21 @@ pub(crate) fn check_hello(msg: &C2S) -> Result<(String, u8), String> {
             if !valid_username(username) {
                 return Err("Nom invalide : 3 à 16 caractères parmi A-Z, a-z, 0-9 et _".into());
             }
-            Ok((username.clone(), (*view_distance).clamp(2, MAX_VIEW_DISTANCE)))
+            if password.len() > 4 * crate::accounts::MAX_PASSWORD {
+                return Err("Mot de passe trop long".into());
+            }
+            let skin = if skin.is_empty() || voxel_net::is_skin_png(skin) {
+                skin.clone()
+            } else {
+                log::warn!("skin de {username} ignorée (PNG 64x64 de 32 Kio au plus attendu)");
+                Vec::new()
+            };
+            Ok(HelloInfo {
+                username: username.clone(),
+                view_distance: (*view_distance).clamp(2, MAX_VIEW_DISTANCE),
+                password: password.clone(),
+                skin,
+            })
         }
         _ => Err("Premier message attendu : Hello".into()),
     }
@@ -125,13 +149,13 @@ pub(crate) struct Listener {
 }
 
 impl Listener {
-    pub fn bind(addr: SocketAddr, logins: Sender<PendingLogin>) -> std::io::Result<Self> {
+    pub fn bind(addr: SocketAddr, logins: Sender<PendingLogin>, accounts: Arc<crate::accounts::Accounts>) -> std::io::Result<Self> {
         let l = TcpListener::bind(addr)?;
         l.set_nonblocking(true)?;
         let addr = l.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
-        let thread = std::thread::Builder::new().name("tcp-accept".into()).spawn(move || accept_loop(l, logins, s))?;
+        let thread = std::thread::Builder::new().name("tcp-accept".into()).spawn(move || accept_loop(l, logins, s, accounts))?;
         log::info!("Écoute TCP sur {addr}");
         Ok(Self { addr, stop, thread: Some(thread) })
     }
@@ -174,7 +198,7 @@ impl Read for DeadlineReader<'_> {
     }
 }
 
-fn accept_loop(l: TcpListener, logins: Sender<PendingLogin>, stop: Arc<AtomicBool>) {
+fn accept_loop(l: TcpListener, logins: Sender<PendingLogin>, stop: Arc<AtomicBool>, accounts: Arc<crate::accounts::Accounts>) {
     while !stop.load(Ordering::Relaxed) {
         match l.accept() {
             Ok((mut stream, addr)) => {
@@ -188,9 +212,10 @@ fn accept_loop(l: TcpListener, logins: Sender<PendingLogin>, stop: Arc<AtomicBoo
                     continue;
                 }
                 let tx = logins.clone();
+                let acc = accounts.clone();
                 let spawned = std::thread::Builder::new().name(format!("conn-{addr}")).spawn(move || {
                     let _slot = ConnSlot;
-                    handle_connection(stream, addr, tx)
+                    handle_connection(stream, addr, tx, &acc)
                 });
                 if spawned.is_err() {
                     OPEN_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
@@ -216,7 +241,7 @@ fn refuse(stream: &mut TcpStream, reason: &str) {
 }
 
 /// Handshake puis boucle de lecture (le thread devient le lecteur de la connexion).
-fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<PendingLogin>) {
+fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<PendingLogin>, accounts: &crate::accounts::Accounts) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
@@ -229,10 +254,21 @@ fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<Pen
         Err(FrameError::TooLarge(n)) => return refuse(&mut stream, &format!("Trame trop grande ({n} octets)")),
         Err(e) => return refuse(&mut stream, &format!("Handshake invalide : {e}")),
     };
-    let (username, view_distance) = match check_hello(&hello) {
+    let HelloInfo { username, view_distance, password, skin } = match check_hello(&hello) {
         Ok(x) => x,
         Err(reason) => return refuse(&mut stream, &reason),
     };
+    // Compte (serveur dédié avec mot de passe) : vérifié ici, hors du thread de simulation (Argon2 est lent).
+    match accounts.authenticate(&username, &password) {
+        Ok(crate::accounts::AuthOutcome::Registered) => log::info!("Compte créé pour {username}"),
+        Ok(_) => {}
+        Err(reason) => {
+            log::info!("Connexion de {username} ({addr}) refusée : {reason}");
+            // Ralentit les essais de mots de passe.
+            std::thread::sleep(Duration::from_secs(1));
+            return refuse(&mut stream, &format!("{}{reason}", voxel_net::AUTH_PREFIX));
+        }
+    }
     let (c2s_tx, c2s_rx) = bounded(RECV_QUEUE);
     let (s2c_tx, s2c_rx) = bounded::<S2C>(SEND_QUEUE);
     let reason = Arc::new(Mutex::new(None));
@@ -242,7 +278,7 @@ fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<Pen
     // message (Disconnect). Une garde qui coupait le socket à l'abandon de la session faisait la course
     // avec l'écrivain et perdait la raison de déconnexion (test réseau instable).
     let conn = Conn { tx: s2c_tx, rx: c2s_rx, remote: Some(addr), reason: reason.clone(), _stream: None };
-    if logins.send(PendingLogin { username, view_distance, conn }).is_err() {
+    if logins.send(PendingLogin { username, view_distance, skin, conn }).is_err() {
         return;
     }
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
@@ -325,6 +361,16 @@ fn graceful_close(mut s: TcpStream) {
 /// Connexion à un serveur TCP (client) : handshake Hello/Login, threads lecteur/écrivain.
 /// En cas de refus (version, registry, nom, serveur plein), renvoie la raison lisible.
 pub fn connect_tcp<A: ToSocketAddrs>(addr: A, username: &str, view_distance: u8) -> Result<ClientLink, ConnectError> {
+    connect_tcp_with_password(addr, username, view_distance, "")
+}
+
+/// Comme `connect_tcp`, avec le mot de passe du compte (serveur dédié qui en exige un).
+pub fn connect_tcp_with_password<A: ToSocketAddrs>(
+    addr: A,
+    username: &str,
+    view_distance: u8,
+    password: &str,
+) -> Result<ClientLink, ConnectError> {
     let addrs: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
     let mut last = None;
     let mut stream = None;
@@ -348,7 +394,14 @@ pub fn connect_tcp<A: ToSocketAddrs>(addr: A, username: &str, view_distance: u8)
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     write_frame(
         &mut stream,
-        &C2S::Hello { protocol: PROTOCOL_VERSION, registry_hash: registry().hash(), username: username.to_string(), view_distance },
+        &C2S::Hello {
+            protocol: PROTOCOL_VERSION,
+            registry_hash: registry().hash(),
+            username: username.to_string(),
+            view_distance,
+            password: password.to_string(),
+            skin: Vec::new(),
+        },
     )
     .map_err(|e| ConnectError::Protocol(e.to_string()))?;
     stream.flush()?;

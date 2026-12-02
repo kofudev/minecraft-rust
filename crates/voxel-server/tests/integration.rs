@@ -202,15 +202,32 @@ fn oversized_frame_and_bad_hello_disconnect_cleanly() {
     let mut s = TcpStream::connect(addr).unwrap();
     write_frame(
         &mut s,
-        &C2S::Hello { protocol: PROTOCOL_VERSION + 99, registry_hash: registry().hash(), username: "Mallory".into(), view_distance: 4 },
+        &C2S::Hello {
+            protocol: PROTOCOL_VERSION + 99,
+            registry_hash: registry().hash(),
+            username: "Mallory".into(),
+            view_distance: 4,
+            password: String::new(),
+            skin: Vec::new(),
+        },
     )
     .unwrap();
     let r = read_disconnect(&mut s).expect("Disconnect attendu");
     assert!(r.contains("Version de protocole"), "{r}");
     // Registry différent.
     let mut s = TcpStream::connect(addr).unwrap();
-    write_frame(&mut s, &C2S::Hello { protocol: PROTOCOL_VERSION, registry_hash: 1, username: "Mallory".into(), view_distance: 4 })
-        .unwrap();
+    write_frame(
+        &mut s,
+        &C2S::Hello {
+            protocol: PROTOCOL_VERSION,
+            registry_hash: 1,
+            username: "Mallory".into(),
+            view_distance: 4,
+            password: String::new(),
+            skin: Vec::new(),
+        },
+    )
+    .unwrap();
     assert!(read_disconnect(&mut s).unwrap().contains("registry"));
     // Nom invalide via l'API client : erreur lisible.
     match connect_tcp(addr, "../../etc", 4) {
@@ -227,7 +244,14 @@ fn oversized_frame_and_bad_hello_disconnect_cleanly() {
     let mut s = TcpStream::connect(addr).unwrap();
     write_frame(
         &mut s,
-        &C2S::Hello { protocol: PROTOCOL_VERSION, registry_hash: registry().hash(), username: "Eve".into(), view_distance: 2 },
+        &C2S::Hello {
+            protocol: PROTOCOL_VERSION,
+            registry_hash: registry().hash(),
+            username: "Eve".into(),
+            view_distance: 2,
+            password: String::new(),
+            skin: Vec::new(),
+        },
     )
     .unwrap();
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
@@ -335,4 +359,85 @@ fn world_list_create_delete() {
     voxel_server::delete_world(&saves, &list[0].folder).unwrap();
     assert_eq!(voxel_server::list_worlds(&saves).len(), 1);
     let _ = std::fs::remove_dir_all(&saves);
+}
+
+#[test]
+fn accounts_require_password_then_register_and_check() {
+    let dir = tmp("auth");
+    let opts = ServerOptions {
+        view_distance: 2,
+        max_players: 4,
+        accounts_file: Some(dir.join("accounts.json")),
+        require_password: true,
+        ..Default::default()
+    };
+    let mut srv = Server::open(&dir.join("world"), &creative_settings("Admin"), opts).expect("serveur");
+    let addr = srv.bind("127.0.0.1:0".parse().unwrap()).expect("bind");
+    let control = srv.control();
+    let c2 = control.clone();
+    let t = std::thread::spawn(move || srv.run(c2));
+    let refused = |r: Result<ClientLink, ConnectError>| match r {
+        Err(ConnectError::Refused(m)) => m,
+        Err(e) => panic!("{e}"),
+        Ok(_) => panic!("connexion acceptée"),
+    };
+    let m = refused(voxel_server::connect_tcp(addr, "Kofu", 2));
+    assert!(m.starts_with(voxel_net::AUTH_PREFIX) && m.contains("mot de passe"), "{m}");
+    let a = voxel_server::connect_tcp_with_password(addr, "Kofu", 2, "motdepasse").expect("inscription");
+    drop(a);
+    std::thread::sleep(Duration::from_millis(300));
+    let m = refused(voxel_server::connect_tcp_with_password(addr, "kofu", 2, "autre"));
+    assert_eq!(m, format!("{}Mot de passe incorrect", voxel_net::AUTH_PREFIX));
+    let ok = voxel_server::connect_tcp_with_password(addr, "Kofu", 2, "motdepasse");
+    assert!(ok.is_ok(), "bon mot de passe accepté");
+    let saved = std::fs::read_to_string(dir.join("accounts.json")).unwrap();
+    assert!(saved.contains("kofu") && !saved.contains("motdepasse"));
+    drop(ok);
+    stop(&control, t);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// PNG 64x64 minimal valide (en-tête seulement : le serveur ne décode pas l'image).
+fn fake_skin() -> Vec<u8> {
+    let mut v = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+    v.extend_from_slice(b"IHDR");
+    v.extend_from_slice(&64u32.to_be_bytes());
+    v.extend_from_slice(&64u32.to_be_bytes());
+    v.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    v
+}
+
+#[test]
+fn skins_are_sent_to_other_players() {
+    let dir = tmp("skin");
+    let (addr, control, t) = start_tcp_server(&dir);
+    let mut s = TcpStream::connect(addr).unwrap();
+    write_frame(
+        &mut s,
+        &C2S::Hello {
+            protocol: PROTOCOL_VERSION,
+            registry_hash: registry().hash(),
+            username: "Peau".into(),
+            view_distance: 2,
+            password: String::new(),
+            skin: fake_skin(),
+        },
+    )
+    .unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    assert!(matches!(read_frame::<S2C, _>(&mut s).unwrap(), S2C::Login(_)));
+    let b = Client::new(connect_tcp(addr, "Bob", 2).expect("B"));
+    let mut got = None;
+    let end = Instant::now() + Duration::from_secs(10);
+    while got.is_none() && Instant::now() < end {
+        if let Ok(S2C::PlayerSkin { name, png }) = b.link.rx.recv_timeout(Duration::from_millis(50)) {
+            got = Some((name, png));
+        }
+    }
+    let (name, png) = got.expect("B reçoit la skin de Peau");
+    assert_eq!((name.as_str(), png), ("Peau", fake_skin()));
+    drop(s);
+    drop(b);
+    stop(&control, t);
+    let _ = std::fs::remove_dir_all(&dir);
 }

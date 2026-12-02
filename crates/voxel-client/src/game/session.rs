@@ -251,6 +251,7 @@ impl Session {
                 self.login = Some(info);
             }
             S2C::Disconnect { reason } => self.lost(reason),
+            S2C::PlayerSkin { name, png } => self.world.set_skin(&name, &png),
             S2C::KeepAlive { id } => self.send(C2S::KeepAlive { id }),
             S2C::ChunkData { pos, data } => match lz4_flex::decompress_size_prepended(&data) {
                 Ok(raw) => match Chunk::decode(pos, &raw) {

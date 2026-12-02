@@ -503,6 +503,21 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
                 _ => usage(),
             }
         }
+        "account" => {
+            // Comptes du serveur dédié : `account reset <joueur>` efface le mot de passe (oublié) ;
+            // le joueur en choisira un nouveau à sa prochaine connexion.
+            match (args.get(1).copied(), args.get(2)) {
+                (Some("reset"), Some(name)) if crate::storage::valid_username(name) => {
+                    if server.accounts.reset(name) {
+                        vec![format!("Compte de {name} réinitialisé : nouveau mot de passe à la prochaine connexion")]
+                    } else {
+                        vec![format!("Aucun compte pour {name}")]
+                    }
+                }
+                (Some("count"), _) => vec![format!("{} compte(s) enregistré(s)", server.accounts.count())],
+                _ => vec!["Usage : /account reset <joueur> | /account count".into()],
+            }
+        }
         "op" | "deop" => {
             let Some(name) = args.get(1) else { return vec![format!("Usage : /{cmd} <joueur>")] };
             if !crate::storage::valid_username(name) {

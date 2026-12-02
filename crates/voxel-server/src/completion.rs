@@ -124,7 +124,7 @@ fn syntaxes(cmd: &str) -> Vec<Vec<Arg>> {
 }
 
 /// Noms de toutes les commandes intégrées (les commandes des plugins s'y ajoutent à la complétion).
-pub const COMMAND_NAMES: [&str; 26] = [
+pub const COMMAND_NAMES: [&str; 27] = [
     "help",
     "list",
     "me",
@@ -151,6 +151,7 @@ pub const COMMAND_NAMES: [&str; 26] = [
     "locate",
     "effect",
     "plugins",
+    "account",
 ];
 
 /// `SharedSuggestionProvider.matchesSubStr` : `input` préfixe `candidate` à une frontière de mot.

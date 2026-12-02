@@ -98,6 +98,8 @@ pub struct EntityRenderer {
     book_tables: Vec<BlockPos>,
     book_scan: u32,
     book_clock: std::time::Instant,
+    /// Texture de la main en première personne (skin du joueur local), si chargée.
+    local_skin: Option<String>,
     pub rendered: usize,
 }
 
@@ -325,6 +327,7 @@ impl EntityRenderer {
             book_tables: Vec::new(),
             book_scan: 0,
             book_clock: std::time::Instant::now(),
+            local_skin: None,
             rendered: 0,
         };
         r.set_atlas(gfx, g, atlas_view);
@@ -339,6 +342,18 @@ impl EntityRenderer {
             ..Default::default()
         });
         self.textures.insert(ATLAS.to_string(), g.group_for_view(gfx, atlas_view, &s));
+    }
+
+    /// Envoie au GPU les skins de joueurs reçues depuis la dernière image.
+    pub fn sync_skins(&mut self, gfx: &Gfx, g: &GpuCtx, world: &mut ClientWorld) {
+        for name in std::mem::take(&mut world.skins_new) {
+            if let Some(img) = world.skins.get(&name) {
+                let key = format!("skin/{name}");
+                let group = g.texture_group(gfx, img, false, &key);
+                self.textures.insert(key, group);
+            }
+        }
+        self.local_skin = world.local_name.as_ref().map(|n| format!("skin/{n}")).filter(|k| self.textures.contains_key(k));
     }
 
     pub fn has_texture(&self, name: &str) -> bool {
@@ -635,8 +650,13 @@ impl EntityRenderer {
         root *= Mat4::from_translation(Vec3::new(0.0, -1.501, 0.0));
         let hurt = e.hurt_ticks > 0 || e.death_ticks > 0;
         let flags = e.meta.flags;
+        // Skin propre au joueur si elle a été reçue et envoyée au GPU.
+        let skin_key = match &e.kind {
+            EntityKind::Player { name } => Some(format!("skin/{}", name.to_ascii_lowercase())).filter(|k| self.textures.contains_key(k)),
+            _ => None,
+        };
         let texture = match t {
-            "player" => "entity/steve",
+            "player" => skin_key.as_deref().unwrap_or("entity/steve"),
             "ghast" if flags & 4 != 0 => "entity/ghast/ghast_shooting",
             "strider" if flags & 64 != 0 => "entity/strider/strider_cold",
             "wolf" if flags & 16 != 0 => "entity/wolf/wolf_tame",
@@ -1162,7 +1182,8 @@ impl EntityRenderer {
                 }
             }
             for q in quads {
-                self.hand_batch.quad(false, "entity/steve", q.map(|v| ev(v.pos, v.uv, [1.0; 4], v.normal, light, false)));
+                let tex = self.local_skin.clone().unwrap_or_else(|| "entity/steve".to_string());
+                self.hand_batch.quad(false, &tex, q.map(|v| ev(v.pos, v.uv, [1.0; 4], v.normal, light, false)));
             }
             return;
         }

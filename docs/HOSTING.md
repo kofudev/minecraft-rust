@@ -30,8 +30,20 @@ Au premier lancement, `serveur/server.properties` et `serveur/ops.json` sont cr�
 | `view-distance` | `10` | distance de vue maximale (chunks) |
 | `max-players` | `20` | joueurs simultanés |
 | `motd` | `Un serveur Ferrocube` | message |
+| `require-password` | `true` | comptes : chaque pseudo choisit un mot de passe à sa première connexion (`accounts.json`, haché Argon2id) |
 
-Console du serveur : `op <pseudo>`, `deop <pseudo>`, `list`, `say <message>`, `save-all`, `stop` (sauvegarde puis arrêt).
+Console du serveur : `op <pseudo>`, `deop <pseudo>`, `list`, `say <message>`, `save-all`, `stop` (sauvegarde puis arrêt),
+`account reset <pseudo>` (mot de passe oublié : le joueur en choisira un nouveau), `account count`.
+
+### Comptes et skins
+
+- **Comptes** : avec `require-password=true` (défaut du serveur dédié), le client demande un mot de passe à la connexion.
+  La première fois, ce mot de passe **crée** le compte du pseudo sur ce serveur ; ensuite il doit correspondre. Le serveur
+  ne garde qu'un hachage Argon2id dans `accounts.json`. Il n'y a pas de compte central (pas de compte Mojang) et le mot de
+  passe circule **en clair** : ne pas réutiliser un mot de passe important, préférer un VPN.
+- **Skins** : chaque joueur place un PNG **64x64** (format moderne, 32 Kio au plus) nommé `skin.png` dans le dossier du
+  jeu (`%APPDATA%\.ferrocube` sous Windows, ou le dossier donné par `--game-dir`). Il est envoyé au serveur à la
+  connexion et les autres joueurs le voient. Sans fichier : skin par défaut.
 
 ### Jouer à plusieurs
 

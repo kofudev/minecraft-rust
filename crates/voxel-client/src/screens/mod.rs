@@ -68,6 +68,11 @@ pub enum Action {
     CreateWorld(NewWorld),
     DeleteWorld(String),
     Connect(String),
+    /// Reconnexion avec le mot de passe du compte saisi (serveur qui en exige un).
+    Login {
+        addr: String,
+        password: String,
+    },
     Send(C2S),
     Respawn,
     SettingsChanged,

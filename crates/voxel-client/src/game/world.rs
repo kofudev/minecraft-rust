@@ -109,6 +109,11 @@ pub struct ClientWorld {
     pub break_progress: FxHashMap<BlockPos, (EntityId, u8)>,
     /// Entités de bloc (JSON de `voxel_core::BlockEntity`) reçues du serveur.
     pub block_entities: FxHashMap<BlockPos, String>,
+    /// Skins des joueurs (pseudo en minuscules -> image 64x64) et noms à envoyer au GPU.
+    pub skins: FxHashMap<String, image::RgbaImage>,
+    pub skins_new: Vec<String>,
+    /// Pseudo (minuscules) du joueur local, pour la main en première personne.
+    pub local_name: Option<String>,
     /// Évènements de bloc (coffre qui s'ouvre...) à consommer par le rendu : (pos, type, paramètre).
     pub block_events: Vec<(BlockPos, u8, u8)>,
     events: Vec<RenderEvent>,
@@ -127,6 +132,9 @@ impl ClientWorld {
             thunder: 0.0,
             break_progress: FxHashMap::default(),
             block_entities: FxHashMap::default(),
+            skins: FxHashMap::default(),
+            skins_new: Vec::new(),
+            local_name: None,
             block_events: Vec::new(),
             events: Vec::new(),
             dirty: FxHashSet::default(),
@@ -158,6 +166,18 @@ impl ClientWorld {
     pub fn remove_chunk(&mut self, pos: ChunkPos) {
         if self.chunks.remove(&pos).is_some() {
             self.events.push(RenderEvent::ChunkUnloaded(pos));
+        }
+    }
+
+    /// Ajoute la skin `png` (PNG 64x64) du joueur `name` ; ignorée si illisible ou mal dimensionnée.
+    pub fn set_skin(&mut self, name: &str, png: &[u8]) {
+        match image::load_from_memory(png).map(|i| i.to_rgba8()) {
+            Ok(img) if img.dimensions() == (64, 64) => {
+                let key = name.to_ascii_lowercase();
+                self.skins.insert(key.clone(), img);
+                self.skins_new.push(key);
+            }
+            _ => log::warn!("skin de {name} illisible (PNG 64x64 attendu)"),
         }
     }
 

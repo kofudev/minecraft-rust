@@ -8,6 +8,7 @@
 //!
 //! Sur un `ClientLink`, le premier message reçu est `S2C::Login` (ou `S2C::Disconnect`).
 
+pub mod accounts;
 pub mod combat;
 pub mod commands;
 pub mod completion;
@@ -22,7 +23,7 @@ pub mod server;
 pub mod storage;
 
 pub use config::DedicatedConfig;
-pub use net::{connect_tcp, ClientLink, ConnectError};
+pub use net::{connect_tcp, connect_tcp_with_password, ClientLink, ConnectError};
 pub use server::{Server, ServerOptions, TickStats};
 pub use storage::{delete_world, list_worlds, seed_from_text, LevelData, WorldSummary};
 
@@ -66,6 +67,8 @@ pub struct WorldSettings {
     pub username: String,
     /// Distance de vue demandée (chunks, 2..32).
     pub view_distance: u8,
+    /// Skin du joueur local (PNG 64x64), partagée avec les invités en LAN ; vide = défaut.
+    pub skin: Vec<u8>,
 }
 
 impl Default for WorldSettings {
@@ -79,6 +82,7 @@ impl Default for WorldSettings {
             hardcore: false,
             username: "Player".into(),
             view_distance: 10,
+            skin: Vec::new(),
         }
     }
 }
@@ -128,7 +132,8 @@ impl IntegratedServer {
             return Ok(l.addr);
         }
         let addr = SocketAddr::from(([0, 0, 0, 0], port));
-        let l = net::Listener::bind(addr, self.control.logins.clone()).map_err(|e| ServerError::Io(format!("bind {addr} : {e}")))?;
+        let l = net::Listener::bind(addr, self.control.logins.clone(), std::sync::Arc::new(accounts::Accounts::open_access()))
+            .map_err(|e| ServerError::Io(format!("bind {addr} : {e}")))?;
         let a = l.addr;
         *g = Some(l);
         Ok(a)
@@ -196,6 +201,7 @@ pub fn start_integrated(world_dir: &Path, settings: WorldSettings) -> Result<(In
     let _ = srv.logins_tx.send(net::PendingLogin {
         username: settings.username.clone(),
         view_distance: settings.view_distance.clamp(2, 32),
+        skin: settings.skin.clone(),
         conn,
     });
     let control = srv.control();
@@ -222,6 +228,8 @@ pub fn run_dedicated(root: &Path) -> Result<(), ServerError> {
         view_distance: cfg.view_distance,
         ops: config::read_ops(&ops_file),
         ops_file: Some(ops_file),
+        accounts_file: Some(root.join("accounts.json")),
+        require_password: cfg.require_password,
         // Dédié : `plugins/` et `mods/` à côté de `server.properties`.
         plugins_dir: Some(root.join("plugins")),
         mods_dir: Some(root.join("mods")),

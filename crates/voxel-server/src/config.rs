@@ -17,6 +17,8 @@ pub struct DedicatedConfig {
     pub max_players: usize,
     pub motd: String,
     pub level_name: String,
+    /// Mot de passe obligatoire (comptes `accounts.json` créés à la première connexion).
+    pub require_password: bool,
 }
 
 impl Default for DedicatedConfig {
@@ -31,6 +33,7 @@ impl Default for DedicatedConfig {
             max_players: 20,
             motd: "Un serveur Ferrocube".into(),
             level_name: "world".into(),
+            require_password: true,
         }
     }
 }
@@ -45,7 +48,7 @@ impl DedicatedConfig {
             "# Configuration du serveur Ferrocube (format server.properties)\n\
              # bind=127.0.0.1 : accessible uniquement depuis cette machine ; bind=0.0.0.0 pour le réseau local.\n\
              # Aucune authentification : ne pas exposer sur Internet.\n\
-             server-port={}\nbind={}\nlevel-seed={}\ngamemode={}\ndifficulty={}\nview-distance={}\nmax-players={}\nmotd={}\nlevel-name={}\n",
+             server-port={}\nbind={}\nlevel-seed={}\ngamemode={}\ndifficulty={}\nview-distance={}\nmax-players={}\nmotd={}\nlevel-name={}\nrequire-password={}\n",
             self.port,
             self.bind,
             self.seed.map(|s| s.to_string()).unwrap_or_default(),
@@ -54,7 +57,8 @@ impl DedicatedConfig {
             self.view_distance,
             self.max_players,
             self.motd,
-            self.level_name
+            self.level_name,
+            self.require_password
         )
     }
 
@@ -93,6 +97,7 @@ impl DedicatedConfig {
                     c.motd = v.chars().take(59).collect();
                     true
                 }
+                "require-password" => v.parse().map(|b| c.require_password = b).is_ok(),
                 "level-name" => {
                     let s = crate::storage::sanitize_folder_name(v);
                     c.level_name = s;

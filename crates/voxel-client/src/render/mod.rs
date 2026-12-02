@@ -445,6 +445,7 @@ impl WorldRenderer {
 
     /// Traite les évènements du monde (maillage asynchrone, envois GPU).
     pub fn prepare(&mut self, gfx: &Gfx, world: &mut ClientWorld, view: &RenderView) {
+        self.entities.sync_skins(gfx, &self.g, world);
         self.frame_start = Instant::now();
         if let Some(t) = self.debug_time {
             world.day_time = t;

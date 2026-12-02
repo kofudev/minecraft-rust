@@ -337,6 +337,81 @@ impl Screen for EditServer {
     }
 }
 
+/// Mot de passe du compte sur un serveur Ferrocube qui en exige un (propre à Ferrocube : pas
+/// d'équivalent vanilla, les comptes Mojang n'existent pas ici). Au premier passage, le mot de passe
+/// saisi crée le compte du pseudo sur ce serveur.
+pub struct PasswordScreen {
+    addr: String,
+    user: String,
+    message: String,
+    w: Widgets,
+}
+
+const F_PASS: u32 = 20;
+const LOGIN: u32 = 21;
+const CANCEL_LOGIN: u32 = 22;
+
+impl PasswordScreen {
+    pub fn new(addr: &str, user: &str, message: &str) -> Self {
+        PasswordScreen { addr: addr.into(), user: user.into(), message: message.into(), w: Widgets::default() }
+    }
+    fn valid(&self) -> bool {
+        (4..=64).contains(&self.w.text(F_PASS).chars().count())
+    }
+    fn submit(&mut self) -> Action {
+        if !self.valid() {
+            return Action::None;
+        }
+        Action::Many(vec![Action::Pop, Action::Login { addr: self.addr.clone(), password: self.w.text(F_PASS) }])
+    }
+}
+
+impl Screen for PasswordScreen {
+    fn name(&self) -> &'static str {
+        "password"
+    }
+    fn init(&mut self, _cx: &mut Cx, w: i32, h: i32) {
+        let old = self.w.text(F_PASS);
+        self.w.clear();
+        let mut f = TextField::new(&old, 64);
+        f.masked = true;
+        self.w.field(F_PASS, w / 2 - 100, 116, 200, 20, f);
+        self.w.button(LOGIN, w / 2 - 100, h / 4 + 108, 200, 20, "Se connecter");
+        self.w.button(CANCEL_LOGIN, w / 2 - 100, h / 4 + 132, 200, 20, "Annuler");
+        self.w.set_focus(F_PASS);
+        let v = self.valid();
+        self.w.set_active(LOGIN, v);
+    }
+    fn widgets(&mut self) -> Option<&mut Widgets> {
+        Some(&mut self.w)
+    }
+    fn pauses(&self) -> bool {
+        false
+    }
+    fn render(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        background(ui, cx);
+        let w = ui.w();
+        ui.centered("Compte sur ce serveur", w / 2, 20, 0xFFFFFF);
+        ui.centered(&format!("{} — {}", self.user, self.addr), w / 2, 40, 0xA0A0A0);
+        ui.centered(&format!("§e{}", self.message), w / 2, 62, 0xFFFFFF);
+        ui.centered("Première connexion : le mot de passe choisi crée votre compte.", w / 2, 80, 0xA0A0A0);
+        ui.text("Mot de passe (4 à 64 caractères)", w / 2 - 100, 104, 0xA0A0A0);
+        self.w.render(ui);
+    }
+    fn on_widget(&mut self, _cx: &mut Cx, ev: Event) -> Action {
+        match ev {
+            Event::Text(_) => {
+                let v = self.valid();
+                self.w.set_active(LOGIN, v);
+                Action::None
+            }
+            Event::Click(LOGIN) | Event::Submit(_) => self.submit(),
+            Event::Click(CANCEL_LOGIN) => Action::Pop,
+            _ => Action::None,
+        }
+    }
+}
+
 /// Connexion en cours (`ConnectScreen`) : l'application remplace cet écran à l'issue.
 pub struct ConnectingScreen {
     pub address: String,

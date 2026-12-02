@@ -29,11 +29,13 @@ pub struct TextField {
     pub bordered: bool,
     /// Texte grisé affiché quand le champ est vide et sans focus.
     pub hint: String,
+    /// Champ de mot de passe : chaque caractère est affiché comme « * ».
+    pub masked: bool,
 }
 
 impl TextField {
     pub fn new(text: &str, max_len: usize) -> Self {
-        TextField { text: text.to_string(), cursor: text.chars().count(), max_len, bordered: true, hint: String::new() }
+        TextField { text: text.to_string(), cursor: text.chars().count(), max_len, bordered: true, hint: String::new(), masked: false }
     }
     pub fn set(&mut self, s: &str) {
         self.text = s.chars().take(self.max_len).collect();
@@ -109,7 +111,7 @@ impl TextField {
         let (tx, ty) = if self.bordered { (x + 4, y + (h - 8) / 2) } else { (x, y) };
         let inner = if self.bordered { w - 8 } else { w };
         // Défilement horizontal : garder le curseur visible.
-        let chars: Vec<char> = self.text.chars().collect();
+        let chars: Vec<char> = if self.masked { self.text.chars().map(|_| '*').collect() } else { self.text.chars().collect() };
         let mut start = 0;
         loop {
             let before: String = chars[start..self.cursor.min(chars.len())].iter().collect();

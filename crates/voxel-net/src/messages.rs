@@ -21,6 +21,11 @@ pub enum C2S {
         registry_hash: u64,
         username: String,
         view_distance: u8,
+        /// Mot de passe du compte sur ce serveur (vide si le serveur n'en demande pas). Envoyé en clair :
+        /// réseau de confiance ou VPN uniquement (pas de chiffrement).
+        password: String,
+        /// Skin du joueur (PNG 64x64, au plus `MAX_SKIN_BYTES`) ; vide = skin par défaut.
+        skin: Vec<u8>,
     },
     KeepAlive {
         id: u64,
@@ -167,6 +172,11 @@ pub enum S2C {
     Login(LoginInfo),
     Disconnect {
         reason: String,
+    },
+    /// Skin d'un joueur (PNG 64x64) : envoyée à tous à sa connexion, et les skins déjà connues au nouvel arrivant.
+    PlayerSkin {
+        name: String,
+        png: Vec<u8>,
     },
     KeepAlive {
         id: u64,

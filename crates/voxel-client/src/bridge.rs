@@ -34,7 +34,7 @@ pub fn parse_address(s: &str) -> Result<(String, u16), String> {
 }
 
 /// Connexion TCP à un serveur Ferrocube : envoie `Hello`, puis deux fils (lecture/écriture).
-pub fn connect_tcp(addr: &str, username: &str, view_distance: u8) -> Result<Link, String> {
+pub fn connect_tcp(addr: &str, username: &str, view_distance: u8, password: &str, skin: Vec<u8>) -> Result<Link, String> {
     let (host, port) = parse_address(addr)?;
     let addrs: Vec<_> = (host.as_str(), port).to_socket_addrs().map_err(|e| format!("Hôte inconnu « {host} » : {e}"))?.collect();
     let mut last_err = String::from("aucune adresse");
@@ -57,6 +57,8 @@ pub fn connect_tcp(addr: &str, username: &str, view_distance: u8) -> Result<Link
         registry_hash: voxel_core::registry().hash(),
         username: username.to_string(),
         view_distance,
+        password: password.to_string(),
+        skin,
     };
     write_frame(&mut w, &hello).map_err(|e| e.to_string())?;
     w.flush().map_err(|e| e.to_string())?;
@@ -281,11 +283,13 @@ mod tests {
             let back: C2S = read_frame(&mut s).unwrap();
             (hello, back)
         });
-        let link = connect_tcp(&format!("127.0.0.1:{port}"), "Alex", 8).unwrap();
+        let link = connect_tcp(&format!("127.0.0.1:{port}"), "Alex", 8, "secret", Vec::new()).unwrap();
         assert_eq!(link.rx.recv_timeout(Duration::from_secs(5)).unwrap(), S2C::KeepAlive { id: 42 });
         link.tx.send(C2S::KeepAlive { id: 42 }).unwrap();
         let (hello, back) = srv.join().unwrap();
-        assert!(matches!(hello, C2S::Hello { ref username, view_distance: 8, .. } if username == "Alex"));
+        assert!(
+            matches!(hello, C2S::Hello { ref username, view_distance: 8, ref password, .. } if username == "Alex" && password == "secret")
+        );
         assert_eq!(back, C2S::KeepAlive { id: 42 });
         // Fermeture côté serveur -> Disconnect lisible.
         assert!(matches!(link.rx.recv_timeout(Duration::from_secs(5)), Ok(S2C::Disconnect { .. })));

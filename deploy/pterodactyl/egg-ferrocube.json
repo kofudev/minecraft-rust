@@ -10,7 +10,7 @@
     "file_denylist": [],
     "startup": "./ferrocube-server --dir . --ops \"{{OPS}}\"",
     "config": {
-        "files": "{\n    \"server.properties\": {\n        \"parser\": \"properties\",\n        \"find\": {\n            \"bind\": \"0.0.0.0\",\n            \"server-port\": \"{{server.build.default.port}}\",\n            \"max-players\": \"{{server.build.env.MAX_PLAYERS}}\",\n            \"view-distance\": \"{{server.build.env.VIEW_DISTANCE}}\",\n            \"gamemode\": \"{{server.build.env.GAMEMODE}}\",\n            \"difficulty\": \"{{server.build.env.DIFFICULTY}}\",\n            \"level-seed\": \"{{server.build.env.LEVEL_SEED}}\",\n            \"motd\": \"{{server.build.env.MOTD}}\",\n            \"level-name\": \"{{server.build.env.LEVEL_NAME}}\"\n        }\n    }\n}",
+        "files": "{\n    \"server.properties\": {\n        \"parser\": \"properties\",\n        \"find\": {\n            \"bind\": \"0.0.0.0\",\n            \"server-port\": \"{{server.build.default.port}}\",\n            \"max-players\": \"{{server.build.env.MAX_PLAYERS}}\",\n            \"view-distance\": \"{{server.build.env.VIEW_DISTANCE}}\",\n            \"gamemode\": \"{{server.build.env.GAMEMODE}}\",\n            \"difficulty\": \"{{server.build.env.DIFFICULTY}}\",\n            \"level-seed\": \"{{server.build.env.LEVEL_SEED}}\",\n            \"motd\": \"{{server.build.env.MOTD}}\",\n            \"level-name\": \"{{server.build.env.LEVEL_NAME}}\",\n            \"require-password\": \"{{server.build.env.REQUIRE_PASSWORD}}\"\n        }\n    }\n}",
         "startup": "{\n    \"done\": \"Serveur prêt\"\n}",
         "logs": "{}",
         "stop": "stop"
@@ -34,6 +34,7 @@
         { "name": "Graine", "description": "Graine du monde (vide = aléatoire).", "env_variable": "LEVEL_SEED", "default_value": "", "user_viewable": true, "user_editable": true, "rules": "nullable|string|max:64", "field_type": "text" },
         { "name": "Nom du monde", "description": "Dossier du monde (lettres, chiffres, tirets).", "env_variable": "LEVEL_NAME", "default_value": "world", "user_viewable": true, "user_editable": true, "rules": "required|string|max:32", "field_type": "text" },
         { "name": "Opérateurs", "description": "Pseudos opérateurs séparés par des virgules (ajoutés à ops.json au démarrage, jamais retirés).", "env_variable": "OPS", "default_value": "", "user_viewable": true, "user_editable": true, "rules": "nullable|string|max:512", "field_type": "text" },
+        { "name": "Mot de passe obligatoire", "description": "true : chaque joueur choisit un mot de passe à sa première connexion (comptes dans accounts.json). false : entrée libre (réseau de confiance).", "env_variable": "REQUIRE_PASSWORD", "default_value": "true", "user_viewable": true, "user_editable": true, "rules": "required|string|in:true,false", "field_type": "text" },
         { "name": "Message (MOTD)", "description": "Message affiché dans la liste des serveurs.", "env_variable": "MOTD", "default_value": "Un serveur Ferrocube", "user_viewable": true, "user_editable": true, "rules": "required|string|max:64", "field_type": "text" }
     ]
 }

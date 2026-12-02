@@ -45,6 +45,10 @@ pub struct ServerOptions {
     pub plugins_dir: Option<PathBuf>,
     /// Dossier des mods de données (`mods/<nom>/data/...`) ; `None` : recettes de mods inchangées.
     pub mods_dir: Option<PathBuf>,
+    /// Comptes des joueurs (`accounts.json`) ; `None` : en mémoire seulement.
+    pub accounts_file: Option<PathBuf>,
+    /// Mot de passe exigé pour se connecter par TCP (serveur dédié).
+    pub require_password: bool,
 }
 
 impl Default for ServerOptions {
@@ -62,6 +66,8 @@ impl Default for ServerOptions {
             ops_file: None,
             plugins_dir: None,
             mods_dir: None,
+            accounts_file: None,
+            require_password: false,
         }
     }
 }
@@ -91,6 +97,8 @@ pub(crate) struct Session {
     pub last_broadcast: (DVec3, f32, f32),
     /// État « mort » déjà signalé aux plugins (`on_death`).
     pub plugin_dead: bool,
+    /// Skin PNG 64x64 envoyée par le client (vide = skin par défaut).
+    pub skin: Vec<u8>,
 }
 
 pub(crate) struct World {
@@ -138,6 +146,7 @@ pub struct Server {
     console: Receiver<String>,
     console_tx: Sender<String>,
     pub(crate) opts: ServerOptions,
+    pub(crate) accounts: Arc<crate::accounts::Accounts>,
     pub(crate) tick: u64,
     pub(crate) stop_requested: bool,
     pub stats: TickStats,
@@ -278,6 +287,7 @@ impl Server {
             logins_tx,
             console,
             console_tx,
+            accounts: Arc::new(crate::accounts::Accounts::load(opts.accounts_file.clone(), opts.require_password)),
             opts,
             tick: 0,
             stop_requested: false,
@@ -300,7 +310,8 @@ impl Server {
     }
 
     pub fn bind(&mut self, addr: std::net::SocketAddr) -> Result<std::net::SocketAddr, ServerError> {
-        let l = Listener::bind(addr, self.logins_tx.clone()).map_err(|e| ServerError::Io(format!("bind {addr} : {e}")))?;
+        let l = Listener::bind(addr, self.logins_tx.clone(), self.accounts.clone())
+            .map_err(|e| ServerError::Io(format!("bind {addr} : {e}")))?;
         let a = l.addr;
         self.listener = Some(l);
         Ok(a)
@@ -313,7 +324,12 @@ impl Server {
         }
         let (link, conn) = crate::net::local_pair();
         self.logins_tx
-            .send(PendingLogin { username: username.to_string(), view_distance: view_distance.clamp(2, MAX_VIEW_DISTANCE), conn })
+            .send(PendingLogin {
+                username: username.to_string(),
+                view_distance: view_distance.clamp(2, MAX_VIEW_DISTANCE),
+                skin: Vec::new(),
+                conn,
+            })
             .map_err(|_| ServerError::Crashed)?;
         Ok(link)
     }
@@ -426,7 +442,7 @@ impl Server {
     }
 
     fn login(&mut self, pl: PendingLogin) {
-        let PendingLogin { username, view_distance, conn } = pl;
+        let PendingLogin { username, view_distance, skin, conn } = pl;
         // Même nom déjà connecté : sans authentification (LAN), on REFUSE la nouvelle connexion plutôt
         // que d'expulser l'ancienne (sinon n'importe qui peut éjecter un joueur en usurpant son nom).
         if self.sessions.iter().any(|s| s.p.name.eq_ignore_ascii_case(&username)) {
@@ -498,6 +514,16 @@ impl Server {
         for other in &self.sessions {
             let _ = other.conn.send(S2C::PlayerListAdd { id, name: username.clone(), mode: p.mode });
         }
+        // Skins : celles des joueurs déjà là pour le nouveau, la sienne pour tous (lui compris).
+        for other in self.sessions.iter().filter(|o| !o.skin.is_empty()) {
+            let _ = conn.send(S2C::PlayerSkin { name: other.p.name.clone(), png: other.skin.clone() });
+        }
+        if !skin.is_empty() {
+            let _ = conn.send(S2C::PlayerSkin { name: username.clone(), png: skin.clone() });
+            for other in &self.sessions {
+                let _ = other.conn.send(S2C::PlayerSkin { name: username.clone(), png: skin.clone() });
+            }
+        }
         let op = self.opts.cheats_for_all || self.opts.ops.iter().any(|o| o.eq_ignore_ascii_case(&username));
         let dead = p.dead;
         log::info!("{username} a rejoint la partie ({})", conn.remote.map(|a| a.to_string()).unwrap_or_else(|| "local".into()));
@@ -517,6 +543,7 @@ impl Server {
             last_tab: 0,
             last_broadcast: (DVec3::NAN, 0.0, 0.0),
             plugin_dead: dead,
+            skin,
         });
         if let Some(w) = self.worlds.get_mut(&self.sessions.last().unwrap().p.dimension) {
             w.wanted_dirty = true;

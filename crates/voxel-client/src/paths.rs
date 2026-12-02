@@ -24,6 +24,21 @@ impl GamePaths {
     pub fn screenshots(&self) -> PathBuf {
         self.root.join("screenshots")
     }
+    /// Skin du joueur (PNG 64x64), envoyée aux serveurs et affichée sur son personnage.
+    pub fn skin(&self) -> PathBuf {
+        self.root.join("skin.png")
+    }
+    /// Lit et valide `skin.png` ; vide si absente ou invalide (skin par défaut).
+    pub fn load_skin(&self) -> Vec<u8> {
+        match std::fs::read(self.skin()) {
+            Ok(b) if voxel_net::is_skin_png(&b) => b,
+            Ok(_) => {
+                log::warn!("skin.png ignorée : PNG 64x64 de 32 Kio au plus attendu");
+                Vec::new()
+            }
+            Err(_) => Vec::new(),
+        }
+    }
     pub fn imported_assets(&self) -> PathBuf {
         self.root.join("assets-1.16.5")
     }
