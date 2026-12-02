@@ -24,6 +24,11 @@ pub fn populate(world: &mut ClientWorld, view: &mut RenderView) {
     view.eye.y = ground(world, view.eye.x, view.eye.z) + 5.0;
     let d = look_dir(view.yaw, 0.0).as_dvec3();
     let side = DVec3::new(-d.z, 0.0, d.x);
+    // Jeux de mobs supplémentaires (`FERROCUBE_RENDER_DEMO_SET=nether|overworld2`).
+    let set = std::env::var("FERROCUBE_RENDER_DEMO_SET").unwrap_or_default();
+    if world.entities.is_empty() && (set == "nether" || set == "overworld2") {
+        extra_set(world, view, &set);
+    }
     if world.entities.is_empty() {
         let kinds = ["pig", "cow", "sheep", "chicken", "zombie", "skeleton", "creeper", "spider", "enderman"];
         for (i, k) in kinds.iter().enumerate() {
@@ -103,6 +108,79 @@ pub fn populate(world: &mut ClientWorld, view: &mut RenderView) {
     if !voxel_core::registry().is_air(world.get(tp)) {
         view.target = Some(tp);
         view.breaking = Some((tp, 6));
+    }
+}
+
+/// Mobs du Nether ou ajouts de l'Overworld alignés devant la caméra (poses et équipements variés).
+fn extra_set(world: &mut ClientWorld, view: &RenderView, set: &str) {
+    let d = look_dir(view.yaw, 0.0).as_dvec3();
+    let side = DVec3::new(-d.z, 0.0, d.x);
+    let kinds: &[&str] = if set == "nether" {
+        &["piglin", "zombified_piglin", "hoglin", "zoglin", "strider", "blaze", "magma_cube", "wither_skeleton", "piglin"]
+    } else {
+        &["slime", "drowned", "husk", "stray", "witch", "wolf", "wolf", "cave_spider", "silverfish", "squid", "bat"]
+    };
+    let n = kinds.len() as f64;
+    for (i, k) in kinds.iter().enumerate() {
+        let off = (i as f64 - (n - 1.0) / 2.0) * 1.7;
+        let mut p = view.eye + d * 8.0 + side * off;
+        p.y = ground(world, p.x, p.z);
+        if matches!(*k, "bat" | "squid") {
+            p.y += 1.5;
+        }
+        let yaw = view.yaw + 180.0 + (i as f32 * 20.0 - 80.0);
+        let mut meta = EntityMeta::default();
+        let mut e_eq: [ItemStack; 6] = Default::default();
+        match (*k, i) {
+            ("piglin", 0) => e_eq[0] = ItemStack::of("golden_sword", 1),
+            ("piglin", _) => {
+                e_eq[0] = ItemStack::of("crossbow", 1);
+                e_eq[1] = ItemStack::of("gold_ingot", 1);
+                meta.flags = 8;
+            }
+            ("zombified_piglin", _) => {
+                e_eq[0] = ItemStack::of("golden_sword", 1);
+                meta.flags = 4;
+            }
+            ("wither_skeleton", _) => e_eq[0] = ItemStack::of("stone_sword", 1),
+            ("stray", _) => e_eq[0] = ItemStack::of("bow", 1),
+            ("magma_cube", _) | ("slime", _) => meta.variant = 2,
+            ("strider", _) => meta.flags = 64,
+            ("blaze", _) => meta.on_fire = true,
+            ("wolf", 5) => meta.flags = 16 | 32,
+            ("wolf", _) => meta.flags = 4,
+            _ => {}
+        }
+        let mut e = ClientEntity::new(600 + i as u32, EntityKind::Typed { type_name: k.to_string() }, p, yaw, 0.0, yaw, meta);
+        e.equipment = e_eq;
+        e.limb_swing = i as f32 * 2.0;
+        e.limb_swing_amount = 0.5;
+        e.prev_limb_swing_amount = 0.5;
+        e.age = 7 + i as u32 * 5;
+        world.entities.insert(e.id, e);
+    }
+    if set == "nether" {
+        // Ghast au loin (tir) et boules de feu.
+        let mut p = view.eye + d * 22.0 + side * 6.0;
+        p.y = ground(world, p.x, p.z) + 3.0;
+        let yaw = view.yaw + 180.0;
+        let g = ClientEntity::new(
+            700,
+            EntityKind::Typed { type_name: "ghast".into() },
+            p,
+            yaw,
+            0.0,
+            yaw,
+            EntityMeta { flags: 4, ..Default::default() },
+        );
+        world.entities.insert(g.id, g);
+        for (j, t) in ["fireball", "small_fireball"].iter().enumerate() {
+            let mut q = view.eye + d * 5.0 - side * (2.0 + j as f64);
+            q.y = ground(world, q.x, q.z) + 1.5;
+            let f =
+                ClientEntity::new(710 + j as u32, EntityKind::Typed { type_name: t.to_string() }, q, 0.0, 0.0, 0.0, EntityMeta::default());
+            world.entities.insert(f.id, f);
+        }
     }
 }
 

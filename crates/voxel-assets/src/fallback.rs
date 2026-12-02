@@ -65,6 +65,12 @@ pub fn extra_atlas_textures() -> Vec<String> {
     for n in ["helmet", "chestplate", "leggings", "boots", "shield"] {
         v.push(format!("item/empty_armor_slot_{n}"));
     }
+    // Variantes de l'arc / arbalète tendus (overrides vanilla) rendues en main.
+    for i in 0..3 {
+        v.push(format!("item/bow_pulling_{i}"));
+        v.push(format!("item/crossbow_pulling_{i}"));
+    }
+    v.push("item/crossbow_arrow".to_string());
     v
 }
 

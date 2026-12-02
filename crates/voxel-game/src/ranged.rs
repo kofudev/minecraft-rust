@@ -2,8 +2,8 @@
 //! bouclier (`ShieldItem`), lancers (via `throwable.rs`). Serveur autoritaire : le client envoie
 //! `UseItem` (début) et `ReleaseUseItem` (relâchement), la durée de charge est comptée ici.
 //!
-//! L'état « arbalète chargée » est stocké dans `ItemTag::potion` (`ferrocube:crossbow_1|3`, nombre de
-//! flèches chargées) faute de champ dédié dans `ItemTag` (voxel-core). Voir `charged_count`.
+//! L'état « arbalète chargée » est stocké dans `ItemTag::charged_projectiles` (nombre de
+//! flèches chargées, équivalent de `ChargedProjectiles`). Voir `charged_count`.
 use crate::entity::EntityData;
 use crate::level::Level;
 use crate::mob;
@@ -59,27 +59,15 @@ pub fn crossbow_charge_time(stack: &ItemStack) -> u32 {
     (25 - 5 * stack.enchantment_level("quick_charge") as i32).max(0) as u32
 }
 
-const CHARGED_1: &str = "ferrocube:crossbow_1";
-const CHARGED_3: &str = "ferrocube:crossbow_3";
-
-/// Nombre de flèches chargées dans l'arbalète (0 = non chargée).
+/// Nombre de flèches chargées dans l'arbalète (0 = non chargée), `ItemTag::charged_projectiles`.
 pub fn charged_count(stack: &ItemStack) -> u8 {
-    match stack.tag.as_ref().and_then(|t| t.potion.as_deref()) {
-        Some(CHARGED_1) => 1,
-        Some(CHARGED_3) => 3,
-        _ => 0,
-    }
+    stack.tag.as_ref().map(|t| t.charged_projectiles).unwrap_or(0)
 }
 
 pub fn set_charged(stack: &mut ItemStack, n: u8) {
-    let v = match n {
-        0 => None,
-        1 | 2 => Some(CHARGED_1.to_string()),
-        _ => Some(CHARGED_3.to_string()),
-    };
     match &mut stack.tag {
-        Some(t) => t.potion = v,
-        None if v.is_some() => stack.tag = Some(Box::new(ItemTag { potion: v, ..Default::default() })),
+        Some(t) => t.charged_projectiles = n,
+        None if n > 0 => stack.tag = Some(Box::new(ItemTag { charged_projectiles: n, ..Default::default() })),
         None => {}
     }
 }
@@ -230,7 +218,16 @@ fn wear(p: &mut PlayerState, level: &mut Level, hand: Hand, n: u16) {
 
 /// Crée une flèche de joueur et la lance (`AbstractArrowEntity.shoot` + vitesse du tireur).
 #[allow(clippy::too_many_arguments)]
-fn shoot_arrow(p: &PlayerState, level: &mut Level, dir: DVec3, speed: f64, crit: bool, weapon: &ItemStack, pickup: Pickup, pierce: u8) -> EntityId {
+fn shoot_arrow(
+    p: &PlayerState,
+    level: &mut Level,
+    dir: DVec3,
+    speed: f64,
+    crit: bool,
+    weapon: &ItemStack,
+    pickup: Pickup,
+    pierce: u8,
+) -> EntityId {
     let mut vel = shoot_vel(level, dir, speed, 1.0);
     vel += DVec3::new(p.body.vel.x, if p.body.on_ground { 0.0 } else { p.body.vel.y }, p.body.vel.z);
     let pos = p.eye() - DVec3::new(0.0, 0.1f32 as f64, 0.0);
@@ -436,7 +433,8 @@ mod tests {
     }
 
     fn player(mode: GameMode) -> PlayerState {
-        let mut p = PlayerState::new(1, "Steve", PlayerSave { pos: [0.5, 64.0, 0.5], game_mode: mode, ..Default::default() });
+        // Identifiant hors de la plage des entités (compteur global partant de 1) : évite une collision tireur/cible.
+        let mut p = PlayerState::new(1_000_000, "Steve", PlayerSave { pos: [0.5, 64.0, 0.5], game_mode: mode, ..Default::default() });
         p.body.on_ground = true;
         p
     }
@@ -535,7 +533,10 @@ mod tests {
         let mut p = player(GameMode::Survival);
         let mut bow = ItemStack::of("bow", 1);
         bow.tag = Some(Box::new(ItemTag {
-            enchantments: vec![voxel_core::Enchantment { id: voxel_core::registry().enchantment_by_name("infinity").map(|e| e.id).unwrap_or(0), level: 1 }],
+            enchantments: vec![voxel_core::Enchantment {
+                id: voxel_core::registry().enchantment_by_name("infinity").map(|e| e.id).unwrap_or(0),
+                level: 1,
+            }],
             ..Default::default()
         }));
         if bow.enchantment_level("infinity") == 0 {
@@ -563,7 +564,10 @@ mod tests {
         let mut bow = ItemStack::of("bow", 1);
         let r = voxel_core::registry();
         let mk = |n: &str, lvl| r.enchantment_by_name(n).map(|e| e.id).map(|id| voxel_core::Enchantment { id, level: lvl });
-        bow.tag = Some(Box::new(ItemTag { enchantments: [mk("power", 2), mk("punch", 1), mk("flame", 1)].into_iter().flatten().collect(), ..Default::default() }));
+        bow.tag = Some(Box::new(ItemTag {
+            enchantments: [mk("power", 2), mk("punch", 1), mk("flame", 1)].into_iter().flatten().collect(),
+            ..Default::default()
+        }));
         hold(&mut p, bow);
         p.handle_use_item(&mut l, Hand::Main);
         tick_n(&mut p, &mut l, 20);
@@ -718,7 +722,13 @@ mod tests {
     fn snowball_knocks_back_without_damage_except_blaze() {
         let mut l = level();
         let z = mob::spawn_mob(&mut l, MobKind::Zombie, DVec3::new(0.5, 64.0, 4.0), 0.0);
-        crate::throwable::spawn_thrown(&mut l, DVec3::new(0.5, 64.8, 0.5), DVec3::new(0.0, 0.0, 1.5), crate::throwable::ThrownKind::Snowball, None);
+        crate::throwable::spawn_thrown(
+            &mut l,
+            DVec3::new(0.5, 64.8, 0.5),
+            DVec3::new(0.0, 0.0, 1.5),
+            crate::throwable::ThrownKind::Snowball,
+            None,
+        );
         let hp0 = if let EntityData::Mob(m) = &l.entities.map[&z].data { m.health } else { 0.0 };
         for _ in 0..4 {
             tick_entities(&mut l);

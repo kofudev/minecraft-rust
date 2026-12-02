@@ -6,6 +6,8 @@ pub mod nav;
 pub mod nether;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_nether;
 
 use crate::entity::{Entity, EntityData};
 use crate::level::{Level, UPDATE_NEIGHBORS};
@@ -69,33 +71,90 @@ impl LookControl {
 #[derive(Clone, Debug)]
 pub enum G {
     Swim,
-    Panic { speed: f64 },
-    Tempt { speed: f64, items: &'static [&'static str], delay: u32, player: Option<EntityId> },
-    Walk { speed: f64, prob: f32 },
-    LookAt { range: f64, time: i32, at: Option<EntityId> },
-    LookRandom { dx: f64, dz: f64, time: i32 },
-    EatGrass { timer: i32 },
-    Melee { speed: f64, long_memory: bool, delay: i32, cooldown: i32, last_check: u64, last_target: DVec3 },
-    Bow { see_time: i32, attack_time: i32, strafe_time: i32, cw: bool, back: bool },
+    Panic {
+        speed: f64,
+    },
+    Tempt {
+        speed: f64,
+        items: &'static [&'static str],
+        delay: u32,
+        player: Option<EntityId>,
+    },
+    Walk {
+        speed: f64,
+        prob: f32,
+    },
+    LookAt {
+        range: f64,
+        time: i32,
+        at: Option<EntityId>,
+    },
+    LookRandom {
+        dx: f64,
+        dz: f64,
+        time: i32,
+    },
+    EatGrass {
+        timer: i32,
+    },
+    Melee {
+        speed: f64,
+        long_memory: bool,
+        delay: i32,
+        cooldown: i32,
+        last_check: u64,
+        last_target: DVec3,
+    },
+    Bow {
+        see_time: i32,
+        attack_time: i32,
+        strafe_time: i32,
+        cw: bool,
+        back: bool,
+    },
     Swell,
     Leap,
     RestrictSun,
     FleeSun,
-    BreakDoor { door: Option<BlockPos>, time: i32, stage: i32 },
+    BreakDoor {
+        door: Option<BlockPos>,
+        time: i32,
+        stage: i32,
+    },
     Stare,
     TakeBlock,
     PlaceBlock,
-    HurtBy { last_tick: u32, unseen: i32 },
-    Nearest { found: Option<EntityId>, unseen: i32 },
-    FindPlayer { pending: Option<EntityId>, aggro: i32, teleport_time: i32, unseen: i32 },
+    HurtBy {
+        last_tick: u32,
+        unseen: i32,
+    },
+    Nearest {
+        found: Option<EntityId>,
+        unseen: i32,
+    },
+    FindPlayer {
+        pending: Option<EntityId>,
+        aggro: i32,
+        teleport_time: i32,
+        unseen: i32,
+    },
     /// Salve de boules de feu du blaze (`BlazeEntity.FireballAttackGoal`).
-    BlazeAttack { see_time: i32 },
+    BlazeAttack {
+        see_time: i32,
+    },
     /// Attaque à distance de la sorcière (`RangedAttackGoal(1.0, 60, 10)`).
-    WitchAttack { see_time: i32 },
+    WitchAttack {
+        see_time: i32,
+    },
     /// Loup : attaque de la cible mob (`MeleeAttackGoal` sur `mob_target`).
-    MobMelee { cooldown: i32, delay: i32 },
+    MobMelee {
+        cooldown: i32,
+        delay: i32,
+    },
     /// Loup apprivoisé : suit son maître (`FollowOwnerGoal(1.0, 10, 2)`).
-    FollowOwner { recalc: i32 },
+    FollowOwner {
+        recalc: i32,
+    },
     /// Loup assis (`SitGoal`).
     Sit,
 }
@@ -233,7 +292,12 @@ fn build(m: &Mob) -> (Vec<Goal>, Vec<Goal>) {
             vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
         ),
         MobKind::Hoglin | MobKind::Zoglin => (
-            vec![goal(2, MOVE | LOOK, melee(1.0, true)), goal(7, MOVE, Walk { speed: 0.4, prob: 0.001 }), goal(8, LOOK, look(8.0)), goal(8, MOVE | LOOK, lr())],
+            vec![
+                goal(2, MOVE | LOOK, melee(1.0, true)),
+                goal(7, MOVE, Walk { speed: 0.4, prob: 0.001 }),
+                goal(8, LOOK, look(8.0)),
+                goal(8, MOVE | LOOK, lr()),
+            ],
             vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
         ),
         MobKind::Strider => (
@@ -473,11 +537,12 @@ fn random_pos(c: &mut Ctx, xz: i32, y: i32, land_only: bool) -> Option<DVec3> {
         let strider_ok = c.m.kind == MobKind::Strider
             && registry().is_air(c.level.get(bp))
             && registry().block_of(c.level.get(bp.down())).name == "lava";
-        let ok = strider_ok || match t {
-            Node::Walkable | Node::Open => true,
-            Node::Water => !land_only,
-            _ => false,
-        };
+        let ok = strider_ok
+            || match t {
+                Node::Walkable | Node::Open => true,
+                Node::Water => !land_only,
+                _ => false,
+            };
         if ok {
             let w = path_weight(c.level, c.m, bp);
             if best.map(|b| w > b.0).unwrap_or(true) {

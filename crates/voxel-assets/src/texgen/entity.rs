@@ -30,6 +30,32 @@ pub const NAMES: &[&str] = &[
     "experience_orb",
     "minecart",
     "projectiles/arrow",
+    "zombie/husk",
+    "zombie/drowned",
+    "zombie/drowned_outer_layer",
+    "skeleton/stray",
+    "skeleton/stray_overlay",
+    "skeleton/wither_skeleton",
+    "spider/cave_spider",
+    "piglin/piglin",
+    "piglin/zombified_piglin",
+    "hoglin/hoglin",
+    "hoglin/zoglin",
+    "strider/strider",
+    "strider/strider_cold",
+    "ghast/ghast",
+    "ghast/ghast_shooting",
+    "blaze",
+    "slime/slime",
+    "slime/magmacube",
+    "witch",
+    "bat",
+    "squid",
+    "wolf/wolf",
+    "wolf/wolf_tame",
+    "wolf/wolf_angry",
+    "wolf/wolf_collar",
+    "silverfish",
     "armor/leather_layer_1",
     "armor/leather_layer_2",
     "armor/leather_layer_1_overlay",
@@ -243,6 +269,103 @@ fn chest(r: &mut Rng, wood: C, trim: C, lock: C, width: i32) -> RgbaImage {
     img
 }
 
+/// Humanoïdes 64x64 : husk, noyé (+ calque extérieur), piglins.
+fn humanoid_variant(r: &mut Rng, name: &str) -> RgbaImage {
+    match name {
+        "zombie/husk" => {
+            let mut img = humanoid(r, rgb(0x8A7A5A), rgb(0x5A4A32), rgb(0x6A5A3A), rgb(0x4A3E2A), rgb(0x3A3020), false, false);
+            let (fx, fy) = front(0, 0, 8);
+            eyes(&mut img, fx, fy, 8, 4, rgb(0x2A2216), rgb(0x0A0A0A));
+            img
+        }
+        "zombie/drowned" => {
+            let mut img = humanoid(r, rgb(0x4A8A84), rgb(0x2A5A56), rgb(0x3A6A70), rgb(0x2A4A5A), rgb(0x2A3A3A), false, false);
+            let (fx, fy) = front(0, 0, 8);
+            eyes(&mut img, fx, fy, 8, 4, rgb(0x9AF0E0), rgb(0x40C8B0));
+            img
+        }
+        "zombie/drowned_outer_layer" => {
+            // Algues pendantes (alpha) sur les boîtes du corps et des membres.
+            let mut img = new_img(64, 64);
+            for (u, v, w, h, d) in
+                [(0, 0, 8, 8, 8), (16, 16, 8, 12, 4), (40, 16, 4, 12, 4), (0, 16, 4, 12, 4), (32, 48, 4, 12, 4), (16, 48, 4, 12, 4)]
+            {
+                paint_box(&mut img, u, v, w, h, d, |f, x, y| {
+                    if !matches!(f, Face::Top | Face::Bottom) && (x * 5 + 3) % 7 < 2 && y < 9 {
+                        shade(rgb(0x3A7A2A), 0.8 + (y % 3) as f32 * 0.1)
+                    } else {
+                        [0; 4]
+                    }
+                });
+            }
+            img
+        }
+        "piglin/zombified_piglin" | "piglin/piglin" => {
+            let zomb = name.ends_with("zombified_piglin");
+            let skin = if zomb { rgb(0xD8988A) } else { rgb(0xE8A496) };
+            let mut img = humanoid(r, skin, skin, rgb(0x6A4A2A), rgb(0x5A3A22), rgb(0x3A2A1A), false, true);
+            // Tête 10x8x8 (0,0) : recouvre la tête humaine.
+            fill_box(&mut img, r, (0, 0, 10, 8, 8), skin, 0.06);
+            let (fx, fy) = front(0, 0, 8);
+            img.put(fx + 2, fy + 3, WHITE);
+            img.put(fx + 3, fy + 3, rgb(0x2A1A1A));
+            img.put(fx + 6, fy + 3, rgb(0x2A1A1A));
+            img.put(fx + 7, fy + 3, WHITE);
+            fill_box(&mut img, r, (31, 1, 4, 4, 1), shade(skin, 1.08), 0.04);
+            let (sx, sy) = front(31, 1, 1);
+            img.put(sx + 1, sy + 2, rgb(0x6A3A3A));
+            img.put(sx + 2, sy + 2, rgb(0x6A3A3A));
+            fill_box(&mut img, r, (2, 4, 1, 2, 1), rgb(0xF0E8D0), 0.0);
+            fill_box(&mut img, r, (2, 0, 1, 2, 1), rgb(0xF0E8D0), 0.0);
+            fill_box(&mut img, r, (51, 6, 1, 5, 4), shade(skin, 0.9), 0.06);
+            fill_box(&mut img, r, (39, 6, 1, 5, 4), shade(skin, 0.9), 0.06);
+            // Ceinture dorée (motif original).
+            img.hline(20, 20 + 7, 8, rgb(0xE0B830));
+            if zomb {
+                // Os à nu et peau verdâtre par plaques.
+                for _ in 0..30 {
+                    let (x, y) = ((r.f() * 56.0) as i32, (r.f() * 48.0) as i32 + 16);
+                    if img.get_pixel(x as u32, y as u32)[3] > 0 {
+                        img.put(x, y, if r.chance(0.5) { rgb(0x7AA060) } else { rgb(0xE8E4D8) });
+                    }
+                }
+                let (hx, hy) = front(0, 0, 8);
+                img.rect(hx + 6, hy + 1, 3, 2, rgb(0xE8E4D8));
+            }
+            img
+        }
+        _ => noise_tex(r, 64, 64, super::blocks::hashed_color(name), 0.8, 1.15, 4),
+    }
+}
+
+/// Squelettes 64x32 : stray (+ calque de haillons), squelette wither.
+fn skeleton_variant(r: &mut Rng, name: &str) -> RgbaImage {
+    let mut img = new_img(64, 32);
+    if name.ends_with("stray_overlay") {
+        let cloth = rgb(0x7A8C90);
+        for (u, v, w, h, d) in [(32, 0, 8, 8, 8), (16, 16, 8, 12, 4), (40, 16, 2, 12, 2), (0, 16, 2, 12, 2)] {
+            paint_box(&mut img, u, v, w, h, d, |f, x, y| {
+                if matches!(f, Face::Bottom) || (y > 6 && (x + y) % 3 == 0) {
+                    [0; 4]
+                } else {
+                    shade(cloth, 0.85 + ((x * 3 + y) % 4) as f32 * 0.06)
+                }
+            });
+        }
+        return img;
+    }
+    let (bone, dark) = if name.ends_with("wither_skeleton") { (rgb(0x2E2E30), rgb(0x0C0C0C)) } else { (rgb(0xC0CCD0), rgb(0x2A3A44)) };
+    fill_box(&mut img, r, (0, 0, 8, 8, 8), bone, 0.08);
+    let (fx, fy) = front(0, 0, 8);
+    img.rect(fx + 1, fy + 3, 2, 2, dark);
+    img.rect(fx + 5, fy + 3, 2, 2, dark);
+    img.hline(fx + 2, fy + 6, 4, dark);
+    paint_box(&mut img, 16, 16, 8, 12, 4, |_, x, y| if y % 2 == 1 && y < 8 && x > 0 { dark } else { bone });
+    fill_box(&mut img, r, (40, 16, 2, 12, 2), bone, 0.08);
+    fill_box(&mut img, r, (0, 16, 2, 12, 2), bone, 0.08);
+    img
+}
+
 pub fn generate(name: &str) -> RgbaImage {
     let mut r = Rng::from_name(&format!("entity/{name}"));
     let r = &mut r;
@@ -441,6 +564,249 @@ pub fn generate(name: &str) -> RgbaImage {
             img.rect(0, 5, 5, 5, rgb(0xE8E8E8));
             img
         }
+        n if n.starts_with("zombie/") || n.starts_with("piglin/") => humanoid_variant(r, n),
+        n if n.starts_with("skeleton/") => skeleton_variant(r, n),
+        "spider/cave_spider" => {
+            let mut img = new_img(64, 32);
+            let body = rgb(0x1E3A40);
+            fill_box(&mut img, r, (32, 4, 8, 8, 8), body, 0.12);
+            fill_box(&mut img, r, (0, 0, 6, 6, 6), shade(body, 0.85), 0.12);
+            fill_box(&mut img, r, (0, 12, 10, 8, 12), shade(body, 1.15), 0.14);
+            fill_box(&mut img, r, (18, 0, 16, 2, 2), shade(body, 0.75), 0.1);
+            // Dos tacheté (motif original : losanges sombres).
+            for (_, x, y, fw, fh) in faces(0, 12, 10, 8, 12) {
+                for i in 0..fw.min(fh) / 3 {
+                    img.put(x + 1 + i * 3, y + 1 + (i % 2) * 2, rgb(0x0A1A1C));
+                }
+            }
+            let (fx, fy) = front(32, 4, 8);
+            for (x, y) in [(1, 3), (6, 3), (2, 5), (5, 5)] {
+                img.put(fx + x, fy + y, rgb(0xE02020));
+            }
+            img
+        }
+        n if n.starts_with("hoglin/") => {
+            let zog = n.ends_with("zoglin");
+            let mut img = new_img(128, 64);
+            let hide = if zog { rgb(0xD8A8A4) } else { rgb(0xB0745A) };
+            let mane = if zog { rgb(0x9AA088) } else { rgb(0x5A3A2C) };
+            fill_box(&mut img, r, (1, 1, 16, 14, 26), hide, 0.12);
+            fill_box(&mut img, r, (61, 1, 14, 6, 19), shade(hide, 1.05), 0.1);
+            // Groin et yeux sur la face avant de la tête.
+            let (fx, fy) = front(61, 1, 19);
+            img.rect(fx + 4, fy + 2, 6, 3, shade(hide, 0.75));
+            img.put(fx + 5, fy + 3, rgb(0x2A1410));
+            img.put(fx + 8, fy + 3, rgb(0x2A1410));
+            img.put(fx + 1, fy, rgb(0x101010));
+            img.put(fx + 12, fy, rgb(0x101010));
+            fill_box(&mut img, r, (1, 1, 6, 1, 4), shade(hide, 0.9), 0.1);
+            fill_box(&mut img, r, (1, 6, 6, 1, 4), shade(hide, 0.9), 0.1);
+            fill_box(&mut img, r, (10, 13, 2, 11, 2), rgb(0xE8DCC0), 0.06);
+            fill_box(&mut img, r, (1, 13, 2, 11, 2), rgb(0xE8DCC0), 0.06);
+            for (u, v, w, h) in [(66, 42, 6, 14), (41, 42, 6, 14), (21, 45, 5, 11), (0, 45, 5, 11)] {
+                quadruped_legs(&mut img, r, (u, v), (w, h, w), shade(hide, 0.9), rgb(0x3A2A22));
+            }
+            paint_box(&mut img, 90, 33, 0, 10, 19, |_, _, y| shade(mane, 0.8 + (y % 3) as f32 * 0.1));
+            // Crinière : bande sombre sur le dessus du corps.
+            let (tx, ty) = (1 + 26, 1);
+            for y in 0..26 {
+                img.hline(tx + 5, ty + y, 6, shade(mane, 0.9 + r.f() * 0.2));
+            }
+            if zog {
+                // Plaies (motif original) : taches vertes.
+                for _ in 0..40 {
+                    let (x, y) = ((r.f() * 85.0) as i32 + 1, (r.f() * 14.0) as i32 + 27);
+                    img.put(x, y, rgb(0x6A9A5A));
+                }
+            }
+            img
+        }
+        n if n.starts_with("strider/") => {
+            let cold = n.ends_with("cold");
+            let mut img = new_img(64, 128);
+            let skin = if cold { rgb(0x6A5C8C) } else { rgb(0xA0303C) };
+            fill_box(&mut img, r, (0, 0, 16, 14, 16), skin, 0.1);
+            let (fx, fy) = front(0, 0, 16);
+            img.rect(fx + 3, fy + 4, 3, 2, rgb(0x1A0A0A));
+            img.rect(fx + 10, fy + 4, 3, 2, rgb(0x1A0A0A));
+            img.hline(fx + 4, fy + 9, 8, shade(skin, 0.5));
+            for (u, v) in [(0, 32), (0, 55)] {
+                quadruped_legs(&mut img, r, (u, v), (4, 16, 4), shade(skin, 0.85), shade(skin, 0.6));
+            }
+            let bristle = if cold { rgb(0xB0A8D8) } else { rgb(0xE8C070) };
+            for v in [33, 49, 65] {
+                paint_box(&mut img, 16, v, 12, 0, 16, |_, x, y| if (x + y) % 3 == 0 { shade(bristle, 0.8) } else { bristle });
+            }
+            img
+        }
+        n if n.starts_with("ghast/") => {
+            let shooting = n.ends_with("shooting");
+            let mut img = new_img(64, 32);
+            let c = rgb(0xEEEEEA);
+            fill_box(&mut img, r, (0, 0, 16, 16, 16), c, 0.05);
+            // Coin (0,0) : tentacules (même décalage UV que le corps).
+            fill_box(&mut img, r, (0, 0, 2, 14, 2), shade(c, 0.92), 0.05);
+            let (fx, fy) = front(0, 0, 16);
+            if shooting {
+                img.rect(fx + 3, fy + 4, 3, 3, rgb(0xC02020));
+                img.rect(fx + 10, fy + 4, 3, 3, rgb(0xC02020));
+                img.rect(fx + 5, fy + 9, 6, 4, rgb(0x2A1A1A));
+            } else {
+                img.hline(fx + 3, fy + 6, 3, rgb(0x5A5A5A));
+                img.hline(fx + 10, fy + 6, 3, rgb(0x5A5A5A));
+                img.hline(fx + 6, fy + 11, 4, rgb(0x6A6A6A));
+            }
+            img.put(fx + 4, fy + 8, rgb(0xB8B8C0));
+            img.put(fx + 11, fy + 8, rgb(0xB8B8C0));
+            img
+        }
+        "blaze" => {
+            let mut img = new_img(64, 32);
+            paint_box(&mut img, 0, 0, 8, 8, 8, |_, x, y| {
+                shade(mix(rgb(0xF0C030), rgb(0xD07010), ((x * 3 + y * 5) % 7) as f32 / 9.0), 0.9 + r.f() * 0.15)
+            });
+            let (fx, fy) = front(0, 0, 8);
+            img.rect(fx + 1, fy + 3, 2, 1, rgb(0x2A1004));
+            img.rect(fx + 5, fy + 3, 2, 1, rgb(0x2A1004));
+            img.hline(fx + 2, fy + 6, 4, rgb(0x7A3008));
+            paint_box(&mut img, 0, 16, 2, 8, 2, |_, _, y| shade(rgb(0xF8D040), 1.1 - y as f32 * 0.04));
+            img
+        }
+        "slime/slime" => {
+            let mut img = new_img(64, 32);
+            let g = rgb(0x6CC45C);
+            paint_box(&mut img, 0, 0, 8, 8, 8, |_, _, _| {
+                let c = shade(g, 0.9 + r.f() * 0.15);
+                [c[0], c[1], c[2], 150]
+            });
+            fill_box(&mut img, r, (0, 16, 6, 6, 6), shade(g, 0.8), 0.08);
+            fill_box(&mut img, r, (32, 0, 2, 2, 2), rgb(0x1A3A16), 0.05);
+            fill_box(&mut img, r, (32, 4, 2, 2, 2), rgb(0x1A3A16), 0.05);
+            fill_box(&mut img, r, (32, 8, 1, 1, 1), rgb(0x2A5A24), 0.05);
+            img
+        }
+        "slime/magmacube" => {
+            let mut img = new_img(64, 32);
+            let lava = |r: &mut Rng, x: i32, y: i32| {
+                if (x * 7 + y * 3) % 5 == 0 || r.chance(0.08) {
+                    rgb(0xF08020)
+                } else {
+                    shade(rgb(0x3A1410), 0.8 + r.f() * 0.4)
+                }
+            };
+            for i in 0..8 {
+                let (u, v) = match i {
+                    2 => (24, 10),
+                    3 => (24, 19),
+                    _ => (0, i),
+                };
+                paint_box(&mut img, u, v, 8, 1, 8, |_, x, y| lava(r, x, y + i));
+            }
+            fill_box(&mut img, r, (0, 16, 4, 4, 4), rgb(0xF8B030), 0.1);
+            let (fx, fy) = front(0, 0, 8);
+            img.put(fx + 2, fy, rgb(0xF8E060));
+            img.put(fx + 5, fy, rgb(0xF8E060));
+            img
+        }
+        "witch" => {
+            let mut img = new_img(64, 128);
+            let skin = rgb(0x9AB07A);
+            let robe = rgb(0x3A2A4A);
+            fill_box(&mut img, r, (0, 0, 8, 10, 8), skin, 0.05);
+            let (fx, fy) = front(0, 0, 8);
+            eyes(&mut img, fx, fy, 8, 4, rgb(0xE8E8D8), rgb(0x6A2A8A));
+            img.hline(fx + 2, fy + 7, 4, shade(skin, 0.6));
+            fill_box(&mut img, r, (24, 0, 2, 4, 2), shade(skin, 0.9), 0.05);
+            fill_box(&mut img, r, (0, 0, 1, 1, 1), rgb(0x4A6A2A), 0.0);
+            fill_box(&mut img, r, (16, 20, 8, 12, 6), robe, 0.08);
+            fill_box(&mut img, r, (0, 38, 8, 18, 6), shade(robe, 0.9), 0.08);
+            fill_box(&mut img, r, (44, 22, 4, 8, 4), robe, 0.08);
+            fill_box(&mut img, r, (40, 38, 8, 4, 4), skin, 0.05);
+            fill_box(&mut img, r, (0, 22, 4, 12, 4), shade(robe, 0.7), 0.08);
+            let hat = rgb(0x2A2A30);
+            for (u, v, w, h, d) in [(0, 64, 10, 2, 10), (0, 76, 7, 4, 7), (0, 87, 4, 4, 4), (0, 95, 1, 2, 1)] {
+                fill_box(&mut img, r, (u, v, w, h, d), hat, 0.1);
+            }
+            // Bande violette sur le chapeau (motif original).
+            for (_, x, y, fw, _) in faces(0, 76, 7, 4, 7) {
+                img.hline(x, y + 3, fw, rgb(0x7A3AAA));
+            }
+            img
+        }
+        "bat" => {
+            let mut img = new_img(64, 64);
+            let fur = rgb(0x4A3626);
+            fill_box(&mut img, r, (0, 0, 6, 6, 6), fur, 0.1);
+            let (fx, fy) = front(0, 0, 6);
+            img.put(fx + 1, fy + 2, rgb(0xC8A040));
+            img.put(fx + 4, fy + 2, rgb(0xC8A040));
+            fill_box(&mut img, r, (24, 0, 3, 4, 1), shade(fur, 0.8), 0.1);
+            fill_box(&mut img, r, (0, 16, 6, 12, 6), fur, 0.1);
+            fill_box(&mut img, r, (0, 34, 10, 6, 1), shade(fur, 0.9), 0.1);
+            let wing = rgb(0x2A2020);
+            paint_box(&mut img, 42, 0, 10, 16, 1, |_, x, y| if (x + y / 4) % 4 == 0 { shade(wing, 1.4) } else { wing });
+            paint_box(&mut img, 24, 16, 8, 12, 1, |_, x, y| if (x + y / 4) % 4 == 0 { shade(wing, 1.4) } else { wing });
+            img
+        }
+        "squid" => {
+            let mut img = new_img(64, 32);
+            let c = rgb(0x2A3E5A);
+            paint_box(&mut img, 0, 0, 12, 16, 12, |_, x, y| shade(c, 0.85 + ((x * y) % 5) as f32 * 0.05 + r.f() * 0.08));
+            let (fx, fy) = front(0, 0, 12);
+            img.rect(fx + 2, fy + 10, 2, 2, rgb(0xE8E8E8));
+            img.rect(fx + 8, fy + 10, 2, 2, rgb(0xE8E8E8));
+            img.put(fx + 3, fy + 11, BLACK);
+            img.put(fx + 8, fy + 11, BLACK);
+            paint_box(&mut img, 48, 0, 2, 18, 2, |_, _, y| shade(c, 1.1 - y as f32 * 0.02));
+            img
+        }
+        n if n.starts_with("wolf/") => {
+            let mut img = new_img(64, 32);
+            if n.ends_with("collar") {
+                // Collier en niveaux de gris (teinté) : bande autour de la crinière.
+                for (_, x, y, fw, fh) in faces(21, 0, 8, 6, 7) {
+                    if fh > 0 {
+                        img.rect(x, y + fh.min(6) - 2, fw, 2, gray(220));
+                    }
+                }
+                return img;
+            }
+            let fur = if n.ends_with("tame") { rgb(0xD8D4CC) } else { rgb(0xB0AAA2) };
+            fill_box(&mut img, r, (0, 0, 6, 6, 4), fur, 0.06);
+            let (fx, fy) = front(0, 0, 4);
+            let eye = if n.ends_with("angry") { rgb(0xC01010) } else { rgb(0x1A1A1A) };
+            img.put(fx + 1, fy + 2, eye);
+            img.put(fx + 4, fy + 2, eye);
+            fill_box(&mut img, r, (16, 14, 2, 2, 1), shade(fur, 0.8), 0.05);
+            fill_box(&mut img, r, (0, 10, 3, 3, 4), shade(fur, 0.95), 0.05);
+            let (nx, ny) = front(0, 10, 4);
+            img.put(nx + 1, ny, rgb(0x1A1A1A));
+            fill_box(&mut img, r, (18, 14, 6, 9, 6), fur, 0.07);
+            fill_box(&mut img, r, (21, 0, 8, 6, 7), shade(fur, 0.9), 0.08);
+            fill_box(&mut img, r, (0, 18, 2, 8, 2), fur, 0.06);
+            fill_box(&mut img, r, (9, 18, 2, 8, 2), shade(fur, 0.85), 0.06);
+            img
+        }
+        "silverfish" => {
+            let mut img = new_img(64, 32);
+            let c = rgb(0x8A8E96);
+            const B: [(i32, i32, i32, i32, i32); 10] = [
+                (0, 0, 3, 2, 2),
+                (0, 4, 4, 3, 2),
+                (0, 9, 6, 4, 3),
+                (0, 16, 3, 3, 3),
+                (0, 22, 2, 2, 3),
+                (11, 0, 2, 1, 2),
+                (13, 4, 1, 1, 2),
+                (20, 0, 10, 8, 3),
+                (20, 11, 6, 4, 3),
+                (20, 18, 6, 5, 2),
+            ];
+            for (i, b) in B.iter().enumerate() {
+                fill_box(&mut img, r, *b, shade(c, if i >= 7 { 0.8 } else { 1.0 }), 0.12);
+            }
+            img
+        }
         _ => {
             // Entité sans dessin dédié : peau bruitée colorée selon le nom (64x32).
             noise_tex(r, 64, 32, super::blocks::hashed_color(name), 0.8, 1.15, 4)
@@ -474,6 +840,48 @@ mod tests {
         ] {
             assert_eq!(sz(n), (64, 32), "{n}");
         }
+    }
+
+    #[test]
+    fn tailles_vanilla_mobs_du_nether_et_ajouts() {
+        let sz = |n: &str| {
+            let i = generate(n);
+            (i.width(), i.height())
+        };
+        for n in ["hoglin/hoglin", "hoglin/zoglin"] {
+            assert_eq!(sz(n), (128, 64), "{n}");
+        }
+        for n in ["strider/strider", "strider/strider_cold", "witch"] {
+            assert_eq!(sz(n), (64, 128), "{n}");
+        }
+        for n in ["piglin/piglin", "piglin/zombified_piglin", "zombie/husk", "zombie/drowned", "zombie/drowned_outer_layer", "bat"] {
+            assert_eq!(sz(n), (64, 64), "{n}");
+        }
+        for n in [
+            "ghast/ghast",
+            "ghast/ghast_shooting",
+            "blaze",
+            "slime/slime",
+            "slime/magmacube",
+            "skeleton/wither_skeleton",
+            "skeleton/stray",
+            "skeleton/stray_overlay",
+            "spider/cave_spider",
+            "squid",
+            "wolf/wolf",
+            "wolf/wolf_tame",
+            "wolf/wolf_angry",
+            "wolf/wolf_collar",
+            "silverfish",
+        ] {
+            assert_eq!(sz(n), (64, 32), "{n}");
+        }
+        // Faces avant peintes : tête du piglin (8..18, 8..16), corps du hoglin (27, 27), soies du strider (32, 33).
+        assert_eq!(generate("piglin/piglin").get_pixel(12, 10)[3], 255);
+        assert_eq!(generate("hoglin/hoglin").get_pixel(30, 30)[3], 255);
+        assert_eq!(generate("strider/strider").get_pixel(33, 34)[3], 255);
+        // Gelée du slime translucide.
+        assert!(generate("slime/slime").get_pixel(10, 10)[3] < 255);
     }
 
     #[test]

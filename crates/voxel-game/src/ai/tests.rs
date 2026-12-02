@@ -51,6 +51,7 @@ fn player_at(l: &mut Level, pos: DVec3) {
         main_hand: 0,
         off_hand: 0,
         head: 0,
+        gold_armor: false,
     }];
     l.player_positions = vec![(PLAYER, pos)];
 }
@@ -525,14 +526,16 @@ fn spawner_spawns_waves_near_player() {
     assert!((1..=4).contains(&n), "vague de 1 à 4 zombies : {n}");
     let Some(voxel_core::BlockEntity::Spawner { delay, .. }) = l.block_entity(sp) else { panic!() };
     assert!((170..=800).contains(delay), "délai réinitialisé 200..800 : {delay}");
-    // Lames inconnues (blaze...) : inertes.
-    l.set_block_entity(sp, voxel_core::BlockEntity::Spawner { entity: "blaze".into(), delay: 0 });
-    let before = l.entities.map.len();
-    for _ in 0..50 {
-        l.tick(&t);
+    // Générateurs de blaze, d'araignée venimeuse et de poisson d'argent : actifs.
+    for (name, kind) in [("blaze", MobKind::Blaze), ("cave_spider", MobKind::CaveSpider), ("silverfish", MobKind::Silverfish)] {
+        l.entities.map.retain(|_, e| !matches!(&e.data, EntityData::Mob(_)));
+        l.set_block_entity(sp, voxel_core::BlockEntity::Spawner { entity: name.into(), delay: 0 });
+        for _ in 0..5 {
+            l.tick(&t);
+        }
+        let n = l.entities.map.values().filter(|e| matches!(&e.data, EntityData::Mob(m) if m.kind == kind)).count();
+        assert!((1..=4).contains(&n), "générateur {name} : {n}");
     }
-    let blazes = l.entities.map.len().saturating_sub(before);
-    assert_eq!(blazes, 0);
 }
 
 #[test]

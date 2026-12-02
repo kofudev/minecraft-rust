@@ -14,6 +14,6 @@ pub use frame::{
 pub use messages::*;
 
 /// Version du protocole interne. Toute modification incompatible des messages l'incrémente.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 /// Port TCP par défaut (choisi pour ne pas entrer en conflit avec le 25565 vanilla).
 pub const DEFAULT_PORT: u16 = 25575;

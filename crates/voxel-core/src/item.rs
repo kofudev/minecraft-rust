@@ -10,6 +10,7 @@ pub struct Enchantment {
 
 /// Données additionnelles d'une pile (équivalent restreint du NBT vanilla).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ItemTag {
     pub display_name: Option<String>,
     pub enchantments: Vec<Enchantment>,
@@ -20,6 +21,8 @@ pub struct ItemTag {
     pub potion: Option<String>,
     /// Couleur (armure en cuir teintée).
     pub color: Option<u32>,
+    /// Flèches chargées dans une arbalète (équivalent de `ChargedProjectiles` vanilla ; 0 = non chargée).
+    pub charged_projectiles: u8,
 }
 
 /// Pile d'objets. `item == 0` (air) ou `count == 0` => pile vide.

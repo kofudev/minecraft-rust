@@ -88,6 +88,8 @@ pub struct EntityRenderer {
     font_cell: (f32, f32),
     /// Creeper : âge d'apparition du gonflement (id -> âge fractionnaire).
     swell_start: FxHashMap<u32, f32>,
+    /// Slimes/cubes de magma : (âge du dernier tick, au sol, squishAmount, squishFactor, précédent).
+    squish: FxHashMap<u32, (u32, bool, f32, f32, f32)>,
     pub rendered: usize,
 }
 
@@ -122,7 +124,7 @@ fn model_quads(m: &EntityModel, root: &Mat4, baby: bool) -> Vec<[CubeVertex; 4]>
                     base * Mat4::from_scale(Vec3::splat(1.0 / b.body_scale)) * Mat4::from_translation(Vec3::new(0.0, b.body_y / 16.0, 0.0));
             }
         }
-        let pm = base * p.matrix();
+        let pm = base * m.part_matrix(p);
         for c in &p.cubes {
             emit_cube(&mut quads, &pm, c, m.tex_w, m.tex_h);
         }
@@ -250,6 +252,7 @@ impl EntityRenderer {
             font: assets.font.clone(),
             font_cell: (font_img.width() as f32 / 16.0, font_img.height() as f32 / 16.0),
             swell_start: FxHashMap::default(),
+            squish: FxHashMap::default(),
             rendered: 0,
         };
         r.set_atlas(gfx, g, atlas_view);
@@ -329,6 +332,11 @@ impl EntityRenderer {
                     if t == "arrow" || t == "spectral_arrow" {
                         self.arrow(e, rel, pt, light);
                         shadow = 0.0;
+                    } else if t == "fireball" || t == "small_fireball" {
+                        // SpriteRenderer : boule de feu face caméra (échelle 3 / 0.75 × 0.5), pleine luminosité.
+                        let (side, h) = if t == "fireball" { (1.5, 0.5) } else { (0.375, 0.15625) };
+                        self.sprite_sized(cam, "item/fire_charge", rel + Vec3::new(0.0, h, 0.0), side, [240, 240]);
+                        shadow = 0.0;
                     } else if matches!(t, "snowball" | "egg" | "ender_pearl") {
                         // SpriteRenderer : sprite d'objet tourné face à la caméra, côté 0.5.
                         self.thrown_sprite(cam, &format!("item/{t}"), rel + Vec3::new(0.0, 0.125, 0.0), light);
@@ -400,6 +408,8 @@ impl EntityRenderer {
             sneaking: e.meta.sneaking,
             on_ground: e.on_ground,
             eat_ticks: if e.eat_ticks > 0 { (e.eat_ticks as f32 - pt).max(0.01) } else { 0.0 },
+            flags: e.meta.flags,
+            squish: if matches!(t, "slime" | "magma_cube") { self.squish_factor(e, pt) } else { 0.0 },
         };
         animate(&mut m, t, &a);
         let hp = a.head_pitch.to_radians();
@@ -458,10 +468,56 @@ impl EntityRenderer {
                 self.swell_start.remove(&e.id);
             }
         }
+        // `preRenderCallback` : échelles propres (ghast 4.5, squelette wither 1.2, araignée venimeuse 0.7,
+        // chauve-souris 0.35, slimes selon la taille et l'écrasement).
+        let size = e.meta.variant.clamp(1, 4) as f32;
+        match t {
+            "ghast" => root *= Mat4::from_scale(Vec3::splat(4.5)),
+            "wither_skeleton" => root *= Mat4::from_scale(Vec3::splat(1.2)),
+            "cave_spider" => root *= Mat4::from_scale(Vec3::splat(0.7)),
+            "bat" => root *= Mat4::from_scale(Vec3::splat(0.35)),
+            "slime" | "magma_cube" => {
+                let f = a.squish / (size * 0.5 + 1.0);
+                let f1 = 1.0 / (f + 1.0);
+                let k = if t == "slime" { 0.999 } else { 1.0 };
+                root *= Mat4::from_scale(Vec3::new(f1 * size * k, 1.0 / f1 * size * k, f1 * size * k));
+            }
+            _ => {}
+        }
         root *= Mat4::from_translation(Vec3::new(0.0, -1.501, 0.0));
         let hurt = e.hurt_ticks > 0 || e.death_ticks > 0;
-        let texture = if t == "player" { "entity/steve" } else { m.texture };
+        let flags = e.meta.flags;
+        let texture = match t {
+            "player" => "entity/steve",
+            "ghast" if flags & 4 != 0 => "entity/ghast/ghast_shooting",
+            "strider" if flags & 64 != 0 => "entity/strider/strider_cold",
+            "wolf" if flags & 16 != 0 => "entity/wolf/wolf_tame",
+            "wolf" if flags & 4 != 0 => "entity/wolf/wolf_angry",
+            _ => m.texture,
+        };
+        // Blaze et cube de magma : pleine luminosité (`getBlockLight` = 15).
+        let light = if matches!(t, "blaze" | "magma_cube") { [240, light[1].max(240)] } else { light };
         self.emit_model(&m, &root, texture, [1.0; 3], light, hurt, e.meta.baby);
+        match t {
+            // SlimeGelLayer : gelée translucide autour du cube intérieur.
+            "slime" => {
+                if let Some(o) = model_for("slime_outer") {
+                    self.emit_model_ex(&o, &root, "entity/slime/slime", [1.0; 4], light, hurt, false, true);
+                }
+            }
+            // StrayClothingLayer / DrownedOuterLayer : calque agrandi de 0.25.
+            "stray" | "drowned" => {
+                let tex = if t == "stray" { "entity/skeleton/stray_overlay" } else { "entity/zombie/drowned_outer_layer" };
+                let mut o = m.clone();
+                o.parts.iter_mut().flat_map(|p| p.cubes.iter_mut()).for_each(|c| c.grow += 0.25);
+                self.emit_model_ex(&o, &root, tex, [1.0; 4], light, hurt, e.meta.baby, true);
+            }
+            // WolfCollarLayer (collier rouge par défaut).
+            "wolf" if flags & 16 != 0 => {
+                self.emit_model(&m, &root, "entity/wolf/wolf_collar", [0.6, 0.15, 0.15], light, hurt, e.meta.baby);
+            }
+            _ => {}
+        }
         if swell > 0.0 {
             let f = swell * swell * swell * swell;
             if ((f * 10.0) as i32) % 2 != 0 {
@@ -488,9 +544,11 @@ impl EntityRenderer {
         }
         if matches!(t, "player" | "zombie" | "husk" | "drowned" | "skeleton" | "stray" | "wither_skeleton") {
             self.armor_layers(e, t, &a, &root, light, hurt);
-            if !e.meta.baby {
-                self.held_item(e, &m, &root, light, tables);
-            }
+        }
+        if matches!(t, "player" | "zombie" | "husk" | "drowned" | "skeleton" | "stray" | "wither_skeleton" | "piglin" | "zombified_piglin")
+            && !e.meta.baby
+        {
+            self.held_item(e, &m, &root, light, tables);
         }
         // Contrat serveur (mob.rs) : flags & 2 = mouton tondu.
         if t == "sheep" && e.meta.flags & 2 == 0 {
@@ -556,11 +614,20 @@ impl EntityRenderer {
 
     /// `HeldItemLayer` : objet de la main droite, transformation « third person » de l'objet.
     fn held_item(&mut self, e: &ClientEntity, m: &EntityModel, root: &Mat4, light: [u8; 2], tables: &BlockTables) {
-        let stack = &e.equipment[0];
+        self.held_item_in(e, 0, m, root, light, tables);
+        if !e.equipment[1].is_empty() {
+            self.held_item_in(e, 1, m, root, light, tables);
+        }
+    }
+
+    /// Objet d'une main (0 droite, 1 gauche : décalage miroir sur le bras gauche).
+    fn held_item_in(&mut self, e: &ClientEntity, slot: usize, m: &EntityModel, root: &Mat4, light: [u8; 2], tables: &BlockTables) {
+        let stack = &e.equipment[slot];
         if stack.is_empty() {
             return;
         }
-        let Some(arm) = m.parts.iter().find(|p| p.name == "right_arm") else { return };
+        let arm_name = if slot == 0 { "right_arm" } else { "left_arm" };
+        let Some(arm) = m.parts.iter().find(|p| p.name == arm_name) else { return };
         let name = stack.name();
         let is_block = matches!(self.items.get(stack.item as usize), Some(ItemModel::Block { .. }))
             || self.baked_items.get(stack.item as usize).map(|b| b.is_some()).unwrap_or(false);
@@ -585,11 +652,12 @@ impl EntityRenderer {
             * Mat4::from_euler(glam::EulerRot::XYZ, rot[0].to_radians(), rot[1].to_radians(), rot[2].to_radians())
             * Mat4::from_scale(Vec3::splat(sc))
             * Mat4::from_translation(Vec3::splat(-0.5));
+        let side = if slot == 0 { 1.0 } else { -1.0 };
         let mm = *root
-            * arm.matrix()
+            * m.part_matrix(arm)
             * Mat4::from_rotation_x(-PI / 2.0)
             * Mat4::from_rotation_y(PI)
-            * Mat4::from_translation(Vec3::new(1.0 / 16.0, 0.125, -0.625))
+            * Mat4::from_translation(Vec3::new(side / 16.0, 0.125, -0.625))
             * item_t;
         self.item_model(stack, &mm, light, tables);
     }
@@ -811,6 +879,42 @@ impl EntityRenderer {
         );
     }
 
+    /// Sprite d'atlas face caméra de côté `side`.
+    fn sprite_sized(&mut self, cam: &Camera, sprite: &str, c: Vec3, side: f32, light: [u8; 2]) {
+        let Some(sp) = self.sprites.get(sprite).cloned() else { return };
+        let at = |x: f32, y: f32| c + cam.right * (x * side) + cam.up * (y * side);
+        let w = [1.0; 4];
+        let n = -cam.forward;
+        self.batch.quad(
+            false,
+            ATLAS,
+            [
+                ev(at(-0.5, -0.5), [sp.u0, sp.v1], w, n, light, false),
+                ev(at(0.5, -0.5), [sp.u1, sp.v1], w, n, light, false),
+                ev(at(0.5, 0.5), [sp.u1, sp.v0], w, n, light, false),
+                ev(at(-0.5, 0.5), [sp.u0, sp.v0], w, n, light, false),
+            ],
+        );
+    }
+
+    /// `SlimeEntity.tick` côté client : écrasement à l'atterrissage (-0.5) et au saut (1.0), amorti 0.6.
+    fn squish_factor(&mut self, e: &ClientEntity, pt: f32) -> f32 {
+        let st = self.squish.entry(e.id).or_insert((e.age, e.on_ground, 0.0, 0.0, 0.0));
+        while st.0 < e.age {
+            st.0 += 1;
+            st.4 = st.3;
+            st.3 += (st.2 - st.3) * 0.5;
+            if e.on_ground && !st.1 {
+                st.2 = -0.5;
+            } else if !e.on_ground && st.1 {
+                st.2 = 1.0;
+            }
+            st.1 = e.on_ground;
+            st.2 *= 0.6;
+        }
+        st.4 + (st.3 - st.4) * pt
+    }
+
     fn arrow(&mut self, e: &ClientEntity, rel: Vec3, pt: f32, light: [u8; 2]) {
         let yaw = lerp_angle(pt, e.prev_yaw, e.yaw);
         let pitch = e.prev_pitch + (e.pitch - e.prev_pitch) * pt;
@@ -866,7 +970,16 @@ impl EntityRenderer {
     /// Main / objet en première personne (`FirstPersonRenderer`, main droite, équipement complet).
     /// `rot` = rotation de vue sans balancement ; `bob` = balancement appliqué dans l'espace caméra.
     #[allow(clippy::too_many_arguments)]
-    pub fn build_hand(&mut self, rot: &Mat4, bob: &Mat4, held: &ItemStack, swing: f32, use_ticks: f32, light: [u8; 2], tables: &BlockTables) {
+    pub fn build_hand(
+        &mut self,
+        rot: &Mat4,
+        bob: &Mat4,
+        held: &ItemStack,
+        swing: f32,
+        use_ticks: f32,
+        light: [u8; 2],
+        tables: &BlockTables,
+    ) {
         use std::f32::consts::PI;
         let inv = rot.inverse();
         let deg = |d: f32| d.to_radians();
@@ -936,7 +1049,8 @@ impl EntityRenderer {
                 let sh = ((use_ticks - 0.1) * 1.3).sin() * (power - 0.1);
                 base *= Mat4::from_translation(Vec3::new(0.0, sh * 0.004, 0.0));
             }
-            base = base * Mat4::from_translation(Vec3::new(0.0, 0.0, power * 0.04)) * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + power * 0.2));
+            base =
+                base * Mat4::from_translation(Vec3::new(0.0, 0.0, power * 0.04)) * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + power * 0.2));
             *bob * Mat4::from_translation(Vec3::new(0.56, -0.52, -0.72)) * base * Mat4::from_rotation_y(deg(-45.0))
         } else {
             *bob * Mat4::from_translation(Vec3::new(f5, f6, f10))
@@ -962,12 +1076,30 @@ impl EntityRenderer {
         let variant = match name {
             "bow" if use_ticks >= 0.0 => {
                 let p = use_ticks / 20.0;
-                Some(format!("item/bow_pulling_{}", if p >= 0.9 { 2 } else if p >= 0.65 { 1 } else { 0 }))
+                Some(format!(
+                    "item/bow_pulling_{}",
+                    if p >= 0.9 {
+                        2
+                    } else if p >= 0.65 {
+                        1
+                    } else {
+                        0
+                    }
+                ))
             }
             "crossbow" if charged => Some("item/crossbow_arrow".to_string()),
             "crossbow" if use_ticks >= 0.0 => {
                 let p = use_ticks / voxel_game::ranged::crossbow_charge_time(held).max(1) as f32;
-                Some(format!("item/crossbow_pulling_{}", if p >= 1.0 { 2 } else if p >= 0.58 { 1 } else { 0 }))
+                Some(format!(
+                    "item/crossbow_pulling_{}",
+                    if p >= 1.0 {
+                        2
+                    } else if p >= 0.58 {
+                        1
+                    } else {
+                        0
+                    }
+                ))
             }
             _ => None,
         };

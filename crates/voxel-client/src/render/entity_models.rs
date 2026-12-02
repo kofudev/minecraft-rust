@@ -22,11 +22,21 @@ pub struct Part {
     /// Partie de tête (mise à l'échelle des bébés, `getHeadParts`).
     pub head: bool,
     pub visible: bool,
+    /// Partie parente (`ModelRenderer.addChild`) : la matrice locale est composée avec celle du parent.
+    pub parent: Option<&'static str>,
 }
 
 impl Part {
     fn new(name: &'static str, pivot: [f32; 3]) -> Self {
-        Part { name, pivot: Vec3::from(pivot), rot: Vec3::ZERO, cubes: Vec::new(), head: false, visible: true }
+        Part { name, pivot: Vec3::from(pivot), rot: Vec3::ZERO, cubes: Vec::new(), head: false, visible: true, parent: None }
+    }
+    fn child(mut self, parent: &'static str) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+    fn rot(mut self, x: f32, y: f32, z: f32) -> Self {
+        self.rot = Vec3::new(x, y, z);
+        self
     }
     fn cube(mut self, u: f32, v: f32, o: [f32; 3], s: [f32; 3], grow: f32) -> Self {
         self.cubes.push(Cube { u, v, o, s, grow, mirror: false });
@@ -77,6 +87,18 @@ impl EntityModel {
     pub fn part_mut(&mut self, name: &str) -> Option<&mut Part> {
         self.parts.iter_mut().find(|p| p.name == name)
     }
+    /// Matrice d'une partie dans l'espace du modèle (chaîne des parents, profondeur bornée).
+    pub fn part_matrix(&self, p: &Part) -> Mat4 {
+        let mut m = p.matrix();
+        let mut cur = p.parent;
+        for _ in 0..8 {
+            let Some(name) = cur else { break };
+            let Some(q) = self.parts.iter().find(|q| q.name == name) else { break };
+            m = q.matrix() * m;
+            cur = q.parent;
+        }
+        m
+    }
 }
 
 /// Entrées d'animation (LivingRenderer.render).
@@ -92,6 +114,10 @@ pub struct Anim {
     pub on_ground: bool,
     /// Ticks restants de l'animation « le mouton mange » (40 -> 0), 0 = aucune.
     pub eat_ticks: f32,
+    /// Drapeaux serveur (`EntityMeta::flags` : 4 agressif, 8 admire, 16 apprivoisé, 32 assis, 64 froid).
+    pub flags: u32,
+    /// Écrasement des slimes/cubes de magma (`squishFactor` interpolé).
+    pub squish: f32,
 }
 
 const BIPED_BABY: Baby = Baby { head_scaled: true, head_y: 16.0, head_z: 0.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 };
@@ -159,6 +185,33 @@ fn quadruped(texture: &'static str, height: f32, baby: Baby, shadow: f32) -> Ent
     }
 }
 
+const ROD_NAMES: [&str; 12] = ["rod0", "rod1", "rod2", "rod3", "rod4", "rod5", "rod6", "rod7", "rod8", "rod9", "rod10", "rod11"];
+const SEGMENTS: [&str; 8] = ["seg0", "seg1", "seg2", "seg3", "seg4", "seg5", "seg6", "seg7"];
+const TENTACLES: [&str; 8] = ["tentacle0", "tentacle1", "tentacle2", "tentacle3", "tentacle4", "tentacle5", "tentacle6", "tentacle7"];
+const SILVER: [&str; 7] = ["seg0", "seg1", "seg2", "seg3", "seg4", "seg5", "seg6"];
+
+/// `java.util.Random` minimal (longueurs des tentacules du ghast, graine 1660 comme vanilla).
+struct JavaRandom(i64);
+
+impl JavaRandom {
+    fn new(seed: i64) -> Self {
+        JavaRandom((seed ^ 0x5DEECE66D) & ((1 << 48) - 1))
+    }
+    fn next(&mut self, bits: u32) -> i32 {
+        self.0 = (self.0.wrapping_mul(0x5DEECE66D).wrapping_add(0xB)) & ((1 << 48) - 1);
+        (self.0 >> (48 - bits)) as i32
+    }
+    fn next_int(&mut self, bound: i32) -> i32 {
+        loop {
+            let bits = self.next(31);
+            let val = bits % bound;
+            if bits.wrapping_sub(val).wrapping_add(bound - 1) >= 0 {
+                return val;
+            }
+        }
+    }
+}
+
 /// Modèle vanilla d'un type d'entité vivante (None = pas de modèle connu).
 pub fn model_for(type_name: &str) -> Option<EntityModel> {
     let t = type_name.strip_prefix("minecraft:").unwrap_or(type_name);
@@ -168,6 +221,8 @@ pub fn model_for(type_name: &str) -> Option<EntityModel> {
             let mut m = biped("entity/zombie/zombie", 64.0, false);
             if t == "husk" {
                 m.texture = "entity/zombie/husk";
+            } else if t == "drowned" {
+                m.texture = "entity/zombie/drowned";
             }
             m
         }
@@ -178,6 +233,11 @@ pub fn model_for(type_name: &str) -> Option<EntityModel> {
             m.parts.push(Part::new("left_arm", [5.0, 2.0, 0.0]).mcube(40.0, 16.0, [-1.0, -2.0, -1.0], [2.0, 12.0, 2.0], 0.0));
             m.parts.push(Part::new("right_leg", [-2.0, 12.0, 0.0]).cube(0.0, 16.0, [-1.0, 0.0, -1.0], [2.0, 12.0, 2.0], 0.0));
             m.parts.push(Part::new("left_leg", [2.0, 12.0, 0.0]).mcube(0.0, 16.0, [-1.0, 0.0, -1.0], [2.0, 12.0, 2.0], 0.0));
+            m.texture = match t {
+                "stray" => "entity/skeleton/stray",
+                "wither_skeleton" => "entity/skeleton/wither_skeleton",
+                _ => "entity/skeleton/skeleton",
+            };
             m
         }
         "creeper" => {
@@ -307,6 +367,300 @@ pub fn model_for(type_name: &str) -> Option<EntityModel> {
             death_rot: 90.0,
             shadow: 0.3,
         },
+        // PiglinModel (PlayerModel 64x64 sans chapeau) : tête large, groin, défenses, oreilles enfants de la tête.
+        "piglin" | "zombified_piglin" => {
+            let tex = if t == "piglin" { "entity/piglin/piglin" } else { "entity/piglin/zombified_piglin" };
+            let mut m = biped(tex, 64.0, true);
+            m.parts.retain(|p| !matches!(p.name, "head" | "hat"));
+            m.parts.push(
+                Part::new("head", [0.0, 0.0, 0.0])
+                    .cube(0.0, 0.0, [-5.0, -8.0, -4.0], [10.0, 8.0, 8.0], 0.0)
+                    .cube(31.0, 1.0, [-2.0, -4.0, -5.0], [4.0, 4.0, 1.0], 0.0)
+                    .cube(2.0, 4.0, [2.0, -2.0, -5.0], [1.0, 2.0, 1.0], 0.0)
+                    .cube(2.0, 0.0, [-3.0, -2.0, -5.0], [1.0, 2.0, 1.0], 0.0)
+                    .head(),
+            );
+            m.parts.push(
+                Part::new("right_ear", [4.5, -6.0, 0.0]).cube(51.0, 6.0, [0.0, 0.0, -2.0], [1.0, 5.0, 4.0], 0.0).child("head").head(),
+            );
+            m.parts.push(
+                Part::new("left_ear", [-4.5, -6.0, 0.0]).cube(39.0, 6.0, [-1.0, 0.0, -2.0], [1.0, 5.0, 4.0], 0.0).child("head").head(),
+            );
+            m
+        }
+        // HoglinModel 128x64 (oreilles et cornes enfants de la tête, crinière enfant du corps).
+        "hoglin" | "zoglin" => {
+            let tex = if t == "hoglin" { "entity/hoglin/hoglin" } else { "entity/hoglin/zoglin" };
+            let leg = |name, x: f32, y: f32, z: f32, u: f32, v: f32, s: f32, h: f32| {
+                Part::new(name, [x, y, z]).cube(u, v, [-s / 2.0, 0.0, -s / 2.0], [s, h, s], 0.0)
+            };
+            EntityModel {
+                texture: tex,
+                tex_w: 128.0,
+                tex_h: 64.0,
+                parts: vec![
+                    Part::new("body", [0.0, 7.0, 0.0]).cube(1.0, 1.0, [-8.0, -7.0, -13.0], [16.0, 14.0, 26.0], 0.0),
+                    Part::new("mane", [0.0, -14.0, -5.0]).cube(90.0, 33.0, [0.0, 0.0, -9.0], [0.0, 10.0, 19.0], 0.001).child("body"),
+                    Part::new("head", [0.0, 2.0, -12.0])
+                        .cube(61.0, 1.0, [-7.0, -3.0, -19.0], [14.0, 6.0, 19.0], 0.0)
+                        .rot(0.87266463, 0.0, 0.0)
+                        .head(),
+                    Part::new("right_ear", [-6.0, -2.0, -3.0])
+                        .cube(1.0, 1.0, [-6.0, -1.0, -2.0], [6.0, 1.0, 4.0], 0.0)
+                        .rot(0.0, 0.0, -0.6981317)
+                        .child("head"),
+                    Part::new("left_ear", [6.0, -2.0, -3.0])
+                        .cube(1.0, 6.0, [0.0, -1.0, -2.0], [6.0, 1.0, 4.0], 0.0)
+                        .rot(0.0, 0.0, 0.6981317)
+                        .child("head"),
+                    Part::new("right_horn", [-7.0, 2.0, -12.0]).cube(10.0, 13.0, [-1.0, -11.0, -1.0], [2.0, 11.0, 2.0], 0.0).child("head"),
+                    Part::new("left_horn", [7.0, 2.0, -12.0]).cube(1.0, 13.0, [-1.0, -11.0, -1.0], [2.0, 11.0, 2.0], 0.0).child("head"),
+                    leg("leg_front_right", -4.0, 10.0, -8.5, 66.0, 42.0, 6.0, 14.0),
+                    leg("leg_front_left", 4.0, 10.0, -8.5, 41.0, 42.0, 6.0, 14.0),
+                    leg("leg_back_right", -5.0, 13.0, 10.0, 21.0, 45.0, 5.0, 11.0),
+                    leg("leg_back_left", 5.0, 13.0, 10.0, 0.0, 45.0, 5.0, 11.0),
+                ],
+                baby: Baby { head_scaled: true, head_y: 4.0, head_z: 4.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 },
+                death_rot: 90.0,
+                shadow: 0.7,
+            }
+        }
+        // StriderModel 64x128 : corps, deux jambes, six soies planes enfants du corps.
+        "strider" => {
+            let bristle = |name, x: f32, y: f32, v: f32, rz: f32, right: bool| {
+                let p = Part::new(name, [x, y, -8.0]);
+                let p = if right {
+                    p.mcube(16.0, v, [-12.0, 0.0, 0.0], [12.0, 0.0, 16.0], 0.0)
+                } else {
+                    p.cube(16.0, v, [0.0, 0.0, 0.0], [12.0, 0.0, 16.0], 0.0)
+                };
+                p.rot(0.0, 0.0, rz).child("body")
+            };
+            EntityModel {
+                texture: "entity/strider/strider",
+                tex_w: 64.0,
+                tex_h: 128.0,
+                parts: vec![
+                    Part::new("body", [0.0, 1.0, 0.0]).cube(0.0, 0.0, [-8.0, -6.0, -8.0], [16.0, 14.0, 16.0], 0.0),
+                    Part::new("right_leg", [-4.0, 8.0, 0.0]).cube(0.0, 32.0, [-2.0, 0.0, -2.0], [4.0, 16.0, 4.0], 0.0),
+                    Part::new("left_leg", [4.0, 8.0, 0.0]).cube(0.0, 55.0, [-2.0, 0.0, -2.0], [4.0, 16.0, 4.0], 0.0),
+                    bristle("right_bottom_bristle", -8.0, 4.0, 65.0, -1.2217305, true),
+                    bristle("right_middle_bristle", -8.0, -1.0, 49.0, -1.134464, true),
+                    bristle("right_top_bristle", -8.0, -5.0, 33.0, -0.87266463, true),
+                    bristle("left_top_bristle", 8.0, -6.0, 33.0, 0.87266463, false),
+                    bristle("left_middle_bristle", 8.0, -2.0, 49.0, 1.134464, false),
+                    bristle("left_bottom_bristle", 8.0, 3.0, 65.0, 1.2217305, false),
+                ],
+                baby: BIPED_BABY,
+                death_rot: 90.0,
+                shadow: 0.5,
+            }
+        }
+        // GhastModel 64x32 : corps 16³ et 9 tentacules de longueur `Random(1660).nextInt(7) + 8`.
+        "ghast" => {
+            let mut parts = vec![Part::new("body", [0.0, 8.0, 0.0]).cube(0.0, 0.0, [-8.0, -8.0, -8.0], [16.0, 16.0, 16.0], 0.0)];
+            let mut r = JavaRandom::new(1660);
+            const T: [&str; 9] =
+                ["tentacle0", "tentacle1", "tentacle2", "tentacle3", "tentacle4", "tentacle5", "tentacle6", "tentacle7", "tentacle8"];
+            for (i, name) in T.iter().enumerate() {
+                let i = i as i32;
+                let f = (((i % 3) as f32 - (i / 3 % 2) as f32 * 0.5 + 0.25) / 2.0 * 2.0 - 1.0) * 5.0;
+                let f1 = ((i / 3) as f32 / 2.0 * 2.0 - 1.0) * 5.0;
+                let len = (r.next_int(7) + 8) as f32;
+                parts.push(Part::new(name, [f, 15.0, f1]).cube(0.0, 0.0, [-1.0, 0.0, -1.0], [2.0, len, 2.0], 0.0));
+            }
+            EntityModel { texture: "entity/ghast/ghast", tex_w: 64.0, tex_h: 32.0, parts, baby: BIPED_BABY, death_rot: 90.0, shadow: 0.5 }
+        }
+        // BlazeModel 64x32 : tête et 12 bâtons (positions animées).
+        "blaze" => {
+            let mut parts = vec![Part::new("head", [0.0, 0.0, 0.0]).cube(0.0, 0.0, [-4.0, -4.0, -4.0], [8.0, 8.0, 8.0], 0.0).head()];
+            for name in ROD_NAMES {
+                parts.push(Part::new(name, [0.0, 0.0, 0.0]).cube(0.0, 16.0, [0.0, 0.0, 0.0], [2.0, 8.0, 2.0], 0.0));
+            }
+            EntityModel { texture: "entity/blaze", tex_w: 64.0, tex_h: 32.0, parts, baby: BIPED_BABY, death_rot: 90.0, shadow: 0.5 }
+        }
+        // MagmaCubeModel 64x32 : 8 tranches (écartées au saut) et un noyau.
+        "magma_cube" => {
+            let mut parts = vec![Part::new("core", [0.0, 0.0, 0.0]).cube(0.0, 16.0, [-2.0, 18.0, -2.0], [4.0, 4.0, 4.0], 0.0)];
+            for (i, name) in SEGMENTS.iter().enumerate() {
+                let (u, v) = match i {
+                    2 => (24.0, 10.0),
+                    3 => (24.0, 19.0),
+                    _ => (0.0, i as f32),
+                };
+                parts.push(Part::new(name, [0.0, 0.0, 0.0]).cube(u, v, [-4.0, 16.0 + i as f32, -4.0], [8.0, 1.0, 8.0], 0.0));
+            }
+            EntityModel {
+                texture: "entity/slime/magmacube",
+                tex_w: 64.0,
+                tex_h: 32.0,
+                parts,
+                baby: BIPED_BABY,
+                death_rot: 90.0,
+                shadow: 0.25,
+            }
+        }
+        // SlimeModel 64x32 : intérieur (cube, yeux, bouche) ; la gelée extérieure est `slime_outer`.
+        "slime" => EntityModel {
+            texture: "entity/slime/slime",
+            tex_w: 64.0,
+            tex_h: 32.0,
+            parts: vec![
+                Part::new("cube", [0.0, 0.0, 0.0]).cube(0.0, 16.0, [-3.0, 17.0, -3.0], [6.0, 6.0, 6.0], 0.0),
+                Part::new("right_eye", [0.0, 0.0, 0.0]).cube(32.0, 0.0, [-3.25, 18.0, -3.5], [2.0, 2.0, 2.0], 0.0),
+                Part::new("left_eye", [0.0, 0.0, 0.0]).cube(32.0, 4.0, [1.25, 18.0, -3.5], [2.0, 2.0, 2.0], 0.0),
+                Part::new("mouth", [0.0, 0.0, 0.0]).cube(32.0, 8.0, [0.0, 21.0, -3.5], [1.0, 1.0, 1.0], 0.0),
+            ],
+            baby: BIPED_BABY,
+            death_rot: 90.0,
+            shadow: 0.25,
+        },
+        "slime_outer" => EntityModel {
+            texture: "entity/slime/slime",
+            tex_w: 64.0,
+            tex_h: 32.0,
+            parts: vec![Part::new("cube", [0.0, 0.0, 0.0]).cube(0.0, 0.0, [-4.0, 16.0, -4.0], [8.0, 8.0, 8.0], 0.0)],
+            baby: BIPED_BABY,
+            death_rot: 90.0,
+            shadow: 0.25,
+        },
+        // WitchModel 64x128 (VillagerModel + nez, verrue, chapeau en 4 étages).
+        "witch" => EntityModel {
+            texture: "entity/witch",
+            tex_w: 64.0,
+            tex_h: 128.0,
+            parts: vec![
+                Part::new("head", [0.0, 0.0, 0.0]).cube(0.0, 0.0, [-4.0, -10.0, -4.0], [8.0, 10.0, 8.0], 0.0).head(),
+                Part::new("nose", [0.0, -2.0, 0.0]).cube(24.0, 0.0, [-1.0, -1.0, -6.0], [2.0, 4.0, 2.0], 0.0).child("head").head(),
+                Part::new("mole", [0.0, -2.0, 0.0]).cube(0.0, 0.0, [0.0, 3.0, -6.75], [1.0, 1.0, 1.0], -0.25).child("nose").head(),
+                Part::new("hat", [-5.0, -10.03125, -5.0]).cube(0.0, 64.0, [0.0, 0.0, 0.0], [10.0, 2.0, 10.0], 0.0).child("head").head(),
+                Part::new("hat2", [1.75, -4.0, 2.0])
+                    .cube(0.0, 76.0, [0.0, 0.0, 0.0], [7.0, 4.0, 7.0], 0.0)
+                    .rot(-0.05235988, 0.0, 0.02617994)
+                    .child("hat")
+                    .head(),
+                Part::new("hat3", [1.75, -4.0, 2.0])
+                    .cube(0.0, 87.0, [0.0, 0.0, 0.0], [4.0, 4.0, 4.0], 0.0)
+                    .rot(-0.10471976, 0.0, 0.05235988)
+                    .child("hat2")
+                    .head(),
+                Part::new("hat4", [1.75, -2.0, 2.0])
+                    .cube(0.0, 95.0, [0.0, 0.0, 0.0], [1.0, 2.0, 1.0], 0.25)
+                    .rot(-0.20943952, 0.0, 0.10471976)
+                    .child("hat3")
+                    .head(),
+                Part::new("body", [0.0, 0.0, 0.0]).cube(16.0, 20.0, [-4.0, 0.0, -3.0], [8.0, 12.0, 6.0], 0.0).cube(
+                    0.0,
+                    38.0,
+                    [-4.0, 0.0, -3.0],
+                    [8.0, 18.0, 6.0],
+                    0.5,
+                ),
+                Part::new("arms", [0.0, 3.0, -1.0])
+                    .cube(44.0, 22.0, [-8.0, -2.0, -2.0], [4.0, 8.0, 4.0], 0.0)
+                    .mcube(44.0, 22.0, [4.0, -2.0, -2.0], [4.0, 8.0, 4.0], 0.0)
+                    .cube(40.0, 38.0, [-4.0, 2.0, -2.0], [8.0, 4.0, 4.0], 0.0)
+                    .rot(-0.75, 0.0, 0.0),
+                Part::new("right_leg", [-2.0, 12.0, 0.0]).cube(0.0, 22.0, [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], 0.0),
+                Part::new("left_leg", [2.0, 12.0, 0.0]).mcube(0.0, 22.0, [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], 0.0),
+            ],
+            baby: BIPED_BABY,
+            death_rot: 90.0,
+            shadow: 0.5,
+        },
+        // BatModel 64x64 (ailes et bouts d'ailes enfants).
+        "bat" => EntityModel {
+            texture: "entity/bat",
+            tex_w: 64.0,
+            tex_h: 64.0,
+            parts: vec![
+                Part::new("head", [0.0, 0.0, 0.0]).cube(0.0, 0.0, [-3.0, -3.0, -3.0], [6.0, 6.0, 6.0], 0.0),
+                Part::new("right_ear", [0.0, 0.0, 0.0]).cube(24.0, 0.0, [-4.0, -6.0, -2.0], [3.0, 4.0, 1.0], 0.0).child("head"),
+                Part::new("left_ear", [0.0, 0.0, 0.0]).mcube(24.0, 0.0, [1.0, -6.0, -2.0], [3.0, 4.0, 1.0], 0.0).child("head"),
+                Part::new("body", [0.0, 0.0, 0.0]).cube(0.0, 16.0, [-3.0, 4.0, -3.0], [6.0, 12.0, 6.0], 0.0).cube(
+                    0.0,
+                    34.0,
+                    [-5.0, 16.0, 0.0],
+                    [10.0, 6.0, 1.0],
+                    0.0,
+                ),
+                Part::new("right_wing", [0.0, 0.0, 0.0]).cube(42.0, 0.0, [-12.0, 1.0, 1.5], [10.0, 16.0, 1.0], 0.0).child("body"),
+                Part::new("left_wing", [0.0, 0.0, 0.0]).mcube(42.0, 0.0, [2.0, 1.0, 1.5], [10.0, 16.0, 1.0], 0.0).child("body"),
+                Part::new("right_wing_tip", [-12.0, 1.0, 1.5])
+                    .cube(24.0, 16.0, [-8.0, 1.0, 0.0], [8.0, 12.0, 1.0], 0.0)
+                    .child("right_wing"),
+                Part::new("left_wing_tip", [12.0, 1.0, 1.5]).mcube(24.0, 16.0, [0.0, 1.0, 0.0], [8.0, 12.0, 1.0], 0.0).child("left_wing"),
+            ],
+            baby: BIPED_BABY,
+            death_rot: 90.0,
+            shadow: 0.25,
+        },
+        // SquidModel 64x32 : corps et 8 tentacules en couronne.
+        "squid" => {
+            let mut parts = vec![Part::new("body", [0.0, 8.0, 0.0]).cube(0.0, 0.0, [-6.0, -8.0, -6.0], [12.0, 16.0, 12.0], 0.0)];
+            for (j, name) in TENTACLES.iter().enumerate() {
+                let a = j as f32 * PI * 2.0 / 8.0;
+                parts.push(
+                    Part::new(name, [a.cos() * 5.0, 15.0, a.sin() * 5.0]).cube(48.0, 0.0, [-1.0, 0.0, -1.0], [2.0, 18.0, 2.0], 0.0).rot(
+                        0.0,
+                        j as f32 * PI * -2.0 / 8.0 + PI / 2.0,
+                        0.0,
+                    ),
+                );
+            }
+            EntityModel { texture: "entity/squid", tex_w: 64.0, tex_h: 32.0, parts, baby: BIPED_BABY, death_rot: 90.0, shadow: 0.5 }
+        }
+        // WolfModel 64x32 (tête réelle et queue réelle enfants).
+        "wolf" => {
+            let leg = |name, x: f32, z: f32| Part::new(name, [x, 16.0, z]).cube(0.0, 18.0, [0.0, 0.0, -1.0], [2.0, 8.0, 2.0], 0.0);
+            EntityModel {
+                texture: "entity/wolf/wolf",
+                tex_w: 64.0,
+                tex_h: 32.0,
+                parts: vec![
+                    Part::new("head", [-1.0, 13.5, -7.0]).head(),
+                    Part::new("real_head", [0.0, 0.0, 0.0])
+                        .cube(0.0, 0.0, [-2.0, -3.0, -2.0], [6.0, 6.0, 4.0], 0.0)
+                        .cube(16.0, 14.0, [-2.0, -5.0, 0.0], [2.0, 2.0, 1.0], 0.0)
+                        .cube(16.0, 14.0, [2.0, -5.0, 0.0], [2.0, 2.0, 1.0], 0.0)
+                        .cube(0.0, 10.0, [-0.5, 0.0, -5.0], [3.0, 3.0, 4.0], 0.0)
+                        .child("head")
+                        .head(),
+                    Part::new("body", [0.0, 14.0, 2.0]).cube(18.0, 14.0, [-3.0, -2.0, -3.0], [6.0, 9.0, 6.0], 0.0),
+                    Part::new("mane", [-1.0, 14.0, 2.0]).cube(21.0, 0.0, [-3.0, -3.0, -3.0], [8.0, 6.0, 7.0], 0.0),
+                    leg("leg_back_right", -2.5, 7.0),
+                    leg("leg_back_left", 0.5, 7.0),
+                    leg("leg_front_right", -2.5, -4.0),
+                    leg("leg_front_left", 0.5, -4.0),
+                    Part::new("tail", [-1.0, 12.0, 8.0]),
+                    Part::new("real_tail", [0.0, 0.0, 0.0]).cube(9.0, 18.0, [0.0, 0.0, -1.0], [2.0, 8.0, 2.0], 0.0).child("tail"),
+                ],
+                baby: Baby { head_scaled: false, head_y: 5.0, head_z: 2.0, head_scale: 2.0, body_scale: 2.0, body_y: 24.0 },
+                death_rot: 90.0,
+                shadow: 0.5,
+            }
+        }
+        // SilverfishModel 64x32 : 7 segments + 3 couches dorsales.
+        "silverfish" => {
+            const S: [[f32; 3]; 7] =
+                [[3.0, 2.0, 2.0], [4.0, 3.0, 2.0], [6.0, 4.0, 3.0], [3.0, 3.0, 3.0], [2.0, 2.0, 3.0], [2.0, 1.0, 2.0], [1.0, 1.0, 2.0]];
+            const UV: [[f32; 2]; 7] = [[0.0, 0.0], [0.0, 4.0], [0.0, 9.0], [0.0, 16.0], [0.0, 22.0], [11.0, 0.0], [13.0, 4.0]];
+            let mut parts = Vec::new();
+            let mut z = -3.5;
+            let mut zs = [0.0f32; 7];
+            for i in 0..7 {
+                let [w, h, d] = S[i];
+                parts.push(Part::new(SILVER[i], [0.0, 24.0 - h, z]).cube(UV[i][0], UV[i][1], [w * -0.5, 0.0, d * -0.5], [w, h, d], 0.0));
+                zs[i] = z;
+                if i < 6 {
+                    z += (S[i][2] + S[i + 1][2]) * 0.5;
+                }
+            }
+            parts.push(Part::new("layer0", [0.0, 16.0, zs[2]]).cube(20.0, 0.0, [-5.0, 0.0, S[2][2] * -0.5], [10.0, 8.0, S[2][2]], 0.0));
+            parts.push(Part::new("layer1", [0.0, 20.0, zs[4]]).cube(20.0, 11.0, [-3.0, 0.0, S[4][2] * -0.5], [6.0, 4.0, S[4][2]], 0.0));
+            parts.push(Part::new("layer2", [0.0, 19.0, zs[1]]).cube(20.0, 18.0, [-3.0, 0.0, S[4][2] * -0.5], [6.0, 5.0, S[1][2]], 0.0));
+            EntityModel { texture: "entity/silverfish", tex_w: 64.0, tex_h: 32.0, parts, baby: BIPED_BABY, death_rot: 180.0, shadow: 0.3 }
+        }
         _ => return None,
     })
 }
@@ -414,6 +768,232 @@ pub fn animate(m: &mut EntityModel, type_name: &str, a: &Anim) {
                 });
             }
         }
+        "piglin" | "zombified_piglin" => {
+            biped_angles(m, t, a);
+            // PiglinModel : oreilles qui battent ; bras levés (zombifié agressif) ; admiration (bras gauche levé).
+            let f1 = a.age * 0.1 + ls * 0.5;
+            let f2 = 0.08 + la * 0.4;
+            set(m, "right_ear", |p| p.rot.z = -PI / 6.0 - (f1 * 1.2).cos() * f2);
+            set(m, "left_ear", |p| p.rot.z = PI / 6.0 + f1.cos() * f2);
+            if t == "zombified_piglin" && a.flags & 4 != 0 {
+                let f = (a.swing * PI).sin();
+                for (n, s) in [("right_arm", -1.0), ("left_arm", 1.0)] {
+                    set(m, n, |p| p.rot = Vec3::new(-PI / 2.25 + f * 1.2, s * (0.1 - f * 0.6), 0.0));
+                }
+            }
+            if a.flags & 8 != 0 {
+                set(m, "head", |p| p.rot.x = 0.5);
+                set(m, "left_arm", |p| p.rot = Vec3::new(-0.9, 0.5, 0.0));
+            }
+            for (layer, base) in [("left_sleeve", "left_arm"), ("right_sleeve", "right_arm")] {
+                let b = m.part_mut(base).map(|p| (p.pivot, p.rot));
+                if let Some((pv, r)) = b {
+                    set(m, layer, |p| {
+                        p.pivot = pv;
+                        p.rot = r;
+                    });
+                }
+            }
+        }
+        "hoglin" | "zoglin" => {
+            set(m, "head", |p| {
+                p.rot.y = hy;
+                p.rot.x = 0.87266463 - a.swing.min(1.0) * 0.6;
+            });
+            let ear = -0.6981317 - la * (ls).sin();
+            set(m, "right_ear", |p| p.rot.z = ear);
+            set(m, "left_ear", |p| p.rot.z = -ear);
+            let f = 1.2 * la;
+            set(m, "leg_front_left", |p| p.rot.x = ls.cos() * f);
+            set(m, "leg_front_right", |p| p.rot.x = (ls + PI).cos() * f);
+            set(m, "leg_back_left", |p| p.rot.x = (ls + PI).cos() * f);
+            set(m, "leg_back_right", |p| p.rot.x = ls.cos() * f);
+        }
+        "strider" => {
+            let la = la.min(0.25);
+            set(m, "body", |p| {
+                p.rot.x = hp;
+                p.rot.y = hy;
+                p.rot.z = 0.1 * (ls * 1.5).sin() * 4.0 * la;
+                p.pivot.y = 2.0 - 2.0 * (ls * 1.5).cos() * 2.0 * la;
+            });
+            let w = ls * 1.5 * 0.5;
+            set(m, "left_leg", |p| {
+                p.rot.x = w.sin() * 2.0 * la;
+                p.rot.z = 0.17453292 * w.cos() * la;
+                p.pivot.y = 8.0 + 2.0 * (w + PI).sin() * 2.0 * la;
+            });
+            set(m, "right_leg", |p| {
+                p.rot.x = (w + PI).sin() * 2.0 * la;
+                p.rot.z = 0.17453292 * (w + PI).cos() * la;
+                p.pivot.y = 8.0 + 2.0 * w.sin() * 2.0 * la;
+            });
+            // Soies : battent, plus vite quand il a froid.
+            let speed = if a.flags & 64 != 0 { 1.0 } else { 0.4 };
+            let amp = if a.flags & 64 != 0 { 0.2 } else { 0.1 };
+            for (i, (n, base)) in [
+                ("right_bottom_bristle", -1.2217305f32),
+                ("right_middle_bristle", -1.134464),
+                ("right_top_bristle", -0.87266463),
+                ("left_top_bristle", 0.87266463),
+                ("left_middle_bristle", 1.134464),
+                ("left_bottom_bristle", 1.2217305),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let fl = (a.age * speed + i as f32).sin() * amp * base.signum();
+                set(m, n, |p| p.rot.z = base + fl);
+            }
+        }
+        "ghast" => {
+            for i in 0..9 {
+                let name =
+                    ["tentacle0", "tentacle1", "tentacle2", "tentacle3", "tentacle4", "tentacle5", "tentacle6", "tentacle7", "tentacle8"]
+                        [i];
+                set(m, name, |p| p.rot.x = 0.2 * (a.age * 0.3 + i as f32).sin() + 0.4);
+            }
+        }
+        "blaze" => {
+            // BlazeModel.setRotationAngles : trois couronnes de 4 bâtons qui tournent.
+            let mut f = a.age * PI * -0.1;
+            for i in 0..4 {
+                set(m, ROD_NAMES[i], |p| p.pivot = Vec3::new(f.cos() * 9.0, -2.0 + (((i * 2) as f32 + a.age) * 0.25).cos(), f.sin() * 9.0));
+                f += 1.0;
+            }
+            f = PI / 4.0 + a.age * PI * 0.03;
+            for i in 4..8 {
+                set(m, ROD_NAMES[i], |p| p.pivot = Vec3::new(f.cos() * 7.0, 2.0 + (((i * 2) as f32 + a.age) * 0.25).cos(), f.sin() * 7.0));
+                f += 1.0;
+            }
+            f = 0.47123894 + a.age * PI * -0.05;
+            for i in 8..12 {
+                set(m, ROD_NAMES[i], |p| p.pivot = Vec3::new(f.cos() * 5.0, 11.0 + ((i as f32 * 1.5 + a.age) * 0.5).cos(), f.sin() * 5.0));
+                f += 1.0;
+            }
+            set(m, "head", |p| {
+                p.rot.y = hy;
+                p.rot.x = hp;
+            });
+        }
+        "magma_cube" => {
+            let f = a.squish.max(0.0);
+            for (i, n) in SEGMENTS.iter().enumerate() {
+                set(m, n, |p| p.pivot.y = -(4.0 - i as f32) * f * 1.7);
+            }
+        }
+        "bat" => {
+            set(m, "head", |p| {
+                p.rot.x = hp;
+                p.rot.y = hy;
+            });
+            set(m, "body", |p| p.rot.x = PI / 4.0 + (a.age * 0.1).cos() * 0.15);
+            let w = (a.age * 1.3).cos() * PI * 0.25;
+            set(m, "right_wing", |p| p.rot.y = w);
+            set(m, "left_wing", |p| p.rot.y = -w);
+            set(m, "right_wing_tip", |p| p.rot.y = w * 0.5);
+            set(m, "left_wing_tip", |p| p.rot.y = -w * 0.5);
+        }
+        "squid" => {
+            // Angle des tentacules (`tentacleAngle`) approché par la phase de nage.
+            let ang = ((a.age * 0.1).sin().abs() * PI * 0.25).max(0.0);
+            for n in TENTACLES {
+                set(m, n, |p| p.rot.x = ang);
+            }
+        }
+        "wolf" => {
+            let sitting = a.flags & 32 != 0;
+            set(m, "head", |p| {
+                p.rot.x = hp;
+                p.rot.y = hy;
+            });
+            let tamed = a.flags & 16 != 0;
+            let tail = if tamed { 1.5393804 - 0.2 } else { PI / 5.0 };
+            if sitting {
+                set(m, "mane", |p| {
+                    p.pivot = Vec3::new(-1.0, 16.0, -3.0);
+                    p.rot.x = PI * 2.0 / 5.0;
+                });
+                set(m, "body", |p| {
+                    p.pivot = Vec3::new(0.0, 18.0, 0.0);
+                    p.rot.x = PI / 4.0;
+                });
+                set(m, "tail", |p| {
+                    p.pivot = Vec3::new(-1.0, 21.0, 6.0);
+                    p.rot.x = tail;
+                });
+                set(m, "leg_back_right", |p| {
+                    p.pivot = Vec3::new(-2.5, 22.7, 2.0);
+                    p.rot.x = PI * 1.5;
+                });
+                set(m, "leg_back_left", |p| {
+                    p.pivot = Vec3::new(0.5, 22.7, 2.0);
+                    p.rot.x = PI * 1.5;
+                });
+                set(m, "leg_front_right", |p| {
+                    p.pivot = Vec3::new(-2.49, 17.0, -4.0);
+                    p.rot.x = 5.811947;
+                });
+                set(m, "leg_front_left", |p| {
+                    p.pivot = Vec3::new(0.51, 17.0, -4.0);
+                    p.rot.x = 5.811947;
+                });
+            } else {
+                set(m, "body", |p| p.rot.x = PI / 2.0);
+                set(m, "mane", |p| p.rot.x = PI / 2.0);
+                set(m, "leg_back_right", |p| p.rot.x = (ls * 0.6662).cos() * 1.4 * la);
+                set(m, "leg_back_left", |p| p.rot.x = (ls * 0.6662 + PI).cos() * 1.4 * la);
+                set(m, "leg_front_right", |p| p.rot.x = (ls * 0.6662 + PI).cos() * 1.4 * la);
+                set(m, "leg_front_left", |p| p.rot.x = (ls * 0.6662).cos() * 1.4 * la);
+                let wag = if a.flags & 4 != 0 { 0.0 } else { (ls * 0.6662).cos() * 1.4 * la };
+                set(m, "tail", |p| {
+                    p.rot.x = tail;
+                    p.rot.y = wag;
+                });
+            }
+        }
+        "silverfish" => {
+            for (i, n) in SILVER.iter().enumerate() {
+                let ph = a.age * 0.9 + i as f32 * 0.15 * PI;
+                let k = (i as f32 - 2.0).abs();
+                set(m, n, |p| {
+                    p.rot.y = ph.cos() * PI * 0.05 * (1.0 + k);
+                    p.pivot.x = ph.sin() * PI * 0.2 * k;
+                });
+            }
+            let r0 = m.part_mut(SILVER[2]).map(|p| (p.rot.y, p.pivot.x));
+            if let Some((ry, px)) = r0 {
+                set(m, "layer0", |p| {
+                    p.rot.y = ry;
+                    p.pivot.x = px;
+                });
+            }
+            let r4 = m.part_mut(SILVER[4]).map(|p| (p.rot.y, p.pivot.x));
+            if let Some((ry, px)) = r4 {
+                set(m, "layer1", |p| {
+                    p.rot.y = ry;
+                    p.pivot.x = px;
+                });
+            }
+            let r1 = m.part_mut(SILVER[1]).map(|p| (p.rot.y, p.pivot.x));
+            if let Some((ry, px)) = r1 {
+                set(m, "layer2", |p| {
+                    p.rot.y = ry;
+                    p.pivot.x = px;
+                });
+            }
+        }
+        "witch" => {
+            set(m, "head", |p| {
+                p.rot.x = hp;
+                p.rot.y = hy;
+            });
+            set(m, "right_leg", |p| p.rot.x = (ls * 0.6662).cos() * 1.4 * la * 0.5);
+            set(m, "left_leg", |p| p.rot.x = (ls * 0.6662 + PI).cos() * 1.4 * la * 0.5);
+            // WitchModel : le nez remue.
+            set(m, "nose", |p| p.pivot = Vec3::new(0.0, -2.0, 0.0) + Vec3::new((a.age * 0.3).sin() * 0.3, 0.0, 0.0));
+        }
+        "slime" | "slime_outer" => {}
         _ => biped_angles(m, t, a),
     }
 }
@@ -605,19 +1185,71 @@ pub fn emit_cube(out: &mut Vec<[CubeVertex; 4]>, m: &Mat4, c: &Cube, tw: f32, th
 mod tests {
     use super::*;
 
+    fn area(q: &[CubeVertex; 4]) -> f32 {
+        (q[1].pos - q[0].pos).cross(q[3].pos - q[0].pos).length()
+    }
+
+    #[test]
+    fn ghast_tentacles_follow_java_random_1660() {
+        let m = model_for("ghast").unwrap();
+        let lens: Vec<f32> = m.parts.iter().filter(|p| p.name.starts_with("tentacle")).map(|p| p.cubes[0].s[1]).collect();
+        assert_eq!(lens.len(), 9);
+        assert!(lens.iter().all(|l| (8.0..=14.0).contains(l)));
+        // Parent : les oreilles du piglin suivent la tête.
+        let mut p = model_for("piglin").unwrap();
+        p.part_mut("head").unwrap().rot.y = 1.0;
+        let ear = p.parts.iter().find(|q| q.name == "left_ear").unwrap().clone();
+        assert_ne!(p.part_matrix(&ear), ear.matrix());
+    }
+
     #[test]
     fn all_mobs_have_models_and_cube_uvs_in_texture() {
-        for t in ["player", "zombie", "skeleton", "creeper", "spider", "enderman", "pig", "cow", "sheep", "chicken"] {
+        for t in [
+            "player",
+            "zombie",
+            "skeleton",
+            "creeper",
+            "spider",
+            "enderman",
+            "pig",
+            "cow",
+            "sheep",
+            "chicken",
+            "piglin",
+            "zombified_piglin",
+            "hoglin",
+            "zoglin",
+            "strider",
+            "ghast",
+            "blaze",
+            "magma_cube",
+            "slime",
+            "slime_outer",
+            "witch",
+            "bat",
+            "squid",
+            "wolf",
+            "silverfish",
+            "wither_skeleton",
+            "stray",
+            "husk",
+            "drowned",
+            "cave_spider",
+        ] {
             let mut m = model_for(t).unwrap_or_else(|| panic!("{t}"));
             animate(&mut m, t, &Anim { limb_swing: 1.0, limb_amount: 0.5, age: 10.0, swing: 0.3, ..Default::default() });
             let mut quads = Vec::new();
             for p in &m.parts {
                 for c in &p.cubes {
-                    emit_cube(&mut quads, &p.matrix(), c, m.tex_w, m.tex_h);
+                    emit_cube(&mut quads, &m.part_matrix(p), c, m.tex_w, m.tex_h);
                 }
             }
             assert!(!quads.is_empty());
             for q in &quads {
+                // Faces d'aire nulle (soies planes du strider, crinière du hoglin) : UV hors texture sans effet.
+                if (q[0].pos - q[2].pos).length_squared() < 1e-12 || (q[1].pos - q[3].pos).length_squared() < 1e-12 || area(q) < 1e-9 {
+                    continue;
+                }
                 for v in q {
                     assert!(v.uv[0] >= 0.0 && v.uv[0] <= 1.0 && v.uv[1] >= 0.0 && v.uv[1] <= 1.0, "{t} uv {:?}", v.uv);
                 }

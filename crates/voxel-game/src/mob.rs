@@ -616,11 +616,7 @@ impl Mob {
             max_health: self.max_health,
             variant,
             custom_name: self.custom_name.clone(),
-            pose: if self.death_time > 0 {
-                3
-            } else {
-                0
-            },
+            pose: if self.death_time > 0 { 3 } else { 0 },
             flags,
             ..Default::default()
         }
@@ -891,12 +887,29 @@ pub fn spawn_with(level: &mut Level, m: Mob, pos: DVec3, yaw: f32) -> EntityId {
 /// Source de dégâts d'un mob.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Src {
-    Player { id: EntityId, pos: DVec3, looting: u8 },
-    Mob { id: EntityId, pos: DVec3 },
-    Arrow { shooter: Option<EntityId>, from: Option<DVec3>, by_player: bool },
+    Player {
+        id: EntityId,
+        pos: DVec3,
+        looting: u8,
+    },
+    Mob {
+        id: EntityId,
+        pos: DVec3,
+    },
+    Arrow {
+        shooter: Option<EntityId>,
+        from: Option<DVec3>,
+        by_player: bool,
+    },
     /// Boule de feu (`DamageSource.func_233547_a_`) : tireur, position, tirée par un joueur.
-    Fireball { shooter: Option<EntityId>, from: Option<DVec3>, by_player: bool },
-    Explosion { from: Option<DVec3> },
+    Fireball {
+        shooter: Option<EntityId>,
+        from: Option<DVec3>,
+        by_player: bool,
+    },
+    Explosion {
+        from: Option<DVec3>,
+    },
     Fall,
     InFire,
     OnFire,

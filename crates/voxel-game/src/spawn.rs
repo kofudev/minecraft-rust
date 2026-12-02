@@ -5,7 +5,7 @@
 use crate::block_info::{info, Kind};
 use crate::entity::{Entity, EntityData};
 use crate::level::Level;
-use crate::mob::{brightness, Mob, MobKind};
+use crate::mob::{brightness, Mob, MobCategory, MobKind};
 use glam::DVec3;
 use rustc_hash::FxHashSet;
 use voxel_core::{registry, BlockEntity, BlockGetter, BlockPos, ChunkPos, Difficulty, Direction, GameMode};
@@ -23,6 +23,8 @@ pub struct MobWorldState {
     pub spawn_monsters: bool,
     /// Nombre de chunks d'apparition au dernier cycle (diagnostic).
     pub spawn_chunks: usize,
+    /// Graine du monde (chunks à slime). À renseigner par le serveur.
+    pub world_seed: i64,
 }
 
 impl Default for MobWorldState {
@@ -33,6 +35,7 @@ impl Default for MobWorldState {
             spawn_animals: true,
             spawn_monsters: true,
             spawn_chunks: 0,
+            world_seed: 0,
         }
     }
 }
@@ -41,6 +44,8 @@ impl Default for MobWorldState {
 pub enum Category {
     Monster,
     Creature,
+    Ambient,
+    WaterCreature,
 }
 
 impl Category {
@@ -49,6 +54,47 @@ impl Category {
         match self {
             Category::Monster => 70,
             Category::Creature => 10,
+            Category::Ambient => 15,
+            Category::WaterCreature => 5,
+        }
+    }
+    fn of(k: MobKind) -> Option<Category> {
+        match k.category() {
+            MobCategory::Monster => Some(Category::Monster),
+            MobCategory::Creature => Some(Category::Creature),
+            MobCategory::Ambient => Some(Category::Ambient),
+            MobCategory::WaterCreature => Some(Category::WaterCreature),
+            MobCategory::Misc => None,
+        }
+    }
+}
+
+/// Structure `Structure.FORTRESS.getSpawnList()` 1.16.5.
+pub const FORTRESS: [E; 5] =
+    [("blaze", 10, 2, 3), ("zombified_piglin", 5, 4, 4), ("wither_skeleton", 8, 5, 5), ("skeleton", 2, 5, 5), ("magma_cube", 3, 4, 4)];
+
+/// `SharedSeedRandom.seedSlimeChunk(x, z, seed, 987234911).nextInt(10) == 0` (arithmétique int Java).
+pub fn is_slime_chunk(seed: i64, cx: i32, cz: i32) -> bool {
+    let s = seed
+        .wrapping_add(cx.wrapping_mul(cx).wrapping_mul(4987142) as i64)
+        .wrapping_add(cx.wrapping_mul(5947611) as i64)
+        .wrapping_add((cz.wrapping_mul(cz) as i64).wrapping_mul(4392871))
+        .wrapping_add(cz.wrapping_mul(389711) as i64)
+        ^ 987234911;
+    java_next_int(s, 10) == 0
+}
+
+/// `new java.util.Random(seed).nextInt(bound)` (premier tirage).
+fn java_next_int(seed: i64, bound: i32) -> i32 {
+    const M: i64 = 0x5DEECE66D;
+    const MASK: i64 = (1 << 48) - 1;
+    let mut st = (seed ^ M) & MASK;
+    loop {
+        st = (st.wrapping_mul(M).wrapping_add(0xB)) & MASK;
+        let bits = (st >> 17) as i32;
+        let val = bits % bound;
+        if bits.wrapping_sub(val).wrapping_add(bound - 1) >= 0 {
+            return val;
         }
     }
 }
@@ -96,10 +142,32 @@ pub fn spawners(biome: &str, category: &str, cat: Category) -> Vec<E> {
                 "icy" => v = vec![("rabbit", 10, 2, 3), ("polar_bear", 1, 1, 2)],
                 "mushroom" => v = vec![("mooshroom", 8, 4, 8)],
                 "beach" => v = if biome == "beach" { vec![("turtle", 5, 2, 5)] } else { vec![] },
+                // Tous les biomes du Nether 1.16.5 : strider (60, 1-2).
+                "nether" => v = vec![("strider", 60, 1, 2)],
                 _ => v = vec![],
             }
             v
         }
+        // `withBatsAndHostiles` / `withMooshroomsAndBats` : chauves-souris dans tout l'Overworld.
+        Category::Ambient => match category {
+            "nether" | "the_end" | "none" => vec![],
+            _ => vec![("bat", 10, 8, 8)],
+        },
+        // `withOceanMobs(squidWeight, squidMax, ...)` / rivière (squid 2, 1-4) ; poissons absents.
+        Category::WaterCreature => match category {
+            "ocean" => {
+                let w = if biome.contains("warm") {
+                    10
+                } else if biome.contains("cold") {
+                    3
+                } else {
+                    1
+                };
+                vec![("squid", w, 1, 4)]
+            }
+            "river" => vec![("squid", 2, 1, 4)],
+            _ => vec![],
+        },
         Category::Monster => match category {
             "desert" => {
                 let mut v = hostiles(19, 1, 100);
@@ -208,37 +276,126 @@ fn valid_monster_light(level: &mut Level, p: BlockPos) -> bool {
     l <= level.rng.next_int(8)
 }
 
+fn block_name(level: &Level, p: BlockPos) -> &'static str {
+    registry().block_of(level.get(p)).name.as_str()
+}
+
+fn is_fluid(level: &Level, p: BlockPos, kind: crate::physics::FluidKind) -> bool {
+    crate::physics::fluid_at(level, p).map(|f| f.kind == kind).unwrap_or(false)
+}
+
+/// `World.getMoonFactor` (phase = jour % 8).
+fn moon_factor(level: &Level) -> f32 {
+    [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][((level.day_time / 24000) % 8) as usize]
+}
+
+/// `MonsterEntity` (vérifie `canSpawn` = poids de chemin ≥ 0) : hors slimes, ghast, hoglins.
+fn monster_entity(kind: MobKind) -> bool {
+    kind.hostile() && !matches!(kind, MobKind::Slime | MobKind::MagmaCube | MobKind::Ghast | MobKind::Hoglin | MobKind::Zoglin)
+}
+
 /// Prédicats d'apparition (`EntitySpawnPlacementRegistry` + `canSpawn` + `isNotColliding`).
 pub fn can_spawn_at(level: &mut Level, kind: MobKind, p: BlockPos, gen: bool) -> bool {
+    use crate::physics::FluidKind::{Lava, Water};
     if !level.is_loaded(p) || !(1..255).contains(&p.y) {
         return false;
     }
     let below = p.down();
-    if !can_spawn_on(level, below) || !spawnable_space(level, p) || !spawnable_space(level, p.up()) {
+    let peaceful = level.difficulty == Difficulty::Peaceful;
+    // Type de placement : IN_WATER (calmar, noyé), IN_LAVA (strider), ON_GROUND.
+    let placed = match kind {
+        MobKind::Squid | MobKind::Drowned => {
+            is_fluid(level, p, Water) && is_fluid(level, below, Water) && !is_normal_cube(level.get(p.up()))
+        }
+        MobKind::Strider => is_fluid(level, p, Lava),
+        _ => can_spawn_on(level, below) && spawnable_space(level, p) && spawnable_space(level, p.up()),
+    };
+    if !placed {
         return false;
     }
-    if kind.hostile() {
-        if level.difficulty == Difficulty::Peaceful || (!gen && !valid_monster_light(level, p)) {
-            return false;
+    let monster_light = |level: &mut Level| !peaceful && (gen || valid_monster_light(level, p));
+    let not_wart = block_name(level, below) != "nether_wart_block";
+    let ok = match kind {
+        MobKind::Pig | MobKind::Cow | MobKind::Sheep | MobKind::Chicken | MobKind::Wolf => {
+            // `AnimalEntity.canAnimalSpawn` : herbe dessous et lumière brute > 8.
+            if block_name(level, below) != "grass_block" {
+                return false;
+            }
+            let Some(c) = level.chunks.get(&p.chunk()) else { return false };
+            let (x, y, z) = p.local();
+            c.sky_light(x, y, z).max(c.block_light(x, y, z)) > 8
         }
-        // `MonsterEntity.getBlockPathWeight` ≥ 0.
-        if 0.5 - brightness(level, p) < 0.0 {
-            return false;
+        // `PiglinEntity.func_234418_b_` / `HoglinEntity.func_234361_c_` : pas sur un bloc de verrue.
+        MobKind::Piglin | MobKind::Hoglin => not_wart,
+        MobKind::ZombifiedPiglin => !peaceful && not_wart,
+        // `GhastEntity.func_223368_b_` : 1 chance sur 20.
+        MobKind::Ghast => !peaceful && level.rng.next_int(20) == 0,
+        // `MonsterEntity.canMonsterSpawn` (sans lumière).
+        MobKind::MagmaCube | MobKind::Blaze => !peaceful,
+        // `StriderEntity.func_234314_c_` : la colonne de lave débouche sur de l'air.
+        MobKind::Strider => {
+            let mut q = p;
+            while is_fluid(level, q, Lava) && q.y < 255 {
+                q = q.up();
+            }
+            registry().is_air(level.get(q))
         }
-    } else {
-        // `AnimalEntity.canAnimalSpawn` : herbe dessous et lumière brute > 8.
-        if registry().block_of(level.get(below)).name != "grass_block" {
-            return false;
+        MobKind::Slime => {
+            if peaceful {
+                return false;
+            }
+            // `SlimeEntity.func_223366_c_` : marais la nuit (lune), ou chunk à slime sous y = 40.
+            let swamp = biome_at(level, p).map(|b| b.0 == "swamp").unwrap_or(false);
+            let dark = crate::blocks::sky_darken(level.day_time, level.raining);
+            if swamp && p.y > 50 && p.y < 70 && level.rng.next_f32() < 0.5 && level.rng.next_f32() < moon_factor(level) {
+                let l = level.light_at(p, dark) as i32;
+                if l <= level.rng.next_int(8) {
+                    return no_block_collision(level, kind, p, false);
+                }
+            }
+            let cp = p.chunk();
+            level.dimension == voxel_core::Dimension::Overworld
+                && level.rng.next_int(10) == 0
+                && is_slime_chunk(level.mobs.world_seed, cp.x, cp.z)
+                && p.y < 40
         }
-        let Some(c) = level.chunks.get(&p.chunk()) else { return false };
-        let (x, y, z) = p.local();
-        if c.sky_light(x, y, z).max(c.block_light(x, y, z)) <= 8 {
-            return false;
+        // `HuskEntity`/`StrayEntity.func_223327_b_` : à ciel ouvert.
+        MobKind::Husk | MobKind::Stray => monster_light(level) && crate::mob::can_see_sky(level, p),
+        // `DrownedEntity.func_223332_b_` : rivière 1/15, ailleurs 1/40, sous le niveau de la mer − 5.
+        MobKind::Drowned => {
+            let river = biome_at(level, p).map(|b| b.1 == "river").unwrap_or(false);
+            let n = if river { 15 } else { 40 };
+            monster_light(level) && level.rng.next_int(n) == 0 && p.y < 58
         }
+        // `BatEntity.canSpawnOn` : sous le niveau de la mer, lumière ≤ random(4).
+        MobKind::Bat => {
+            let dark = crate::blocks::sky_darken(level.day_time, level.raining);
+            p.y < 63 && (level.light_at(p, dark) as i32) <= level.rng.next_int(4)
+        }
+        // `SquidEntity.func_223365_b_` : 45 < y < 63.
+        MobKind::Squid => p.y > 45 && p.y < 63,
+        _ => monster_light(level),
+    };
+    if !ok {
+        return false;
     }
-    let m = Mob::new(kind);
+    if monster_entity(kind) && 0.5 - brightness(level, p) < 0.0 {
+        return false;
+    }
+    no_block_collision(level, kind, p, !matches!(kind, MobKind::Squid | MobKind::Drowned | MobKind::Strider))
+}
+
+/// `isNotColliding` (collisions de blocs ; sans liquide pour les mobs terrestres).
+fn no_block_collision(level: &Level, kind: MobKind, p: BlockPos, dry: bool) -> bool {
+    let mut m = Mob::new(kind);
+    if kind.slime_like() {
+        m.set_slime_size(1);
+    }
     let bb = m.aabb(DVec3::new(p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5));
-    crate::physics::no_collision(level, &bb) && crate::mob::fluid_depth(level, &bb, crate::physics::FluidKind::Water).0 <= 0.0
+    crate::physics::no_collision(level, &bb)
+        && (!dry
+            || (crate::mob::fluid_depth(level, &bb, crate::physics::FluidKind::Water).0 <= 0.0
+                && crate::mob::fluid_depth(level, &bb, crate::physics::FluidKind::Lava).0 <= 0.0))
 }
 
 // ------------------------------------------------------------------ cycle naturel
@@ -254,7 +411,7 @@ pub fn count(level: &Level, cat: Category) -> usize {
         .map
         .values()
         .filter(|e| !e.removed)
-        .filter(|e| matches!(&e.data, EntityData::Mob(m) if counted(m) && m.kind.hostile() == (cat == Category::Monster)))
+        .filter(|e| matches!(&e.data, EntityData::Mob(m) if counted(m) && Category::of(m.kind) == Some(cat)))
         .count()
 }
 
@@ -288,18 +445,24 @@ pub fn tick(level: &mut Level, ticking: &FxHashSet<ChunkPos>) {
         .collect();
     chunks.sort();
     level.mobs.spawn_chunks = chunks.len();
-    if !hostile && !animals {
+    if !hostile && !level.mobs.spawn_animals {
         return;
     }
     let n = chunks.len();
-    let mut cm = count(level, Category::Monster);
-    let mut cc = count(level, Category::Creature);
+    // Ambiantes et aquatiques : chaque tick si les créatures pacifiques sont permises.
+    let peaceful_ok = level.mobs.spawn_animals;
+    let cats = [
+        (Category::Monster, hostile),
+        (Category::Creature, animals),
+        (Category::Ambient, peaceful_ok),
+        (Category::WaterCreature, peaceful_ok),
+    ];
+    let mut counts = cats.map(|(c, on)| if on { count(level, c) } else { 0 });
     for cp in chunks {
-        if hostile && cm < Category::Monster.cap() * n / 289 {
-            cm += spawn_category(level, cp, Category::Monster);
-        }
-        if animals && cc < Category::Creature.cap() * n / 289 {
-            cc += spawn_category(level, cp, Category::Creature);
+        for (i, (cat, on)) in cats.iter().enumerate() {
+            if *on && counts[i] < cat.cap() * n / 289 {
+                counts[i] += spawn_category(level, cp, *cat);
+            }
         }
     }
 }
@@ -321,6 +484,7 @@ pub fn spawn_category(level: &mut Level, cp: ChunkPos, cat: Category) -> usize {
     for _ in 0..3 {
         let (mut l, mut i1) = (x, z);
         let mut chosen: Option<E> = None;
+        let mut in_fortress = false;
         let mut k1 = (level.rng.next_f32() * 4.0).ceil() as i32;
         let mut i2 = 0;
         while i2 < k1 {
@@ -335,14 +499,23 @@ pub fn spawn_category(level: &mut Level, cp: ChunkPos, cat: Category) -> usize {
             if d2 <= 576.0 || near_spawn || !level.is_loaded(p) {
                 continue;
             }
+            // Forteresse du Nether (`func_242983_a`) : sol en briques du Nether → liste de la forteresse.
+            let fortress = cat == Category::Monster
+                && level.dimension == voxel_core::Dimension::Nether
+                && block_name(level, p.down()) == "nether_bricks";
             if chosen.is_none() {
                 let Some((bn, bc)) = biome_at(level, p) else { break };
-                let list = spawners(bn, bc, cat);
+                let list = if fortress { FORTRESS.to_vec() } else { spawners(bn, bc, cat) };
                 let Some(e) = pick(level, &list) else { break };
                 k1 = e.2 + level.rng.next_int(1 + e.3 - e.2);
                 chosen = Some(e);
+                in_fortress = fortress;
             }
             let e = chosen.unwrap();
+            // `func_234976_a_` : l'entrée choisie doit rester valide à chaque position.
+            if in_fortress != fortress {
+                continue;
+            }
             let Some(kind) = MobKind::from_name(e.0) else { continue };
             // Hors de la distance de disparition instantanée : refusé.
             if d2 > 16384.0 || !can_spawn_at(level, kind, p, false) {
@@ -352,7 +525,13 @@ pub fn spawn_category(level: &mut Level, cp: ChunkPos, cat: Category) -> usize {
             let m = crate::mob::new_mob(level, kind, total as u32);
             crate::mob::spawn_with(level, m, c, yaw);
             total += 1;
-            if total >= 4 {
+            // `getMaxSpawnedInChunk` : 1 ghast, 8 loups, 4 sinon.
+            let max = match kind {
+                MobKind::Ghast => 1,
+                MobKind::Wolf => 8,
+                _ => 4,
+            };
+            if total >= max {
                 return total;
             }
         }
@@ -376,7 +555,7 @@ fn top_no_leaves(level: &Level, x: i32, z: i32) -> i32 {
 
 /// `performWorldGenSpawning` : groupes de créatures à la génération d'un chunk neuf.
 pub fn populate_chunk(level: &mut Level, cp: ChunkPos) -> usize {
-    if !level.chunks.contains_key(&cp) || !level.mobs.spawn_animals {
+    if !level.chunks.contains_key(&cp) || !level.mobs.spawn_animals || level.dimension != voxel_core::Dimension::Overworld {
         return 0;
     }
     let center = cp.block(8, 64, 8);
@@ -498,8 +677,20 @@ pub fn tick_spawners(level: &mut Level, ticking: &FxHashSet<ChunkPos>) {
                 continue;
             }
             let bp = BlockPos::from_vec(DVec3::new(x, y, z));
-            // `canSpawnEntity(SPAWNER)` : lumière et sol pour les monstres (`canMonsterSpawnInLight`).
-            let placement_ok = level.difficulty != Difficulty::Peaceful && valid_monster_light(level, bp) && can_spawn_on(level, bp.down());
+            // `canSpawnEntity(SPAWNER)` (le sol n'est pas vérifié pour SPAWNER) : lumière pour
+            // `canMonsterSpawnInLight` ; blaze : difficulté seule ; poisson d'argent : aucun joueur à 5 blocs ;
+            // araignée venimeuse : aucune règle enregistrée.
+            let peaceful = level.difficulty == Difficulty::Peaceful;
+            let placement_ok = match kind {
+                MobKind::Blaze | MobKind::MagmaCube => !peaceful,
+                MobKind::Silverfish => {
+                    let c = bp.center();
+                    !peaceful && !level.players.iter().any(|p| p.mode != GameMode::Spectator && p.pos.distance_squared(c) < 25.0)
+                }
+                MobKind::CaveSpider => true,
+                k if k.hostile() => !peaceful && valid_monster_light(level, bp),
+                _ => true,
+            };
             if !placement_ok {
                 continue;
             }
@@ -514,7 +705,7 @@ pub fn tick_spawners(level: &mut Level, ticking: &FxHashSet<ChunkPos>) {
                 reset = true;
                 break;
             }
-            let ok = 0.5 - brightness(level, bp) >= 0.0
+            let ok = (!monster_entity(kind) || 0.5 - brightness(level, bp) >= 0.0)
                 && crate::mob::fluid_depth(level, &bb, crate::physics::FluidKind::Water).0 <= 0.0
                 && crate::mob::fluid_depth(level, &bb, crate::physics::FluidKind::Lava).0 <= 0.0;
             if !ok {
