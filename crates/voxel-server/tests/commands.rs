@@ -87,6 +87,11 @@ fn locate_effect_and_completion_on_a_real_server() {
     c.say("/tp @p -1080, ~, -1512");
     assert!(c.chat.last().unwrap().contains("téléporté en -1080.0,"), "{}", c.chat.last().unwrap());
 
+    c.say("/summon pig ~2 ~ ~2");
+    assert_eq!(c.chat.last().unwrap(), "Nouvelle entité pig invoquée");
+    c.say("/summon licorne");
+    assert!(c.chat.last().unwrap().contains("Entité inconnue"));
+
     // Commande inconnue : message vanilla rouge.
     c.say("/bidule 1 2");
     let n = c.chat.len();

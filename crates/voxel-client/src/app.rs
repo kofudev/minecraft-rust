@@ -101,6 +101,18 @@ pub struct Client {
     frame_ms: f32,
     hide_gui: bool,
     show_debug: bool,
+    /// Ressources Minecraft 1.16.5 importées localement (`--assets-dir` ou dossier du jeu), pour F3+T.
+    imported_root: Option<std::path::PathBuf>,
+    /// F3 maintenu, et une combinaison F3+touche utilisée (F3 relâché n'ouvre alors pas l'écran de debug).
+    f3_down: bool,
+    f3_used: bool,
+    /// Debug F3+G / F3+B / F3+H, pause à la perte du focus (F3+P), sélecteur de mode F3+F4.
+    chunk_borders: bool,
+    hitboxes: bool,
+    pause_on_lost_focus: bool,
+    gm_switcher: Option<GameMode>,
+    /// Mode de jeu avant le passage en spectateur par F3+N.
+    prev_game_mode: GameMode,
     third_person: u8,
     fullscreen: bool,
     panorama: Panorama,
@@ -146,7 +158,7 @@ impl App {
         let imported =
             self.args.assets_dir.clone().or_else(|| Some(paths.imported_assets()).filter(|p| p.join("assets/minecraft").is_dir()));
         let t = Instant::now();
-        let assets = Arc::new(Assets::load(&LoadOptions { imported_root: imported }));
+        let assets = Arc::new(Assets::load(&LoadOptions { imported_root: imported.clone() }));
         crate::gui::item::install_lang(assets.lang.clone());
         log::info!("ressources chargées ({:?}) en {:.0} ms", assets.source, t.elapsed().as_secs_f64() * 1000.0);
         let renderer = WorldRenderer::new(&gfx, &assets);
@@ -196,6 +208,14 @@ impl App {
             frame_ms: 0.0,
             hide_gui: false,
             show_debug: false,
+            imported_root: imported.clone(),
+            f3_down: false,
+            f3_used: false,
+            chunk_borders: false,
+            hitboxes: false,
+            pause_on_lost_focus: true,
+            gm_switcher: None,
+            prev_game_mode: GameMode::Creative,
             third_person: 0,
             panorama: Panorama { rx: None, world: None, renderer: None, target: None },
             script,
@@ -627,6 +647,8 @@ impl Client {
             hide_hand: self.hide_gui || s.game_mode == GameMode::Spectator,
             night_vision: s.night_vision_factor(partial),
             settings: self.settings.render_settings(),
+            chunk_borders: self.chunk_borders,
+            hitboxes: self.hitboxes,
         }
     }
 
@@ -730,6 +752,15 @@ impl Client {
             self.keys_down.insert(code);
         } else {
             self.keys_down.remove(&code);
+            if code == KeyCode::F3 && self.f3_down {
+                self.f3_down = false;
+                if let Some(gm) = self.gm_switcher.take() {
+                    self.send_command(&format!("/gamemode {}", gm.name()));
+                } else if !self.f3_used && self.screens.is_empty() && self.session.is_some() {
+                    self.show_debug = !self.show_debug;
+                    self.settings.show_debug = self.show_debug;
+                }
+            }
             return;
         }
         // Raccourcis globaux.
@@ -764,14 +795,166 @@ impl Client {
         match code {
             KeyCode::Escape => self.open_screen(Box::new(screens::ingame::PauseScreen::new())),
             KeyCode::F1 => self.hide_gui = !self.hide_gui,
+            // F3 : l'écran de debug bascule au relâchement, sauf si une combinaison F3+touche a servi.
             KeyCode::F3 => {
-                self.show_debug = !self.show_debug;
-                self.settings.show_debug = self.show_debug;
+                self.f3_down = true;
+                self.f3_used = false;
             }
+            _ if self.f3_down && self.f3_combo(code) => self.f3_used = true,
             _ => self.game_input(Binding::Key(code)),
         }
     }
 
+    /// Message local « [Debug]: ... » (jaune gras, comme `KeyboardListener.printDebugMessage`).
+    fn debug_message(&mut self, text: &str) {
+        if let Some(s) = self.session.as_mut() {
+            s.add_chat(format!("§e§l[Debug]:§r {text}"));
+        }
+    }
+
+    fn send_command(&mut self, cmd: &str) {
+        if let Some(s) = self.session.as_mut() {
+            s.send(C2S::Chat { text: cmd.to_string() });
+        }
+    }
+
+    /// Combinaisons F3 + touche de 1.16.5 (`KeyboardListener.processKeyF3`). Vrai si la touche est utilisée.
+    fn f3_combo(&mut self, code: KeyCode) -> bool {
+        let shift = self.shift_down();
+        match code {
+            KeyCode::KeyA => {
+                if let Some(s) = self.session.as_ref() {
+                    self.renderer.remesh_all(&s.world);
+                }
+                self.debug_message("Rechargement de tous les tronçons");
+            }
+            KeyCode::KeyB => {
+                self.hitboxes = !self.hitboxes;
+                self.debug_message(if self.hitboxes { "Boîtes de collision : affichées" } else { "Boîtes de collision : masquées" });
+            }
+            KeyCode::KeyC => {
+                let Some(s) = self.session.as_ref() else { return true };
+                let dim = match s.world.dimension {
+                    voxel_core::Dimension::Nether => "the_nether",
+                    voxel_core::Dimension::End => "the_end",
+                    _ => "overworld",
+                };
+                let p = s.player.body.pos;
+                let cmd = format!(
+                    "/execute in minecraft:{dim} run tp @s {:.2} {:.2} {:.2} {:.2} {:.2}",
+                    p.x, p.y, p.z, s.player.yaw, s.player.pitch
+                );
+                crate::gui::widgets::clipboard_set(&cmd);
+                self.debug_message("Position copiée dans le presse-papiers");
+            }
+            KeyCode::KeyD => {
+                if let Some(s) = self.session.as_mut() {
+                    s.chat.clear();
+                    s.chat_scroll = 0;
+                }
+            }
+            KeyCode::KeyF => {
+                let d = self.settings.render_distance as i32 + if shift { -1 } else { 1 };
+                self.settings.render_distance = d.clamp(2, 32) as u32;
+                let n = self.settings.render_distance;
+                self.apply(Action::SettingsChanged);
+                self.debug_message(&format!("Distance d'affichage : {n}"));
+            }
+            KeyCode::KeyG => {
+                self.chunk_borders = !self.chunk_borders;
+                self.debug_message(if self.chunk_borders { "Bordures des tronçons : affichées" } else { "Bordures des tronçons : masquées" });
+            }
+            KeyCode::KeyH => {
+                let on = !crate::gui::item::advanced_tooltips();
+                crate::gui::item::set_advanced_tooltips(on);
+                self.debug_message(if on { "Infobulles avancées : affichées" } else { "Infobulles avancées : masquées" });
+            }
+            KeyCode::KeyI => {
+                // Copie l'état du bloc visé sous forme de commande /setblock.
+                let Some(s) = self.session.as_ref() else { return true };
+                match s.player.target_block() {
+                    Some(h) => {
+                        let state = voxel_core::BlockGetter::get(&s.world, h.pos);
+                        let cmd = format!("/setblock {} {} {} {}", h.pos.x, h.pos.y, h.pos.z, voxel_core::registry().state_to_string(state));
+                        crate::gui::widgets::clipboard_set(&cmd);
+                        self.debug_message("Données du bloc visé copiées dans le presse-papiers");
+                    }
+                    None => self.debug_message("Aucun bloc visé"),
+                }
+            }
+            KeyCode::KeyN => {
+                // Spectateur <-> mode précédent (commande : nécessite d'être opérateur).
+                let Some(s) = self.session.as_ref() else { return true };
+                let cur = s.game_mode;
+                if cur == GameMode::Spectator {
+                    let back = self.prev_game_mode;
+                    self.send_command(&format!("/gamemode {}", back.name()));
+                } else {
+                    self.prev_game_mode = cur;
+                    self.send_command("/gamemode spectator");
+                }
+            }
+            KeyCode::KeyP => {
+                self.pause_on_lost_focus = !self.pause_on_lost_focus;
+                self.debug_message(if self.pause_on_lost_focus {
+                    "Pause à la perte du focus : activée"
+                } else {
+                    "Pause à la perte du focus : désactivée"
+                });
+            }
+            KeyCode::KeyQ => {
+                for l in [
+                    "§eTouches disponibles :",
+                    "F3 + A = recharger les tronçons",
+                    "F3 + B = afficher les boîtes de collision",
+                    "F3 + C = copier la position (commande /execute ... tp)",
+                    "F3 + D = effacer le tchat",
+                    "F3 + F = distance d'affichage (Maj : réduire)",
+                    "F3 + G = bordures des tronçons",
+                    "F3 + H = infobulles avancées",
+                    "F3 + I = copier les données du bloc visé",
+                    "F3 + N = spectateur <-> mode précédent",
+                    "F3 + P = pause à la perte du focus",
+                    "F3 + Q = cette aide",
+                    "F3 + T = recharger les ressources",
+                    "F3 + F4 = sélecteur de mode de jeu",
+                    "F3 + Échap = pause sans menu",
+                ] {
+                    if let Some(s) = self.session.as_mut() {
+                        s.add_chat(l.to_string());
+                    }
+                }
+            }
+            KeyCode::KeyT => {
+                // F3+T : rechargement des ressources (textures, modèles, langue) depuis le disque.
+                let assets = Arc::new(Assets::load(&LoadOptions { imported_root: self.imported_root.clone() }));
+                crate::gui::item::install_lang(assets.lang.clone());
+                if let Some(s) = self.session.as_ref() {
+                    self.renderer.reload_assets(&self.gfx, &assets, &s.world);
+                }
+                self.gui = GuiRenderer::new(&self.gfx, assets.clone());
+                self.assets = assets;
+                // F3+T : rechargement des packs de shaders (agent shaders)
+                self.debug_message("Ressources rechargées");
+            }
+            KeyCode::F4 => {
+                // Sélecteur de mode de jeu (1.16) : F4 fait défiler, appliqué au relâchement de F3.
+                let cur = self.gm_switcher.or_else(|| self.session.as_ref().map(|s| s.game_mode)).unwrap_or(GameMode::Survival);
+                self.gm_switcher = Some(match cur {
+                    GameMode::Survival => GameMode::Creative,
+                    GameMode::Creative => GameMode::Adventure,
+                    GameMode::Adventure => GameMode::Spectator,
+                    GameMode::Spectator => GameMode::Survival,
+                });
+            }
+            KeyCode::Escape => {
+                // Pause sans menu : écran de pause masqué (jeu figé en solo).
+                self.open_screen(Box::new(screens::ingame::PauseScreen::without_menu()));
+            }
+            _ => return false,
+        }
+        true
+    }
     fn mouse_event(&mut self, b: u8, pressed: bool) {
         self.mouse_event_from(b, pressed, false);
     }
@@ -1253,6 +1436,30 @@ impl Client {
                     );
                 }
             }
+            // Sélecteur de mode de jeu F3+F4 (`GameModeSwitcherScreen`) : appliqué au relâchement de F3.
+            if let Some(sel) = self.gm_switcher {
+                let (w, h) = (ui.w(), ui.h());
+                let modes = [
+                    (GameMode::Creative, "Créatif"),
+                    (GameMode::Survival, "Survie"),
+                    (GameMode::Adventure, "Aventure"),
+                    (GameMode::Spectator, "Spectateur"),
+                ];
+                let (bw, bh) = (60, 24);
+                let x0 = w / 2 - (bw * 4 + 15) / 2;
+                let y0 = h / 2 - 31;
+                ui.fill(x0 - 6, y0 - 22, x0 + bw * 4 + 15 + 6, y0 + bh + 22, 0xA000_0000);
+                let label = modes.iter().find(|m| m.0 == sel).map(|m| m.1).unwrap_or("");
+                ui.centered(label, w / 2, y0 - 14, 0xFFFFFF);
+                for (k, (m, name)) in modes.iter().enumerate() {
+                    let x = x0 + k as i32 * (bw + 5);
+                    let on = *m == sel;
+                    ui.fill(x, y0, x + bw, y0 + bh, if on { 0xFFFF_FFFF } else { 0xFF40_4040 });
+                    ui.fill(x + 1, y0 + 1, x + bw - 1, y0 + bh - 1, 0xFF20_2020);
+                    ui.centered(name, x + bw / 2, y0 + 8, if on { 0xFFFF55 } else { 0xA0A0A0 });
+                }
+                ui.centered("§7[ F4 ] Suivant", w / 2, y0 + bh + 8, 0xFFFFFF);
+            }
         }
         if !self.screens.is_empty() {
             let shift = self.shift_down();
@@ -1393,7 +1600,7 @@ impl ApplicationHandler for App {
                     c.keys_down.clear();
                     c.mouse_down = [false; 8];
                     // Pause automatique à la perte du focus (pauseOnLostFocus) — sauf tests scriptés.
-                    if c.in_game_no_screen() && c.script.is_none() {
+                    if c.pause_on_lost_focus && c.in_game_no_screen() && c.script.is_none() {
                         c.open_screen(Box::new(screens::ingame::PauseScreen::new()));
                     }
                 }

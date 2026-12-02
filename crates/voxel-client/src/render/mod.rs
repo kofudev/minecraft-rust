@@ -103,6 +103,9 @@ pub struct RenderView {
     /// Facteur de vision nocturne (0..1) pour la lightmap.
     pub night_vision: f32,
     pub settings: RenderSettings,
+    /// Debug F3+G (bordures de chunks) et F3+B (hitboxes des entités).
+    pub chunk_borders: bool,
+    pub hitboxes: bool,
 }
 
 impl Default for RenderView {
@@ -128,6 +131,8 @@ impl Default for RenderView {
             hide_hand: true,
             night_vision: 0.0,
             settings: RenderSettings::default(),
+            chunk_borders: false,
+            hitboxes: false,
         }
     }
 }
@@ -370,6 +375,11 @@ impl WorldRenderer {
         })
     }
 
+    /// F3+A : remaille tous les tronçons chargés.
+    pub fn remesh_all(&mut self, world: &ClientWorld) {
+        self.chunks.mark_all(world);
+    }
+
     /// Recharge l'atlas, les modèles et les textures (changement de pack) et remaille tout.
     pub fn reload_assets(&mut self, gfx: &Gfx, assets: &Assets, world: &ClientWorld) {
         let levels = self.applied.as_ref().map(|s| s.mipmap_levels).unwrap_or(4);
@@ -606,7 +616,8 @@ impl WorldRenderer {
             breaking.retain(|x| x.0 != b.0);
             breaking.push(b);
         }
-        self.overlay.prepare(gfx, &self.assets_ref.outlines, &self.tables, world, view.eye, view.target, &breaking);
+        let debug = debug_lines(world, view);
+        self.overlay.prepare(gfx, &self.assets_ref.outlines, &self.tables, world, view.eye, view.target, &breaking, &debug);
         self.entities.batch.clear();
         self.entities.build(world, &self.tables, &cam, pt, view.local_entity, view.third_person, s.entity_shadows);
         let mut batch = std::mem::take(&mut self.entities.batch);
@@ -827,4 +838,78 @@ pub fn bob_matrix(walk: f32, amount: f32) -> Mat4 {
     Mat4::from_translation(Vec3::new(f1.sin() * amount * 0.5, -(f1.cos() * amount).abs(), 0.0))
         * Mat4::from_rotation_z((f1.sin() * amount * 3.0).to_radians())
         * Mat4::from_rotation_x(((f1 - 0.2).cos() * amount).abs().to_radians() * 5.0)
+}
+
+/// Lignes de debug F3 relatives à la caméra : bordures de chunks (`ChunkBorderDebugRenderer` :
+/// coins des chunks voisins en rouge, arêtes du chunk courant tous les 2 blocs en jaune, sections
+/// de 16 en bleu) et hitboxes (`EntityRendererManager.renderDebugBoundingBox` : boîte blanche,
+/// hauteur des yeux en rouge, regard en bleu).
+fn debug_lines(world: &ClientWorld, view: &RenderView) -> Vec<overlay::DebugLine> {
+    let mut out: Vec<overlay::DebugLine> = Vec::new();
+    let e = view.eye;
+    let rel = |x: f64, y: f64, z: f64| [(x - e.x) as f32, (y - e.y) as f32, (z - e.z) as f32];
+    if view.chunk_borders {
+        let cx = (e.x / 16.0).floor() * 16.0;
+        let cz = (e.z / 16.0).floor() * 16.0;
+        let (y0, y1) = (0.0, 256.0);
+        for dx in [-16.0, 0.0, 16.0, 32.0] {
+            for dz in [-16.0, 0.0, 16.0, 32.0] {
+                let current_corner = (dx == 0.0 || dx == 16.0) && (dz == 0.0 || dz == 16.0);
+                if !current_corner {
+                    out.push((rel(cx + dx, y0, cz + dz), rel(cx + dx, y1, cz + dz), 0));
+                }
+            }
+        }
+        for k in (0..=16).step_by(2) {
+            let k = k as f64;
+            let c = if k == 0.0 || k == 16.0 { 2 } else { 1 };
+            for (x, z) in [(cx + k, cz), (cx + k, cz + 16.0), (cx, cz + k), (cx + 16.0, cz + k)] {
+                out.push((rel(x, y0, z), rel(x, y1, z), c));
+            }
+        }
+        let ey = e.y.floor();
+        for y in (0..=256).step_by(2) {
+            let yf = y as f64;
+            // Lignes horizontales proches de la caméra (± 32 blocs) ; sections de 16 en bleu.
+            if (yf - ey).abs() > 32.0 && y % 16 != 0 {
+                continue;
+            }
+            let c = if y % 16 == 0 { 2 } else { 1 };
+            let (a, b, cc, d) = ((cx, cz), (cx + 16.0, cz), (cx + 16.0, cz + 16.0), (cx, cz + 16.0));
+            for (p, q) in [(a, b), (b, cc), (cc, d), (d, a)] {
+                out.push((rel(p.0, yf, p.1), rel(q.0, yf, q.1), c));
+            }
+        }
+    }
+    if view.hitboxes {
+        for ent in world.entities.values() {
+            if Some(ent.id) == view.local_entity && view.third_person == 0 {
+                continue;
+            }
+            let p = ent.render_pos(view.partial_tick);
+            if p.distance_squared(e) > 64.0 * 64.0 {
+                continue;
+            }
+            let (w, h) = crate::game::player::entity_size(&ent.kind);
+            let (hw, h) = (w / 2.0, h);
+            let mn = p - DVec3::new(hw, 0.0, hw);
+            let mx = p + DVec3::new(hw, h, hw);
+            let c = |i: u32| {
+                rel(if i & 1 != 0 { mx.x } else { mn.x }, if i & 2 != 0 { mx.y } else { mn.y }, if i & 4 != 0 { mx.z } else { mn.z })
+            };
+            for (i, j) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
+                out.push((c(i), c(j), 3));
+            }
+            let eye_y = p.y + h * 0.85;
+            let (a, b, cc, d) = ((mn.x, mn.z), (mx.x, mn.z), (mx.x, mx.z), (mn.x, mx.z));
+            for (q, r) in [(a, b), (b, cc), (cc, d), (d, a)] {
+                out.push((rel(q.0, eye_y, q.1), rel(r.0, eye_y, r.1), 0));
+            }
+            let look = crate::render::camera::look_dir(ent.head_yaw, ent.pitch).as_dvec3();
+            let from = DVec3::new(p.x, eye_y, p.z);
+            let to = from + look * 2.0;
+            out.push((rel(from.x, from.y, from.z), rel(to.x, to.y, to.z), 2));
+        }
+    }
+    out
 }

@@ -506,6 +506,19 @@ fn translate_name(lang: &rustc_hash::FxHashMap<String, String>, name: &str) -> O
     lang.get(&format!("item.minecraft.{name}")).or_else(|| lang.get(&format!("block.minecraft.{name}"))).cloned()
 }
 
+thread_local! {
+    /// Infobulles avancées (F3+H) : identifiant, durabilité et nombre d'étiquettes NBT.
+    static ADVANCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn advanced_tooltips() -> bool {
+    ADVANCED.with(|a| a.get())
+}
+
+pub fn set_advanced_tooltips(on: bool) {
+    ADVANCED.with(|a| a.set(on));
+}
+
 pub fn tooltip_lines(stack: &ItemStack) -> Vec<String> {
     let mut lines = Vec::new();
     if stack.is_empty() {
@@ -528,9 +541,16 @@ pub fn tooltip_lines(stack: &ItemStack) -> Vec<String> {
             }
         }
     }
-    let max = stack.max_damage();
-    if max > 0 && stack.damage > 0 {
-        lines.push(format!("§7Durabilité : {} / {}", max - stack.damage.min(max), max));
+    // `ItemStack.getTooltip` avec `TooltipFlags.ADVANCED` : durabilité (si abîmé), identifiant, NBT.
+    if advanced_tooltips() {
+        let max = stack.max_damage();
+        if max > 0 && stack.damage > 0 {
+            lines.push(format!("Durabilité : {} / {}", max - stack.damage.min(max), max));
+        }
+        lines.push(format!("§8minecraft:{}", stack.name()));
+        if stack.tag.is_some() {
+            lines.push("§8NBT : étiquettes présentes".into());
+        }
     }
     lines
 }

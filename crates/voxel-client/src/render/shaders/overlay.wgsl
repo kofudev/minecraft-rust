@@ -16,13 +16,15 @@ struct Globals {
 struct LIn {
     @location(0) a: vec3<f32>,
     @location(1) b: vec3<f32>,
-    // x = côté (-1/1), y = extrémité (0 = a, 1 = b), z = demi-largeur en pixels, w = alpha
+    // x = côté (-1/1), y = extrémité (0 = a, 1 = b), z = demi-largeur en pixels,
+    // w = alpha (< 1 : noir translucide) ou 1 + couleur (1 rouge, 2 jaune, 3 bleu, 4 blanc) pour le debug F3
     @location(2) p: vec4<f32>,
 };
 
 struct LOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) alpha: f32,
+    @location(1) color: vec3<f32>,
 };
 
 @vertex
@@ -48,13 +50,20 @@ fn vs_line(v: LIn) -> LOut {
     var o: LOut;
     let off = n * v.p.x * v.p.z * 2.0 * g.viewport.zw * c.w;
     o.clip = vec4<f32>(c.xy + off, c.z, c.w);
-    o.alpha = v.p.w;
+    if (v.p.w >= 1.0) {
+        let k = i32(v.p.w);
+        o.alpha = 1.0;
+        o.color = select(select(select(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.25, 0.25, 1.0), k == 3), vec3<f32>(1.0, 1.0, 0.0), k == 2), vec3<f32>(1.0, 0.0, 0.0), k == 1);
+    } else {
+        o.alpha = v.p.w;
+        o.color = vec3<f32>(0.0, 0.0, 0.0);
+    }
     return o;
 }
 
 @fragment
 fn fs_line(i: LOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(0.0, 0.0, 0.0, i.alpha);
+    return vec4<f32>(i.color, i.alpha);
 }
 
 @group(1) @binding(0) var tex: texture_2d<f32>;

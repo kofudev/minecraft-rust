@@ -245,6 +245,27 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
             server.send_weather();
             vec![format!("Météo : {}", args[1])]
         }
+        "summon" => {
+            // `/summon <entité> [x y z]` (créatures de ce jeu ; pas de NBT).
+            let Some(kind_name) = args.get(1) else { return vec!["Usage : /summon <entité> [x y z]".into()] };
+            let Some(kind) = voxel_game::mob::MobKind::from_name(kind_name) else {
+                return vec![format!("Entité inconnue : {kind_name}")];
+            };
+            let Some(i) = sender.filter(|&i| i < server.sessions.len()) else { return vec!["Commande réservée aux joueurs".into()] };
+            let base = server.sessions[i].p.body.pos;
+            let dim = server.sessions[i].p.dimension;
+            let pos = if args.len() >= 5 {
+                match (coord(base.x, args[2]), coord(base.y, args[3]), coord(base.z, args[4])) {
+                    (Some(x), Some(y), Some(z)) if x.abs() < 3.0e7 && z.abs() < 3.0e7 && (-64.0..1024.0).contains(&y) => DVec3::new(x, y, z),
+                    _ => return vec!["Coordonnées invalides".into()],
+                }
+            } else {
+                base
+            };
+            let Some(w) = server.worlds.get_mut(&dim) else { return vec!["Dimension non chargée".into()] };
+            voxel_game::mob::spawn_mob(&mut w.level, kind, pos, 0.0);
+            vec![format!("Nouvelle entité {} invoquée", kind.type_name())]
+        }
         "kill" => match targets(server, args.get(1).copied()) {
             Ok(t) => t
                 .into_iter()

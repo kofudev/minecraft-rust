@@ -10,6 +10,8 @@ use winit::keyboard::KeyCode;
 
 pub struct PauseScreen {
     w: Widgets,
+    /// F3+Échap : pause sans menu (rien d'affiché, Échap reprend).
+    hidden: bool,
 }
 
 const RESUME: u32 = 0;
@@ -19,7 +21,10 @@ const QUIT: u32 = 3;
 
 impl PauseScreen {
     pub fn new() -> Self {
-        PauseScreen { w: Widgets::default() }
+        PauseScreen { w: Widgets::default(), hidden: false }
+    }
+    pub fn without_menu() -> Self {
+        PauseScreen { w: Widgets::default(), hidden: true }
     }
 }
 
@@ -35,6 +40,9 @@ impl Screen for PauseScreen {
     }
     fn init(&mut self, cx: &mut Cx, w: i32, h: i32) {
         self.w.clear();
+        if self.hidden {
+            return;
+        }
         self.w.button(RESUME, w / 2 - 102, h / 4 + 8, 204, 20, "Reprendre la partie");
         if cx.lan_available {
             self.w.button(OPTIONS, w / 2 - 102, h / 4 + 32, 98, 20, "Options...");
@@ -53,6 +61,9 @@ impl Screen for PauseScreen {
         true
     }
     fn render(&mut self, ui: &mut Ui, _cx: &mut Cx) {
+        if self.hidden {
+            return;
+        }
         ui.ingame_darken();
         let w = ui.w();
         ui.centered("Menu du jeu", w / 2, 40, 0xFFFFFF);

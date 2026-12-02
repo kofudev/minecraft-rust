@@ -35,6 +35,9 @@ pub struct OverlayRenderer {
 }
 
 const MAX_LINES: u64 = 4096;
+
+/// Segment de debug relatif à la caméra et sa couleur (0 rouge, 1 jaune, 2 bleu, 3 blanc).
+pub type DebugLine = ([f32; 3], [f32; 3], u8);
 const MAX_CRUMBLE: u64 = 16384;
 
 /// Image d'un nom de texture : hors atlas si présente, sinon découpée dans l'atlas.
@@ -119,10 +122,16 @@ impl OverlayRenderer {
         eye: DVec3,
         target: Option<BlockPos>,
         breaking: &[(BlockPos, u8)],
+        debug: &[DebugLine],
     ) {
         let mut lines: Vec<LineVertex> = Vec::new();
         let (w, _) = gfx.size();
         let half = (2.5f32).max(w as f32 / 1920.0 * 2.5) * 0.5;
+        // Lignes de debug F3 (bordures de chunks, hitboxes) : fines et colorées.
+        for &(a, b, color) in debug {
+            let v = |side: f32, end: f32| LineVertex { a, b, p: [side, end, half * 0.5, 1.0 + color as f32] };
+            lines.extend([v(-1.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(-1.0, 0.0), v(1.0, 1.0), v(-1.0, 1.0)]);
+        }
         if let Some(p) = target {
             let state = world.get(p);
             // Décalage aléatoire (fleurs, herbes) appliqué aussi au contour, comme vanilla.
