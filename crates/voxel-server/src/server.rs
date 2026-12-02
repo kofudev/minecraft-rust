@@ -577,7 +577,7 @@ impl Server {
                         s.p.handle_use_item_on(level, pos, face, cursor, hand, &boxes);
                     }
                     C2S::UseItem { hand } => s.p.handle_use_item(level, hand),
-                    C2S::ReleaseUseItem => s.p.handle_release_use(),
+                    C2S::ReleaseUseItem => s.p.handle_release_use(level),
                     C2S::SwingArm { hand } => {
                         let event = if hand == voxel_core::Hand::Main { EntityEvent::SwingMainHand } else { EntityEvent::SwingOffHand };
                         level.broadcast(ChunkPos::from_world(s.p.body.pos), Some(s.p.id), S2C::EntityEvent { id: s.p.id, event });

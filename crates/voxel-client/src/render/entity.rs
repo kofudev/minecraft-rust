@@ -81,6 +81,9 @@ pub struct EntityRenderer {
     baked_items: Vec<Option<Arc<BakedModel>>>,
     atlas_image: image::RgbaImage,
     item_cache: FxHashMap<ItemId, Arc<Vec<ItemQuad>>>,
+    /// Sprites d'atlas par nom (variantes d'objet : arc tendu...) et leurs quads extrudés.
+    sprites: FxHashMap<String, voxel_assets::AtlasSprite>,
+    sprite_cache: FxHashMap<String, Arc<Vec<ItemQuad>>>,
     font: FontMetrics,
     font_cell: (f32, f32),
     /// Creeper : âge d'apparition du gonflement (id -> âge fractionnaire).
@@ -242,6 +245,8 @@ impl EntityRenderer {
             baked_items: assets.item_models.baked.clone(),
             atlas_image: assets.atlas.image.clone(),
             item_cache: FxHashMap::default(),
+            sprites: assets.atlas.sprites.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            sprite_cache: FxHashMap::default(),
             font: assets.font.clone(),
             font_cell: (font_img.width() as f32 / 16.0, font_img.height() as f32 / 16.0),
             swell_start: FxHashMap::default(),
@@ -323,6 +328,10 @@ impl EntityRenderer {
                     let t = type_name.strip_prefix("minecraft:").unwrap_or(type_name);
                     if t == "arrow" || t == "spectral_arrow" {
                         self.arrow(e, rel, pt, light);
+                        shadow = 0.0;
+                    } else if matches!(t, "snowball" | "egg" | "ender_pearl") {
+                        // SpriteRenderer : sprite d'objet tourné face à la caméra, côté 0.5.
+                        self.thrown_sprite(cam, &format!("item/{t}"), rel + Vec3::new(0.0, 0.125, 0.0), light);
                         shadow = 0.0;
                     } else if t == "tnt" {
                         // TNTRenderer : bloc de TNT, gonflement les 10 derniers ticks (variant = mèche restante).
@@ -686,12 +695,38 @@ impl EntityRenderer {
         if let Some(q) = self.item_cache.get(&item) {
             return q.clone();
         }
-        let mut out = Vec::new();
         let sprites: Vec<voxel_assets::AtlasSprite> = match self.items.get(item as usize) {
             Some(ItemModel::Flat { layers }) => layers.iter().map(|l| l.0.clone()).collect(),
             Some(ItemModel::Special { fallback }) => vec![fallback.clone()],
             _ => Vec::new(),
         };
+        let a = Arc::new(self.extrude(sprites));
+        self.item_cache.insert(item, a.clone());
+        a
+    }
+
+    /// Variante d'objet plat à partir d'un sprite d'atlas nommé (ex. `item/bow_pulling_1`). Faux si absent.
+    pub fn item_sprite_model(&mut self, sprite: &str, m: &Mat4, light: [u8; 2]) -> bool {
+        let quads = match self.sprite_cache.get(sprite) {
+            Some(q) => q.clone(),
+            None => {
+                let Some(sp) = self.sprites.get(sprite).cloned() else { return false };
+                let q = Arc::new(self.extrude(vec![sp]));
+                self.sprite_cache.insert(sprite.to_string(), q.clone());
+                q
+            }
+        };
+        let nm = glam::Mat3::from_mat4(*m);
+        for q in quads.iter() {
+            let n = (nm * q.normal).normalize_or_zero();
+            let v = [0, 1, 2, 3].map(|i| ev(m.transform_point3(q.pos[i]), q.uv[i], [1.0; 4], n, light, false));
+            self.batch.quad(false, ATLAS, v);
+        }
+        true
+    }
+
+    fn extrude(&self, sprites: Vec<voxel_assets::AtlasSprite>) -> Vec<ItemQuad> {
+        let mut out = Vec::new();
         let (z0, z1) = (7.5 / 16.0, 8.5 / 16.0);
         for sp in sprites {
             let (u0, v0, u1, v1) = (sp.u0, sp.v0, sp.u1, sp.v1);
@@ -755,12 +790,27 @@ impl EntityRenderer {
                 }
             }
         }
-        let a = Arc::new(out);
-        self.item_cache.insert(item, a.clone());
-        a
+        out
     }
 
     /// ArrowRenderer 1.16.5.
+    fn thrown_sprite(&mut self, cam: &Camera, sprite: &str, c: Vec3, light: [u8; 2]) {
+        let Some(sp) = self.sprites.get(sprite).cloned() else { return };
+        let at = |x: f32, y: f32| c + cam.right * (x * 0.5) + cam.up * (y * 0.5);
+        let w = [1.0; 4];
+        let n = -cam.forward;
+        self.batch.quad(
+            false,
+            ATLAS,
+            [
+                ev(at(-0.5, -0.5), [sp.u0, sp.v1], w, n, light, false),
+                ev(at(0.5, -0.5), [sp.u1, sp.v1], w, n, light, false),
+                ev(at(0.5, 0.5), [sp.u1, sp.v0], w, n, light, false),
+                ev(at(-0.5, 0.5), [sp.u0, sp.v0], w, n, light, false),
+            ],
+        );
+    }
+
     fn arrow(&mut self, e: &ClientEntity, rel: Vec3, pt: f32, light: [u8; 2]) {
         let yaw = lerp_angle(pt, e.prev_yaw, e.yaw);
         let pitch = e.prev_pitch + (e.pitch - e.prev_pitch) * pt;
@@ -815,7 +865,8 @@ impl EntityRenderer {
 
     /// Main / objet en première personne (`FirstPersonRenderer`, main droite, équipement complet).
     /// `rot` = rotation de vue sans balancement ; `bob` = balancement appliqué dans l'espace caméra.
-    pub fn build_hand(&mut self, rot: &Mat4, bob: &Mat4, held: &ItemStack, swing: f32, light: [u8; 2], tables: &BlockTables) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_hand(&mut self, rot: &Mat4, bob: &Mat4, held: &ItemStack, swing: f32, use_ticks: f32, light: [u8; 2], tables: &BlockTables) {
         use std::f32::consts::PI;
         let inv = rot.inverse();
         let deg = |d: f32| d.to_radians();
@@ -860,13 +911,41 @@ impl EntityRenderer {
         let f10 = -0.2 * (swing * PI).sin();
         let s1 = (swing * swing * PI).sin();
         let s2 = (sq * PI).sin();
-        let mut m = *bob
-            * Mat4::from_translation(Vec3::new(f5, f6, f10))
-            * Mat4::from_translation(Vec3::new(0.56, -0.52, -0.72))
-            * Mat4::from_rotation_y(deg(45.0 + s1 * -20.0))
-            * Mat4::from_rotation_z(deg(s2 * -20.0))
-            * Mat4::from_rotation_x(deg(s2 * -80.0))
-            * Mat4::from_rotation_y(deg(-45.0));
+        let name = held.name();
+        let charged = name == "crossbow" && voxel_game::ranged::charged_count(held) > 0;
+        let pulling = use_ticks >= 0.0 && matches!(name, "bow" | "crossbow") && !charged;
+        let mut m = if pulling {
+            // `FirstPersonRenderer` : arc / arbalète bandé (pas de balancement du bras).
+            let (mut base, power) = if name == "bow" {
+                let f = use_ticks / 20.0;
+                let p = ((f * f + f * 2.0) / 3.0).min(1.0);
+                let b = Mat4::from_translation(Vec3::new(-0.2785682, 0.18344387, 0.15731531))
+                    * Mat4::from_rotation_x(deg(-13.935))
+                    * Mat4::from_rotation_y(deg(35.3))
+                    * Mat4::from_rotation_z(deg(-9.785));
+                (b, p)
+            } else {
+                let ct = voxel_game::ranged::crossbow_charge_time(held).max(1) as f32;
+                let b = Mat4::from_translation(Vec3::new(-0.4785682, -0.094387, 0.05731531))
+                    * Mat4::from_rotation_x(deg(-11.935))
+                    * Mat4::from_rotation_y(deg(65.3))
+                    * Mat4::from_rotation_z(deg(-9.785));
+                (b, (use_ticks / ct).clamp(0.0, 1.0))
+            };
+            if name == "bow" && power > 0.1 {
+                let sh = ((use_ticks - 0.1) * 1.3).sin() * (power - 0.1);
+                base *= Mat4::from_translation(Vec3::new(0.0, sh * 0.004, 0.0));
+            }
+            base = base * Mat4::from_translation(Vec3::new(0.0, 0.0, power * 0.04)) * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + power * 0.2));
+            *bob * Mat4::from_translation(Vec3::new(0.56, -0.52, -0.72)) * base * Mat4::from_rotation_y(deg(-45.0))
+        } else {
+            *bob * Mat4::from_translation(Vec3::new(f5, f6, f10))
+                * Mat4::from_translation(Vec3::new(0.56, -0.52, -0.72))
+                * Mat4::from_rotation_y(deg(45.0 + s1 * -20.0))
+                * Mat4::from_rotation_z(deg(s2 * -20.0))
+                * Mat4::from_rotation_x(deg(s2 * -80.0))
+                * Mat4::from_rotation_y(deg(-45.0))
+        };
         let block_like = matches!(self.items.get(held.item as usize), Some(ItemModel::Block { .. }))
             || self.baked_items.get(held.item as usize).map(|b| b.is_some()).unwrap_or(false);
         // Affichage « firstperson_righthand » : block/block.json ou item/generated (handheld identique).
@@ -879,7 +958,23 @@ impl EntityRenderer {
             * Mat4::from_scale(Vec3::splat(sc))
             * Mat4::from_translation(Vec3::splat(-0.5));
         std::mem::swap(&mut self.batch, &mut self.hand_batch);
-        self.item_model(held, &(inv * m), light, tables);
+        // Variantes vanilla (overrides) : bow_pulling_0..2, crossbow_pulling_0..2, crossbow_arrow.
+        let variant = match name {
+            "bow" if use_ticks >= 0.0 => {
+                let p = use_ticks / 20.0;
+                Some(format!("item/bow_pulling_{}", if p >= 0.9 { 2 } else if p >= 0.65 { 1 } else { 0 }))
+            }
+            "crossbow" if charged => Some("item/crossbow_arrow".to_string()),
+            "crossbow" if use_ticks >= 0.0 => {
+                let p = use_ticks / voxel_game::ranged::crossbow_charge_time(held).max(1) as f32;
+                Some(format!("item/crossbow_pulling_{}", if p >= 1.0 { 2 } else if p >= 0.58 { 1 } else { 0 }))
+            }
+            _ => None,
+        };
+        let mm = inv * m;
+        if !variant.map(|v| self.item_sprite_model(&v, &mm, light)).unwrap_or(false) {
+            self.item_model(held, &mm, light, tables);
+        }
         std::mem::swap(&mut self.batch, &mut self.hand_batch);
     }
 

@@ -52,6 +52,9 @@ pub struct LocalPlayer {
     digging: Option<Digging>,
     pub dig_cooldown: u8,
     pub use_cooldown: u8,
+    /// Clic droit maintenu sur un objet « utilisé » (arc, bouclier...) : ticks écoulés depuis le début.
+    pub use_active: bool,
+    pub use_ticks: u32,
     /// Balancement du bras : ticks écoulés (None = immobile).
     swing_ticks: Option<u8>,
     prev_swing: f32,
@@ -92,6 +95,8 @@ impl LocalPlayer {
             digging: None,
             dig_cooldown: 0,
             use_cooldown: 0,
+            use_active: false,
+            use_ticks: 0,
             swing_ticks: None,
             prev_swing: 0.0,
             swing: 0.0,
@@ -250,7 +255,10 @@ pub fn using_item_kind(held: &ItemStack, food: u8, mode: GameMode) -> bool {
         return false;
     }
     let n = held.name();
-    if matches!(n, "bow" | "crossbow" | "trident" | "shield" | "potion" | "milk_bucket" | "honey_bottle") {
+    if n == "crossbow" {
+        return voxel_game::ranged::charged_count(held) == 0; // chargée : un clic tire, pas d'utilisation continue
+    }
+    if matches!(n, "bow" | "trident" | "shield" | "potion" | "milk_bucket" | "honey_bottle") {
         return true;
     }
     if registry().food(held.item).is_some() {
@@ -327,6 +335,7 @@ impl Session {
         let fx = |name: &str| voxel_game::potion::effect_id(name).and_then(|id| self.effects.get(&id)).map(|e| e.0);
         let jump_boost = fx("jump_boost").map(|a| 0.1 * (a as f32 + 1.0)).unwrap_or(0.0);
         let breathing = fx("water_breathing").is_some() || fx("conduit_power").is_some();
+        let using_item = self.using_stack().is_some();
         let p = &mut self.player;
         p.prev_pos = p.body.pos;
         p.prev_camera_y = p.camera_y;
@@ -386,7 +395,7 @@ impl Session {
         };
         p.body.yaw = p.yaw;
         p.body.pitch = p.pitch;
-        p.body.using_item = c.use_item && using_item_kind(&self.inventory[36 + self.selected as usize % 9], self.food, self.game_mode);
+        p.body.using_item = c.use_item && using_item;
         p.body.jump_boost = jump_boost;
         let world = &self.world;
         physics::tick_player(world, &mut p.body, &input, &mut p.abilities);
@@ -469,6 +478,27 @@ impl Session {
         if c.use_item && c.use_presses == 0 && self.player.use_cooldown == 0 {
             self.do_use();
         }
+        // Utilisation continue : durée de charge locale (FOV, animation), `ReleaseUseItem` au relâchement.
+        let using = c.use_item && self.using_stack().is_some();
+        if using {
+            self.player.use_ticks = if self.player.use_active { self.player.use_ticks + 1 } else { 0 };
+        } else if self.player.use_active {
+            self.send(C2S::ReleaseUseItem);
+            self.player.use_ticks = 0;
+        }
+        self.player.use_active = using;
+    }
+
+    /// Objet utilisé en continu (clic droit maintenu) : main principale, ou bouclier de la main secondaire
+    /// si la main principale n'a aucun usage (vanilla : la main secondaire sert en repli).
+    pub fn using_stack(&self) -> Option<ItemStack> {
+        let main = self.held();
+        if using_item_kind(main, self.food, self.game_mode) {
+            return Some(main.clone());
+        }
+        let off = self.offhand();
+        let busy = !main.is_empty() && voxel_game::ranged::has_other_use(main.name());
+        (!busy && off.name() == "shield" && !off.is_empty()).then(|| off.clone())
     }
 
     fn dig_context(&self) -> DigContext {
@@ -589,6 +619,13 @@ impl Session {
 
     fn do_use(&mut self) {
         self.player.use_cooldown = 4;
+        // Arc, arbalète, bouclier, projectiles : l'objet prime sur l'interaction avec une entité visée.
+        let ranged = matches!(self.held().name(), "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl")
+            || (self.held().is_empty() && self.offhand().name() == "shield");
+        if ranged && matches!(self.player.target, Some(Target::Entity(..)) | None) {
+            self.send(C2S::UseItem { hand: Hand::Main });
+            return;
+        }
         match self.player.target {
             Some(Target::Entity(id, _)) => {
                 self.send(C2S::InteractEntity { id, hand: Hand::Main });

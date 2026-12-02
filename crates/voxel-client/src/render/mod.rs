@@ -88,6 +88,10 @@ pub struct RenderView {
     /// Objet tenu en main principale (rendu à la première personne) et animation de coup.
     pub held_item: ItemStack,
     pub swing_progress: f32,
+    /// Ticks (fractionnaires) d'utilisation continue de l'objet tenu (arc, arbalète...) ; < 0 = aucune.
+    pub use_ticks: f32,
+    /// Facteur de champ de vision (arc tendu : 1 - 0.15 × charge²).
+    pub fov_scale: f32,
     /// Balancement de marche (view bobbing) : distance parcourue et amplitude.
     pub walk_dist: f32,
     pub bob_amount: f32,
@@ -115,6 +119,8 @@ impl Default for RenderView {
             breaking: None,
             held_item: ItemStack::EMPTY,
             swing_progress: 0.0,
+            use_ticks: -1.0,
+            fov_scale: 1.0,
             walk_dist: 0.0,
             bob_amount: 0.0,
             third_person: 0,
@@ -510,7 +516,7 @@ impl WorldRenderer {
         let pt = view.partial_tick;
         let angle = env::celestial_angle(world.day_time, pt, dim);
         let (w, h) = gfx.size();
-        let mut fov = s.fov_degrees;
+        let mut fov = s.fov_degrees * view.fov_scale;
         if view.eye_in_water {
             fov = fov * 60.0 / 70.0;
         }
@@ -621,7 +627,7 @@ impl WorldRenderer {
             gfx.queue.write_buffer(&self.hand_globals, 0, bytemuck::bytes_of(&hg));
             let eb = BlockPos::from_vec(view.eye);
             let light = [world.block_light(eb) * 16, world.sky_light(eb) * 16];
-            self.entities.build_hand(&rot, &bob, &view.held_item, view.swing_progress, light, &self.tables);
+            self.entities.build_hand(&rot, &bob, &view.held_item, view.swing_progress, view.use_ticks, light, &self.tables);
         }
         self.entities.upload(gfx);
         self.camera = Some(cam);

@@ -158,6 +158,8 @@ pub struct PlayerState {
     pub hurt_resistant: u32,
     last_damage: f32,
     pub using: Option<Using>,
+    /// Arc / arbalète / bouclier / recharges (`ranged.rs`).
+    pub ranged: crate::ranged::RangedState,
     pub teleport_pending: Option<u32>,
     /// État des portails (temps passé, recharge, transfert demandé).
     pub portal: crate::portal::PortalState,
@@ -295,6 +297,7 @@ impl PlayerState {
             hurt_resistant: 0,
             last_damage: 0.0,
             using: None,
+            ranged: Default::default(),
             teleport_pending: None,
             portal: Default::default(),
             move_credit: 5.0,
@@ -765,6 +768,10 @@ impl PlayerState {
                 self.handle_use_item(level, hand);
                 true
             }
+            "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl" => {
+                self.handle_use_item(level, hand);
+                true
+            }
             "bone_meal" => self.use_bone_meal(level, pos, hand),
             "flint_and_steel" => self.ignite(level, pos, face),
             "ender_eye" => self.use_ender_eye(level, pos, hand),
@@ -836,6 +843,10 @@ impl PlayerState {
             self.send_hand(hand);
         }
         true
+    }
+
+    pub fn send_hand_pub(&mut self, hand: Hand) {
+        self.send_hand(hand);
     }
 
     fn send_hand(&mut self, hand: Hand) {
@@ -948,6 +959,9 @@ impl PlayerState {
             return;
         }
         let stack = self.inv.hand(hand).clone();
+        if crate::ranged::use_item(self, level, hand) {
+            return;
+        }
         if stack.is_empty() {
             return;
         }
@@ -973,8 +987,9 @@ impl PlayerState {
         }
     }
 
-    pub fn handle_release_use(&mut self) {
+    pub fn handle_release_use(&mut self, level: &mut Level) {
         self.using = None;
+        crate::ranged::release(self, level);
     }
 
     fn fill_bucket(&mut self, level: &mut Level, hand: Hand) {
@@ -1536,6 +1551,7 @@ impl PlayerState {
         }
         self.dead = true;
         self.health = 0.0;
+        self.ranged.reset();
         self.clear_effects();
         self.dig = None;
         self.using = None;
@@ -1649,6 +1665,7 @@ impl PlayerState {
         if !self.dead {
             self.tick_digging(level);
             self.tick_using(level);
+            crate::ranged::tick_player(self, level);
             self.tick_effects(level);
             self.tick_window(level);
             self.tick_environment(level);
@@ -1821,6 +1838,15 @@ impl PlayerState {
                     }
                     let pitch = ((level.rng.next_f32() - level.rng.next_f32()) * 0.7 + 1.0) * 2.0;
                     level.play_sound(self.body.pos, "entity.item.pickup", SoundCategory::Players, 0.2, pitch, None);
+                }
+                crate::entity::EntityData::Arrow(a) => {
+                    if crate::ranged::try_pickup_arrow(self, a) {
+                        e.removed = true;
+                        changed = true;
+                        level.entities.collected.push((id, self.id, 1));
+                        let pitch = ((level.rng.next_f32() - level.rng.next_f32()) * 0.7 + 1.0) * 2.0;
+                        level.play_sound(self.body.pos, "entity.item.pickup", SoundCategory::Players, 0.2, pitch, None);
+                    }
                 }
                 crate::entity::EntityData::XpOrb { value, .. } => {
                     let v = *value as u32;

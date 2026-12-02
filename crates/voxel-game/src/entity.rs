@@ -38,6 +38,8 @@ pub enum EntityData {
     },
     Mob(Box<crate::mob::Mob>),
     Arrow(Box<crate::projectile::Arrow>),
+    /// Projectile lancé (boule de neige, œuf, perle d'ender, flotteur), `throwable.rs`.
+    Thrown(Box<crate::throwable::Thrown>),
     /// TNT amorcée (`TNTEntity`), mèche en ticks.
     Tnt {
         fuse: i32,
@@ -71,6 +73,7 @@ impl Entity {
             EntityData::XpOrb { .. } => (0.5, 0.5),
             EntityData::Mob(m) => m.size(),
             EntityData::Arrow(_) => (0.5, 0.5),
+            EntityData::Thrown(_) => (0.25, 0.25),
             EntityData::Tnt { .. } => (0.98, 0.98),
         }
     }
@@ -89,6 +92,7 @@ impl Entity {
             EntityData::XpOrb { value, .. } => (EntityKind::ExperienceOrb { value: *value }, EntityMeta::default()),
             EntityData::Mob(m) => (EntityKind::Typed { type_name: m.kind.type_name().to_string() }, m.meta()),
             EntityData::Arrow(_) => (EntityKind::Typed { type_name: "arrow".to_string() }, EntityMeta::default()),
+            EntityData::Thrown(t) => (EntityKind::Typed { type_name: t.kind.type_name().to_string() }, EntityMeta::default()),
             // Mèche restante dans `variant`.
             EntityData::Tnt { fuse } => {
                 (EntityKind::Typed { type_name: "tnt".to_string() }, EntityMeta { variant: (*fuse).max(0) as u32, ..Default::default() })
@@ -108,7 +112,7 @@ impl Entity {
         match &self.data {
             EntityData::Mob(m) if m.kind.hostile() => 128.0,
             EntityData::Mob(_) => 160.0,
-            EntityData::Arrow(_) => 64.0,
+            EntityData::Arrow(_) | EntityData::Thrown(_) => 64.0,
             EntityData::Item { .. } | EntityData::XpOrb { .. } => 96.0,
             EntityData::FallingBlock { .. } | EntityData::Tnt { .. } => 160.0,
         }
@@ -222,6 +226,7 @@ pub fn tick_entities(level: &mut Level) {
             EntityData::XpOrb { .. } => tick_orb(level, &mut e),
             EntityData::Mob(_) => crate::mob::tick_mob(level, &mut e, &mut map),
             EntityData::Arrow(_) => crate::projectile::tick_arrow(level, &mut e, &mut map),
+            EntityData::Thrown(_) => crate::throwable::tick_thrown(level, &mut e, &mut map),
             EntityData::Tnt { .. } => crate::explosion::tick_tnt(level, &mut e, &mut map),
         }
         if (e.pos - before.0).length_squared() > 1e-8 || e.yaw != before.1 || e.pitch != before.2 || e.head_yaw != before.3 {
@@ -561,7 +566,8 @@ fn save_one(e: &Entity) -> Option<SavedEntity> {
             s.kind = "tnt".into();
             s.age = *fuse;
         }
-        EntityData::FallingBlock { .. } => return None,
+        // Projectiles lancés : éphémères, non sauvegardés.
+        EntityData::FallingBlock { .. } | EntityData::Thrown(_) => return None,
     }
     Some(s)
 }
@@ -628,6 +634,7 @@ pub fn load_chunk_entities(level: &mut Level, data: &[u8]) -> usize {
                     ticks_in_ground: a.ticks_in_ground.min(1200),
                     ticks_in_air: 0,
                     crit: false,
+                    ..Default::default()
                 }))
             }
             name => {

@@ -590,6 +590,16 @@ impl Client {
             breaking: p.breaking(),
             held_item: s.held().clone(),
             swing_progress: p.swing_progress(partial),
+            use_ticks: if p.use_active && s.using_stack().is_some() { p.use_ticks as f32 + partial } else { -1.0 },
+            fov_scale: {
+                // `FOVModifier` : arc tendu, 1 - 0.15 × min(1, t/20)².
+                if p.use_active && s.held().name() == "bow" {
+                    let f = ((p.use_ticks as f32 + partial) / 20.0).min(1.0);
+                    1.0 - f * f * 0.15
+                } else {
+                    1.0
+                }
+            },
             walk_dist: p.prev_horizontal_speed + (p.horizontal_speed - p.prev_horizontal_speed) * partial,
             bob_amount: p.prev_stride + (p.stride - p.prev_stride) * partial,
             third_person: self.third_person,

@@ -17,6 +17,15 @@ pub const FLAG_IGNITED: u32 = 1;
 pub const FLAG_SHEARED: u32 = 2;
 /// Enderman en colère (cri) / zombie bras levés / squelette qui vise.
 pub const FLAG_AGGRESSIVE: u32 = 4;
+/// Piglin qui admire un objet (lingot en main secondaire).
+pub const FLAG_ADMIRING: u32 = 8;
+/// Loup apprivoisé (collier) / assis.
+pub const FLAG_TAMED: u32 = 16;
+pub const FLAG_SITTING: u32 = 32;
+/// Strider hors de la lave (froid, frissonne).
+pub const FLAG_COLD: u32 = 64;
+/// Piglin/hoglin en cours de zombification (tremblement).
+pub const FLAG_CONVERTING: u32 = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MobKind {
@@ -29,6 +38,41 @@ pub enum MobKind {
     Creeper,
     Spider,
     Enderman,
+    // Nether (1.16.5).
+    Piglin,
+    ZombifiedPiglin,
+    Hoglin,
+    Zoglin,
+    Strider,
+    Ghast,
+    Blaze,
+    MagmaCube,
+    WitherSkeleton,
+    // Overworld.
+    Slime,
+    Drowned,
+    Husk,
+    Stray,
+    Witch,
+    Bat,
+    Squid,
+    Wolf,
+    CaveSpider,
+    Silverfish,
+    /// Projectiles « boules de feu » (`FireballEntity` du ghast, `SmallFireballEntity` du blaze) :
+    /// portés par `EntityData::Mob` pour rester dans le périmètre (ni vivants, ni comptés).
+    Fireball,
+    SmallFireball,
+}
+
+/// Catégorie d'apparition (`EntityClassification`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobCategory {
+    Monster,
+    Creature,
+    Ambient,
+    WaterCreature,
+    Misc,
 }
 
 /// Attributs vanilla (`func_234215_eI_`/`registerAttributes`).
@@ -42,7 +86,8 @@ pub struct Attrs {
 }
 
 impl MobKind {
-    pub const ALL: [MobKind; 9] = [
+    /// Mobs vivants (hors projectiles).
+    pub const ALL: [MobKind; 28] = [
         MobKind::Pig,
         MobKind::Cow,
         MobKind::Sheep,
@@ -52,6 +97,25 @@ impl MobKind {
         MobKind::Creeper,
         MobKind::Spider,
         MobKind::Enderman,
+        MobKind::Piglin,
+        MobKind::ZombifiedPiglin,
+        MobKind::Hoglin,
+        MobKind::Zoglin,
+        MobKind::Strider,
+        MobKind::Ghast,
+        MobKind::Blaze,
+        MobKind::MagmaCube,
+        MobKind::WitherSkeleton,
+        MobKind::Slime,
+        MobKind::Drowned,
+        MobKind::Husk,
+        MobKind::Stray,
+        MobKind::Witch,
+        MobKind::Bat,
+        MobKind::Squid,
+        MobKind::Wolf,
+        MobKind::CaveSpider,
+        MobKind::Silverfish,
     ];
     pub fn type_name(self) -> &'static str {
         match self {
@@ -64,80 +128,159 @@ impl MobKind {
             MobKind::Creeper => "creeper",
             MobKind::Spider => "spider",
             MobKind::Enderman => "enderman",
+            MobKind::Piglin => "piglin",
+            MobKind::ZombifiedPiglin => "zombified_piglin",
+            MobKind::Hoglin => "hoglin",
+            MobKind::Zoglin => "zoglin",
+            MobKind::Strider => "strider",
+            MobKind::Ghast => "ghast",
+            MobKind::Blaze => "blaze",
+            MobKind::MagmaCube => "magma_cube",
+            MobKind::WitherSkeleton => "wither_skeleton",
+            MobKind::Slime => "slime",
+            MobKind::Drowned => "drowned",
+            MobKind::Husk => "husk",
+            MobKind::Stray => "stray",
+            MobKind::Witch => "witch",
+            MobKind::Bat => "bat",
+            MobKind::Squid => "squid",
+            MobKind::Wolf => "wolf",
+            MobKind::CaveSpider => "cave_spider",
+            MobKind::Silverfish => "silverfish",
+            MobKind::Fireball => "fireball",
+            MobKind::SmallFireball => "small_fireball",
         }
     }
     pub fn from_name(n: &str) -> Option<MobKind> {
-        Self::ALL.into_iter().find(|k| k.type_name() == n.strip_prefix("minecraft:").unwrap_or(n))
+        let n = n.strip_prefix("minecraft:").unwrap_or(n);
+        Self::ALL.into_iter().chain([MobKind::Fireball, MobKind::SmallFireball]).find(|k| k.type_name() == n)
     }
-    /// Catégorie MONSTER (sinon CREATURE).
+    pub fn category(self) -> MobCategory {
+        use MobKind::*;
+        match self {
+            Pig | Cow | Sheep | Chicken | Wolf | Strider => MobCategory::Creature,
+            Bat => MobCategory::Ambient,
+            Squid => MobCategory::WaterCreature,
+            Fireball | SmallFireball => MobCategory::Misc,
+            _ => MobCategory::Monster,
+        }
+    }
+    /// Catégorie MONSTER.
     pub fn hostile(self) -> bool {
-        matches!(self, MobKind::Zombie | MobKind::Skeleton | MobKind::Creeper | MobKind::Spider | MobKind::Enderman)
+        self.category() == MobCategory::Monster
     }
-    /// `CreatureAttribute.UNDEAD` : respire sous l'eau, brûle au soleil.
+    /// Projectile (boule de feu) porté comme mob.
+    pub fn is_projectile(self) -> bool {
+        self.category() == MobCategory::Misc
+    }
+    /// `CreatureAttribute.UNDEAD` : respire sous l'eau, sensible à Châtiment.
     pub fn undead(self) -> bool {
-        matches!(self, MobKind::Zombie | MobKind::Skeleton)
+        use MobKind::*;
+        matches!(self, Zombie | Skeleton | ZombifiedPiglin | Zoglin | WitherSkeleton | Drowned | Husk | Stray)
+    }
+    /// `CreatureAttribute.ARTHROPOD` (Fléau des arthropodes).
+    pub fn arthropod(self) -> bool {
+        matches!(self, MobKind::Spider | MobKind::CaveSpider | MobKind::Silverfish)
+    }
+    /// Brûle au soleil (`shouldBurnInDay` / `isInDaylight`).
+    pub fn burns_in_sun(self) -> bool {
+        matches!(self, MobKind::Zombie | MobKind::Skeleton | MobKind::Drowned | MobKind::Stray)
+    }
+    /// `EntityType.immuneToFire` 1.16.5.
+    pub fn fire_immune(self) -> bool {
+        use MobKind::*;
+        matches!(self, Ghast | Blaze | MagmaCube | WitherSkeleton | ZombifiedPiglin | Strider | Fireball | SmallFireball)
+    }
+    /// `isWaterSensitive` : l'eau et la pluie blessent.
+    pub fn water_sensitive(self) -> bool {
+        matches!(self, MobKind::Enderman | MobKind::Blaze | MobKind::Strider)
+    }
+    /// Vole (pas de gravité ni de dégâts de chute).
+    pub fn flying(self) -> bool {
+        matches!(self, MobKind::Ghast | MobKind::Bat)
+    }
+    /// Respire dans l'eau seulement (`WaterMobEntity`).
+    pub fn aquatic(self) -> bool {
+        self == MobKind::Squid
+    }
+    /// Slime ou cube de magma (taille variable, sauts).
+    pub fn slime_like(self) -> bool {
+        matches!(self, MobKind::Slime | MobKind::MagmaCube)
     }
     pub fn attrs(self) -> Attrs {
         let a = |max_health, speed, damage, follow_range, armor| Attrs { max_health, speed, damage, follow_range, armor };
+        use MobKind::*;
         match self {
-            MobKind::Pig => a(10.0, 0.25, 0.0, 16.0, 0.0),
-            MobKind::Cow => a(10.0, 0.2, 0.0, 16.0, 0.0),
-            MobKind::Sheep => a(8.0, 0.23, 0.0, 16.0, 0.0),
-            MobKind::Chicken => a(4.0, 0.25, 0.0, 16.0, 0.0),
-            MobKind::Zombie => a(20.0, 0.23, 3.0, 35.0, 2.0),
-            MobKind::Skeleton => a(20.0, 0.25, 2.0, 16.0, 0.0),
-            MobKind::Creeper => a(20.0, 0.25, 2.0, 16.0, 0.0),
-            MobKind::Spider => a(16.0, 0.3, 2.0, 16.0, 0.0),
-            MobKind::Enderman => a(40.0, 0.3, 7.0, 64.0, 0.0),
+            Pig => a(10.0, 0.25, 0.0, 16.0, 0.0),
+            Cow => a(10.0, 0.2, 0.0, 16.0, 0.0),
+            Sheep => a(8.0, 0.23, 0.0, 16.0, 0.0),
+            Chicken => a(4.0, 0.25, 0.0, 16.0, 0.0),
+            Zombie | Husk | Drowned => a(20.0, 0.23, 3.0, 35.0, 2.0),
+            Skeleton | Stray => a(20.0, 0.25, 2.0, 16.0, 0.0),
+            Creeper => a(20.0, 0.25, 2.0, 16.0, 0.0),
+            Spider => a(16.0, 0.3, 2.0, 16.0, 0.0),
+            CaveSpider => a(12.0, 0.3, 2.0, 16.0, 0.0),
+            Enderman => a(40.0, 0.3, 7.0, 64.0, 0.0),
+            Piglin => a(16.0, 0.35, 5.0, 16.0, 0.0),
+            ZombifiedPiglin => a(20.0, 0.23, 5.0, 35.0, 2.0),
+            Hoglin | Zoglin => a(40.0, 0.3, 6.0, 16.0, 0.0),
+            Strider => a(20.0, 0.175, 0.0, 16.0, 0.0),
+            Ghast => a(10.0, 0.7, 0.0, 100.0, 0.0),
+            Blaze => a(20.0, 0.23, 6.0, 48.0, 0.0),
+            // Taille 4 (maximum) ; `Mob::max_health`/`damage`/`armor` appliquent la taille réelle.
+            MagmaCube | Slime => a(16.0, 0.6, 4.0, 16.0, 0.0),
+            WitherSkeleton => a(20.0, 0.25, 4.0, 16.0, 0.0),
+            Witch => a(26.0, 0.25, 0.0, 16.0, 0.0),
+            Bat => a(6.0, 0.1, 0.0, 16.0, 0.0),
+            Squid => a(10.0, 0.7, 0.0, 16.0, 0.0),
+            Wolf => a(8.0, 0.3, 2.0, 16.0, 0.0),
+            Silverfish => a(8.0, 0.25, 1.0, 16.0, 0.0),
+            Fireball | SmallFireball => a(1.0, 0.0, 0.0, 16.0, 0.0),
         }
     }
     fn sound_category(self) -> SoundCategory {
-        if self.hostile() {
-            SoundCategory::Hostile
-        } else {
-            SoundCategory::Neutral
+        match self.category() {
+            MobCategory::Monster => SoundCategory::Hostile,
+            MobCategory::Ambient => SoundCategory::Ambient,
+            _ => SoundCategory::Neutral,
         }
-    }
-    /// `getSoundVolume` (vache 0.4).
-    fn volume(self) -> f32 {
-        if self == MobKind::Cow {
-            0.4
-        } else {
-            1.0
-        }
-    }
-    fn ambient_sound(self, m: &Mob) -> Option<&'static str> {
-        Some(match self {
-            MobKind::Pig => "entity.pig.ambient",
-            MobKind::Cow => "entity.cow.ambient",
-            MobKind::Sheep => "entity.sheep.ambient",
-            MobKind::Chicken => "entity.chicken.ambient",
-            MobKind::Zombie => "entity.zombie.ambient",
-            MobKind::Skeleton => "entity.skeleton.ambient",
-            MobKind::Creeper => return None,
-            MobKind::Spider => "entity.spider.ambient",
-            MobKind::Enderman if m.angry => "entity.enderman.scream",
-            MobKind::Enderman => "entity.enderman.ambient",
-        })
     }
     /// `getTalkInterval` : 120 pour les animaux, 80 sinon.
     fn talk_interval(self) -> i32 {
-        if self.hostile() {
-            80
-        } else {
+        if self.category() == MobCategory::Creature {
             120
+        } else {
+            80
+        }
+    }
+    /// Préfixe des évènements sonores 1.16 (`entity.<x>.*`).
+    fn sound_base(self) -> &'static str {
+        match self {
+            MobKind::CaveSpider => "spider",
+            k => k.type_name(),
         }
     }
     fn step_sound(self) -> Option<&'static str> {
+        use MobKind::*;
         Some(match self {
-            MobKind::Pig => "entity.pig.step",
-            MobKind::Cow => "entity.cow.step",
-            MobKind::Sheep => "entity.sheep.step",
-            MobKind::Chicken => "entity.chicken.step",
-            MobKind::Zombie => "entity.zombie.step",
-            MobKind::Skeleton => "entity.skeleton.step",
-            MobKind::Spider => "entity.spider.step",
-            MobKind::Creeper | MobKind::Enderman => return None,
+            Pig => "entity.pig.step",
+            Cow => "entity.cow.step",
+            Sheep => "entity.sheep.step",
+            Chicken => "entity.chicken.step",
+            Zombie => "entity.zombie.step",
+            Skeleton => "entity.skeleton.step",
+            Spider | CaveSpider => "entity.spider.step",
+            Piglin => "entity.piglin.step",
+            Hoglin => "entity.hoglin.step",
+            Zoglin => "entity.zoglin.step",
+            Strider => "entity.strider.step",
+            WitherSkeleton => "entity.wither_skeleton.step",
+            Husk => "entity.husk.step",
+            Stray => "entity.stray.step",
+            Drowned => "entity.drowned.step",
+            Silverfish => "entity.silverfish.step",
+            Wolf => "entity.wolf.step",
+            _ => return None,
         })
     }
 }
@@ -217,6 +360,35 @@ pub struct Mob {
     pub aggressive: bool,
     pub brain: Brain,
     sent_meta: Option<EntityMeta>,
+    sent_equipment: Vec<(u8, ItemStack)>,
+    /// Objet tenu en main principale (épée en or, arbalète, épée en pierre, arc).
+    pub main_hand: ItemStack,
+    /// Main secondaire (lingot admiré par un piglin).
+    pub off_hand: ItemStack,
+    /// Loup apprivoisé : propriétaire (joueur) ; assis.
+    pub owner: Option<EntityId>,
+    pub sitting: bool,
+    /// Cible de type mob (loup qui défend son maître).
+    pub mob_target: Option<EntityId>,
+    /// Minuteur d'action (admiration du piglin, charge du ghast, attaque du blaze, saut du slime...).
+    pub timer: i32,
+    /// Ticks passés hors du Nether (zombification piglin/hoglin, conversion à 300).
+    pub conversion: i32,
+    /// Blaze : étape de la salve (`attackStep`).
+    pub attack_step: i32,
+    /// Colère restante (piglin zombifié) en ticks, et joueur visé (`IAngerable`).
+    pub anger: i32,
+    pub anger_target: Option<EntityId>,
+    /// Destination de vol (ghast, chauve-souris) ou de nage (calmar : direction).
+    pub fly_target: Option<DVec3>,
+    /// Strider hors de la lave (frissonne, ralenti).
+    pub cold: bool,
+    /// Boule de feu : accélération (`accelerationX/Y/Z`), tireur, tirée par un joueur.
+    pub accel: DVec3,
+    pub shooter: Option<EntityId>,
+    pub shooter_player: bool,
+    /// Taille effective initialisée (slime : `color` = taille, conservée à la sauvegarde).
+    sized: bool,
 }
 
 impl Mob {
@@ -263,6 +435,89 @@ impl Mob {
             aggressive: false,
             brain: Brain::default(),
             sent_meta: None,
+            sent_equipment: Vec::new(),
+            main_hand: ItemStack::EMPTY,
+            off_hand: ItemStack::EMPTY,
+            owner: None,
+            sitting: false,
+            mob_target: None,
+            timer: 0,
+            conversion: 0,
+            attack_step: 0,
+            anger: 0,
+            anger_target: None,
+            fly_target: None,
+            cold: false,
+            accel: DVec3::ZERO,
+            shooter: None,
+            shooter_player: false,
+            sized: false,
+        }
+    }
+    /// Taille d'un slime/cube de magma (1, 2 ou 4), stockée dans `color` (persistée).
+    pub fn slime_size(&self) -> u8 {
+        if self.kind.slime_like() {
+            self.color.clamp(1, 4)
+        } else {
+            1
+        }
+    }
+    /// `SlimeEntity.setSlimeSize` : santé = taille², vitesse 0.2 + 0.1 × taille.
+    pub fn set_slime_size(&mut self, size: u8) {
+        let s = size.clamp(1, 4);
+        self.color = s;
+        self.max_health = (s as f32) * (s as f32);
+        self.health = self.max_health;
+        self.sized = true;
+    }
+    /// Dégâts d'attaque (attribut + arme tenue, `ATTACK_DAMAGE` + modificateur de l'objet).
+    pub fn attack_damage(&self) -> f32 {
+        let base = match self.kind {
+            // Slime : taille ; cube de magma : taille + 2 (`func_225512_er_`).
+            MobKind::Slime => self.slime_size() as f32,
+            MobKind::MagmaCube => self.slime_size() as f32 + 2.0,
+            MobKind::Wolf if self.owner.is_some() => 4.0,
+            k => k.attrs().damage,
+        };
+        let weapon = match self.main_hand.name() {
+            "golden_sword" | "wooden_sword" => 3.0,
+            "stone_sword" => 4.0,
+            "iron_sword" => 5.0,
+            _ => 0.0,
+        };
+        base + weapon
+    }
+    /// Armure (cube de magma : taille × 3).
+    pub fn armor(&self) -> f32 {
+        match self.kind {
+            MobKind::MagmaCube => self.slime_size() as f32 * 3.0,
+            k => k.attrs().armor,
+        }
+    }
+    /// Nom d'évènement sonore 1.16 (`ambient`, `hurt`, `death`) ; None = silencieux.
+    pub fn sound(&self, ev: &str) -> Option<String> {
+        use MobKind::*;
+        let base = self.kind.sound_base();
+        let small = self.kind.slime_like() && self.slime_size() == 1;
+        Some(match (self.kind, ev) {
+            (Fireball | SmallFireball, _) | (Creeper | Slime | MagmaCube, "ambient") => return None,
+            (Slime | MagmaCube, _) if small => format!("entity.{base}.{ev}_small"),
+            (Enderman, "ambient") if self.angry => "entity.enderman.scream".into(),
+            (Piglin, "ambient") if !self.off_hand.is_empty() => "entity.piglin.admiring_item".into(),
+            (Piglin | ZombifiedPiglin, "ambient") if self.target.is_some() => format!("entity.{base}.angry"),
+            (Wolf, "ambient") if self.target.is_some() || self.mob_target.is_some() => "entity.wolf.growl".into(),
+            (Ghast, "ambient") if self.timer > 10 => "entity.ghast.warn".into(),
+            _ => format!("entity.{base}.{ev}"),
+        })
+    }
+    /// `getSoundVolume`.
+    fn volume(&self) -> f32 {
+        match self.kind {
+            MobKind::Cow | MobKind::Squid => 0.4,
+            MobKind::Ghast => 5.0,
+            MobKind::Bat => 0.1,
+            MobKind::Slime | MobKind::MagmaCube => 0.4 * self.slime_size() as f32,
+            _ => 1.0,
         }
     }
     pub fn is_baby(&self) -> bool {
@@ -274,6 +529,11 @@ impl Mob {
     pub fn size(&self) -> (f64, f64) {
         let r = voxel_core::registry();
         let (w, h) = r.entity_by_name(self.kind.type_name()).map(|e| (e.width as f64, e.height as f64)).unwrap_or((0.6, 1.8));
+        if self.kind.slime_like() {
+            // `getSize(pose).scale(0.255 × taille)` (type 2.04 × 2.04).
+            let k = 0.255 * self.slime_size() as f64;
+            return (w * k, h * k);
+        }
         if self.is_baby() {
             (w * 0.5, h * 0.5)
         } else {
@@ -287,22 +547,33 @@ impl Mob {
     /// Hauteur des yeux (`getStandingEyeHeight` ≈ 0.85 × hauteur ; valeurs vanilla spécifiques).
     pub fn eye_height(&self) -> f64 {
         let (_, h) = self.size();
+        use MobKind::*;
         match self.kind {
-            MobKind::Enderman => 2.55,
-            MobKind::Spider => 0.65,
-            MobKind::Zombie | MobKind::Skeleton if self.is_baby() => 0.93,
-            MobKind::Zombie => 1.74,
-            MobKind::Skeleton => 1.74,
+            Enderman => 2.55,
+            Spider => 0.65,
+            CaveSpider => 0.45,
+            Zombie | Skeleton | Husk | Drowned | Stray | ZombifiedPiglin | Piglin if self.is_baby() => 0.93,
+            Zombie | Skeleton | Husk | Drowned | Stray | ZombifiedPiglin => 1.74,
+            Piglin => 1.79,
+            WitherSkeleton => 2.1,
+            Ghast => 2.6,
+            Blaze => 1.53,
+            Silverfish => 0.13,
+            Wolf => 0.68,
+            Bat => 0.45,
+            Squid => 0.4,
+            Slime | MagmaCube => 0.625 * h,
             _ => h * 0.85,
         }
     }
-    /// Vitesse de base (bébé zombie : +50 %).
+    /// Vitesse de base (bébé zombie : +50 % ; slime : 0.2 + 0.1 × taille ; strider froid : × 0.66).
     pub fn speed(&self) -> f64 {
         let s = self.kind.attrs().speed;
-        if self.kind == MobKind::Zombie && self.is_baby() {
-            s * 1.5
-        } else {
-            s
+        match self.kind {
+            MobKind::Zombie | MobKind::Husk | MobKind::Drowned if self.is_baby() => s * 1.5,
+            MobKind::Slime | MobKind::MagmaCube => 0.2 + 0.1 * self.slime_size() as f64,
+            MobKind::Strider if self.cold => s * 0.66,
+            _ => s,
         }
     }
     pub fn meta(&self) -> EntityMeta {
@@ -313,37 +584,63 @@ impl Mob {
         if self.sheared {
             flags |= FLAG_SHEARED;
         }
-        if self.aggressive || self.angry {
+        if self.aggressive || self.angry || (self.kind == MobKind::Ghast && self.timer > 10) || self.anger > 0 {
             flags |= FLAG_AGGRESSIVE;
+        }
+        if !self.off_hand.is_empty() && self.kind == MobKind::Piglin {
+            flags |= FLAG_ADMIRING;
+        }
+        if self.owner.is_some() {
+            flags |= FLAG_TAMED;
+        }
+        if self.sitting {
+            flags |= FLAG_SITTING;
+        }
+        if self.cold {
+            flags |= FLAG_COLD;
+        }
+        if self.conversion > 0 && matches!(self.kind, MobKind::Piglin | MobKind::Hoglin) {
+            flags |= FLAG_CONVERTING;
         }
         let variant = match self.kind {
             MobKind::Sheep => self.color as u32,
+            MobKind::Slime | MobKind::MagmaCube => self.slime_size() as u32,
             MobKind::Enderman => self.carried.unwrap_or(0) as u32,
             _ => 0,
         };
         EntityMeta {
-            on_fire: self.fire_ticks > 0,
+            // Blaze chargé : rendu « en feu » (`setOnFire` du blaze qui attaque).
+            on_fire: self.fire_ticks > 0 || (self.kind == MobKind::Blaze && self.attack_step > 0),
             baby: self.is_baby(),
             health: self.health.max(0.0),
             max_health: self.max_health,
             variant,
             custom_name: self.custom_name.clone(),
-            pose: if self.death_time > 0 { 3 } else { 0 },
+            pose: if self.death_time > 0 {
+                3
+            } else {
+                0
+            },
             flags,
             ..Default::default()
         }
     }
-    /// Équipement visible (squelette : arc).
+    /// Équipement visible (0 main, 1 main secondaire).
     pub fn equipment(&self) -> Vec<(u8, ItemStack)> {
-        if self.kind == MobKind::Skeleton {
-            vec![(0, ItemStack::of("bow", 1))]
-        } else {
-            Vec::new()
+        let mut v = Vec::new();
+        if !self.main_hand.is_empty() {
+            v.push((0, self.main_hand.clone()));
         }
+        if !self.off_hand.is_empty() {
+            v.push((1, self.off_hand.clone()));
+        }
+        v
     }
     pub fn can_despawn(&self) -> bool {
-        // `AnimalEntity.canDespawn` = false ; nommé = persistant.
-        self.kind.hostile() && !self.persistent && self.custom_name.is_none()
+        // `AnimalEntity` : pas de disparition ; nommé = persistant ; boules de feu : durée de vie propre.
+        matches!(self.kind.category(), MobCategory::Monster | MobCategory::Ambient | MobCategory::WaterCreature)
+            && !self.persistent
+            && self.custom_name.is_none()
     }
 }
 
@@ -362,6 +659,8 @@ pub struct PlayerInfo {
     pub main_hand: ItemId,
     pub off_hand: ItemId,
     pub head: ItemId,
+    /// Porte au moins une pièce d'armure en or (`PiglinTasks.func_234460_a_`).
+    pub gold_armor: bool,
 }
 
 impl PlayerInfo {
@@ -377,6 +676,7 @@ impl PlayerInfo {
             main_hand: p.inv.held().item,
             off_hand: p.inv.offhand.item,
             head: p.inv.armor.get(3).map(|s| s.item).unwrap_or(0),
+            gold_armor: p.inv.armor.iter().any(|s| s.name().starts_with("golden_")),
         }
     }
     /// `EntityPredicates.CAN_AI_TARGET` : ni créatif ni spectateur, vivant.
@@ -405,12 +705,34 @@ pub enum PlayerEffect {
         target: EntityId,
         msg: S2C,
     },
+    /// Perle d'ender : téléporte le joueur et lui inflige des dégâts de chute.
+    Teleport {
+        target: EntityId,
+        pos: DVec3,
+        fall_damage: f32,
+    },
+    /// Effet de statut (wither du squelette wither, poison de l'araignée venimeuse, faim du husk...).
+    Effect {
+        target: EntityId,
+        name: &'static str,
+        duration: i32,
+        amp: u8,
+    },
+    /// Vitesse ajoutée (projection du hoglin).
+    Push {
+        target: EntityId,
+        vel: DVec3,
+    },
 }
 
 impl PlayerEffect {
     fn target(&self) -> EntityId {
         match self {
-            PlayerEffect::Hurt { target, .. } | PlayerEffect::Message { target, .. } => *target,
+            PlayerEffect::Hurt { target, .. }
+            | PlayerEffect::Message { target, .. }
+            | PlayerEffect::Teleport { target, .. }
+            | PlayerEffect::Effect { target, .. }
+            | PlayerEffect::Push { target, .. } => *target,
         }
     }
 }
@@ -426,6 +748,24 @@ pub fn apply_player_effects(level: &mut Level, p: &mut PlayerState) {
     for eff in mine {
         match eff {
             PlayerEffect::Message { msg, .. } => p.out.push(msg),
+            PlayerEffect::Push { vel, .. } => {
+                if !p.dead && p.mode.takes_damage() {
+                    p.body.vel += vel;
+                    p.out.push(S2C::EntityVelocity { id: p.id, vel: p.body.vel });
+                }
+            }
+            PlayerEffect::Effect { name, duration, amp, .. } => {
+                if !p.dead && p.mode.takes_damage() {
+                    p.add_effect(name, duration, amp);
+                }
+            }
+            PlayerEffect::Teleport { pos, fall_damage, .. } => {
+                if !p.dead {
+                    p.teleport(pos);
+                    p.body.fall_distance = 0.0;
+                    p.damage(level, fall_damage, DamageCause::Fall);
+                }
+            }
             PlayerEffect::Hurt { amount, cause, from, scaled, fire_ticks, .. } => {
                 let mut amount = amount;
                 if scaled {
@@ -438,6 +778,9 @@ pub fn apply_player_effects(level: &mut Level, p: &mut PlayerState) {
                     };
                 }
                 if amount <= 0.0 {
+                    continue;
+                }
+                if crate::ranged::shield_intercept(level, p, amount, cause, from) {
                     continue;
                 }
                 let hurt_before = p.hurt_resistant;
@@ -492,17 +835,39 @@ pub fn new_mob(level: &mut Level, kind: MobKind, group_index: u32) -> Mob {
                 0
             };
         }
-        MobKind::Zombie => {
+        MobKind::Zombie | MobKind::Husk | MobKind::Drowned => {
             // `func_241399_a_` : 5 % de bébés ; portes : `getClampedAdditionalDifficulty * 0.1` (approximé par 0.1 en difficile).
             if rng.next_f32() < 0.05 {
                 m.age = -1;
             }
             m.can_break_doors = level.difficulty == Difficulty::Hard && rng.next_f32() < 0.1;
         }
+        // `PiglinEntity.func_241404_a_` : arbalète ou épée en or (50/50).
+        MobKind::Piglin => m.main_hand = ItemStack::of(if rng.next_f32() < 0.5 { "crossbow" } else { "golden_sword" }, 1),
+        MobKind::ZombifiedPiglin => m.main_hand = ItemStack::of("golden_sword", 1),
+        MobKind::WitherSkeleton => m.main_hand = ItemStack::of("stone_sword", 1),
+        MobKind::Skeleton | MobKind::Stray => m.main_hand = ItemStack::of("bow", 1),
+        MobKind::Slime | MobKind::MagmaCube => {
+            // `SlimeEntity.onInitialSpawn` : 2^i, i < 3 (+1 avec la difficulté régionale, approchée à 0.5 × difficulté).
+            let mut i = rng.next_int(3);
+            let regional = match level.difficulty {
+                Difficulty::Peaceful => 0.0,
+                Difficulty::Easy => 0.0,
+                Difficulty::Normal => 0.17,
+                Difficulty::Hard => 0.5,
+            };
+            if i < 2 && rng.next_f32() < 0.5 * regional {
+                i += 1;
+            }
+            m.set_slime_size(1 << i);
+        }
         _ => {}
     }
     // `AgeableEntity.onInitialSpawn` : 5 % de petits dans un groupe (sauf le premier).
-    if !kind.hostile() && group_index > 0 && rng.next_f32() <= 0.05 {
+    if matches!(kind, MobKind::Pig | MobKind::Cow | MobKind::Sheep | MobKind::Chicken | MobKind::Wolf)
+        && group_index > 0
+        && rng.next_f32() <= 0.05
+    {
         m.age = -24000;
     }
     m
@@ -529,6 +894,8 @@ pub enum Src {
     Player { id: EntityId, pos: DVec3, looting: u8 },
     Mob { id: EntityId, pos: DVec3 },
     Arrow { shooter: Option<EntityId>, from: Option<DVec3>, by_player: bool },
+    /// Boule de feu (`DamageSource.func_233547_a_`) : tireur, position, tirée par un joueur.
+    Fireball { shooter: Option<EntityId>, from: Option<DVec3>, by_player: bool },
     Explosion { from: Option<DVec3> },
     Fall,
     InFire,
@@ -544,24 +911,27 @@ impl Src {
     fn bypasses_armor(self) -> bool {
         matches!(self, Src::Fall | Src::Drown | Src::Void | Src::OnFire)
     }
+    fn is_fire(self) -> bool {
+        matches!(self, Src::InFire | Src::OnFire | Src::Lava | Src::Fireball { .. })
+    }
     fn attacker_pos(self) -> Option<DVec3> {
         match self {
             Src::Player { pos, .. } | Src::Mob { pos, .. } => Some(pos),
-            Src::Arrow { from, .. } | Src::Explosion { from } => from,
+            Src::Arrow { from, .. } | Src::Fireball { from, .. } | Src::Explosion { from } => from,
             _ => None,
         }
     }
     fn attacker(self) -> Option<EntityId> {
         match self {
             Src::Player { id, .. } | Src::Mob { id, .. } => Some(id),
-            Src::Arrow { shooter, .. } => shooter,
+            Src::Arrow { shooter, .. } | Src::Fireball { shooter, .. } => shooter,
             _ => None,
         }
     }
     fn player(self) -> Option<EntityId> {
         match self {
             Src::Player { id, .. } => Some(id),
-            Src::Arrow { shooter: Some(id), by_player: true, .. } => Some(id),
+            Src::Arrow { shooter: Some(id), by_player: true, .. } | Src::Fireball { shooter: Some(id), by_player: true, .. } => Some(id),
             _ => None,
         }
     }
@@ -585,7 +955,14 @@ fn sound_pitch(level: &mut Level, m: &Mob) -> f32 {
 
 fn play(level: &mut Level, e: &Entity, m: &Mob, name: &str) {
     let p = sound_pitch(level, m);
-    level.play_sound(e.pos, name, m.kind.sound_category(), m.kind.volume(), p, None);
+    level.play_sound(e.pos, name, m.kind.sound_category(), m.volume(), p, None);
+}
+
+/// Joue l'évènement sonore `ev` du mob (`ambient`, `hurt`, `death`) s'il en a un.
+pub fn play_ev(level: &mut Level, e: &Entity, m: &Mob, ev: &str) {
+    if let Some(s) = m.sound(ev) {
+        play(level, e, m, &s);
+    }
 }
 
 /// Dégâts infligés à une entité mob de la carte (hors tick). Renvoie vrai si appliqués.
@@ -601,6 +978,14 @@ pub fn hurt(level: &mut Level, e: &mut Entity, m: &mut Mob, amount: f32, src: Sr
     if m.is_dead() || amount <= 0.0 || e.removed {
         return false;
     }
+    if m.kind.is_projectile() {
+        return crate::ai::nether::deflect_fireball(level, e, m, src);
+    }
+    if m.kind.fire_immune() && src.is_fire() && !matches!(src, Src::Fireball { .. }) {
+        return false;
+    }
+    // Ghast : sa propre boule de feu renvoyée par un joueur le tue (`GhastEntity.attackEntityFrom` : 1000).
+    let amount = if m.kind == MobKind::Ghast && matches!(src, Src::Fireball { by_player: true, .. }) { 1000.0 } else { amount };
     // Enderman : esquive les projectiles par téléportation (`EndermanEntity.attackEntityFrom`).
     if m.kind == MobKind::Enderman && matches!(src, Src::Arrow { .. }) {
         for _ in 0..64 {
@@ -628,7 +1013,7 @@ pub fn hurt(level: &mut Level, e: &mut Entity, m: &mut Mob, amount: f32, src: Sr
         full = true;
     }
     if !src.bypasses_armor() {
-        amount = after_armor(amount, m.kind.attrs().armor, 0.0);
+        amount = after_armor(amount, m.armor(), 0.0);
     }
     m.health = (m.health - amount).max(0.0);
     if let Some(pid) = src.player() {
@@ -655,18 +1040,10 @@ pub fn hurt(level: &mut Level, e: &mut Entity, m: &mut Mob, amount: f32, src: Sr
     if m.health <= 0.0 {
         die(level, e, m);
     } else if full {
-        let s = match m.kind {
-            MobKind::Pig => "entity.pig.hurt",
-            MobKind::Cow => "entity.cow.hurt",
-            MobKind::Sheep => "entity.sheep.hurt",
-            MobKind::Chicken => "entity.chicken.hurt",
-            MobKind::Zombie => "entity.zombie.hurt",
-            MobKind::Skeleton => "entity.skeleton.hurt",
-            MobKind::Creeper => "entity.creeper.hurt",
-            MobKind::Spider => "entity.spider.hurt",
-            MobKind::Enderman => "entity.enderman.hurt",
-        };
-        play(level, e, m, s);
+        play_ev(level, e, m, "hurt");
+    }
+    if m.health > 0.0 {
+        crate::ai::extra::on_hurt(level, e, m, src);
     }
     // Enderman : téléportation après des dégâts sans attaquant vivant (eau) 9 fois sur 10.
     if m.kind == MobKind::Enderman && m.health > 0.0 && src.attacker().is_none() && level.rng.next_int(10) != 0 {
@@ -682,18 +1059,7 @@ fn die(level: &mut Level, e: &mut Entity, m: &mut Mob) {
     m.target = None;
     m.brain.nav.stop();
     level.broadcast(e.chunk(), None, S2C::EntityEvent { id: e.id, event: EntityEvent::Death });
-    let s = match m.kind {
-        MobKind::Pig => "entity.pig.death",
-        MobKind::Cow => "entity.cow.death",
-        MobKind::Sheep => "entity.sheep.death",
-        MobKind::Chicken => "entity.chicken.death",
-        MobKind::Zombie => "entity.zombie.death",
-        MobKind::Skeleton => "entity.skeleton.death",
-        MobKind::Creeper => "entity.creeper.death",
-        MobKind::Spider => "entity.spider.death",
-        MobKind::Enderman => "entity.enderman.death",
-    };
-    play(level, e, m, s);
+    play_ev(level, e, m, "death");
     if !level.rules.do_entity_drops {
         return;
     }
@@ -711,6 +1077,17 @@ fn die(level: &mut Level, e: &mut Entity, m: &mut Mob) {
             drop_item(level, e.pos, ItemStack::new(item, 1));
         }
     }
+    // `dropSpecialItems` : équipement (8.5 % + 1 %/Butin) si tué par un joueur ; objet admiré : toujours.
+    if m.recently_hit > 0 && !m.main_hand.is_empty() && level.rng.next_f32() < 0.085 + m.looting as f32 * 0.01 {
+        let mut it = m.main_hand.clone();
+        if it.is_damageable() {
+            let max = it.max_damage().max(2) as i32;
+            it.damage = (max - 1 - level.rng.next_int(max - 1).max(0)).max(0) as u16;
+        }
+        drop_item(level, e.pos, it);
+    }
+    let off = std::mem::take(&mut m.off_hand);
+    drop_item(level, e.pos, off);
 }
 
 /// `Entity.entityDropItem(stack, 0)`.
@@ -779,6 +1156,73 @@ pub fn mob_loot(level: &mut Level, m: &Mob, killed_by_player: bool) -> Vec<ItemS
             }
         }
         MobKind::Enderman => roll(&mut out, "ender_pearl", 0, 1, rng),
+        MobKind::CaveSpider => {
+            roll(&mut out, "string", 0, 2, rng);
+            if killed_by_player {
+                roll(&mut out, "spider_eye", -1, 1, rng);
+            }
+        }
+        MobKind::Husk | MobKind::Drowned => {
+            roll(&mut out, "rotten_flesh", 0, 2, rng);
+            if m.kind == MobKind::Drowned {
+                // drowned.json : lingot d'or `RandomChanceWithLooting(0.11, 0.02)` si tué par un joueur.
+                if killed_by_player && rng.next_f32() < 0.11 + looting as f32 * 0.02 {
+                    out.push(ItemStack::of("gold_ingot", 1));
+                }
+            } else if killed_by_player && rng.next_f32() < 0.025 + looting as f32 * 0.01 {
+                let n = match rng.next_int(3) {
+                    0 => "iron_ingot",
+                    1 => "carrot",
+                    _ => cooked("potato", "baked_potato"),
+                };
+                out.push(ItemStack::of(n, 1));
+            }
+        }
+        // stray.json : la flèche de lenteur (tipped_arrow) est absente (pas de flèches à effet).
+        MobKind::Stray => {
+            roll(&mut out, "arrow", 0, 2, rng);
+            roll(&mut out, "bone", 0, 2, rng);
+        }
+        MobKind::WitherSkeleton => {
+            // Le crâne (2.5 %) est absent : aucun bloc de tête rendu dans le jeu.
+            roll(&mut out, "coal", -1, 1, rng);
+            roll(&mut out, "bone", 0, 2, rng);
+        }
+        MobKind::ZombifiedPiglin => {
+            roll(&mut out, "rotten_flesh", 0, 1, rng);
+            roll(&mut out, "gold_nugget", 0, 1, rng);
+            if killed_by_player && rng.next_f32() < 0.025 + looting as f32 * 0.01 {
+                out.push(ItemStack::of("gold_ingot", 1));
+            }
+        }
+        MobKind::Hoglin => {
+            roll(&mut out, cooked("porkchop", "cooked_porkchop"), 2, 4, rng);
+            roll(&mut out, "leather", 0, 1, rng);
+        }
+        MobKind::Zoglin => roll(&mut out, "rotten_flesh", 1, 3, rng),
+        MobKind::Strider => roll(&mut out, "string", 2, 5, rng),
+        MobKind::Ghast => {
+            roll(&mut out, "ghast_tear", 0, 1, rng);
+            roll(&mut out, "gunpowder", 0, 2, rng);
+        }
+        MobKind::Blaze => {
+            if killed_by_player {
+                roll(&mut out, "blaze_rod", 0, 1, rng);
+            }
+        }
+        // `getLootTable` : seul le slime de taille 1 et le cube de magma de taille > 1 lâchent du butin.
+        MobKind::Slime if m.slime_size() == 1 => roll(&mut out, "slime_ball", 0, 2, rng),
+        MobKind::MagmaCube if m.slime_size() > 1 => roll(&mut out, "magma_cream", -2, 1, rng),
+        MobKind::Squid => roll(&mut out, "ink_sac", 1, 3, rng),
+        MobKind::Witch => {
+            // witch.json : 1-3 tirages parmi 7 entrées (bâton ×2 de poids), 0-2 chacun.
+            const W: [&str; 7] = ["glowstone_dust", "sugar", "redstone", "spider_eye", "glass_bottle", "gunpowder", "stick"];
+            for _ in 0..1 + rng.next_int(3) {
+                let i = rng.next_int(8) as usize;
+                roll(&mut out, W[i.min(6)], 0, 2, rng);
+            }
+        }
+        _ => {}
     }
     out.retain(|s| !s.is_empty());
     out
@@ -786,16 +1230,15 @@ pub fn mob_loot(level: &mut Level, m: &Mob, killed_by_player: bool) -> Vec<ItemS
 
 /// XP à la mort (`getExperiencePoints`) : 5 pour les monstres (12 bébé zombie), 1-3 animaux.
 pub fn xp_value(level: &mut Level, m: &Mob) -> u32 {
-    if m.kind.hostile() {
-        if m.kind == MobKind::Zombie && m.is_baby() {
-            12
-        } else {
-            5
-        }
-    } else if m.is_baby() {
-        0
-    } else {
-        1 + level.rng.next_int(3) as u32
+    use MobKind::*;
+    match m.kind {
+        Zombie | Husk | Drowned | ZombifiedPiglin | Piglin if m.is_baby() => 12,
+        Blaze => 10,
+        Slime | MagmaCube => m.slime_size() as u32,
+        Bat | Fireball | SmallFireball => 0,
+        _ if m.kind.hostile() => 5,
+        _ if m.is_baby() => 0,
+        _ => 1 + level.rng.next_int(3) as u32,
     }
 }
 
@@ -832,6 +1275,8 @@ pub fn interact(level: &mut Level, p: &mut PlayerState, id: EntityId) -> bool {
                     p.send_inventory();
                 }
                 done = true;
+            } else if !m.is_dead() {
+                done = crate::ai::extra::interact(level, p, id, e.pos, m);
             }
         }
     }
@@ -902,11 +1347,13 @@ pub fn can_see_sky(level: &Level, pos: BlockPos) -> bool {
     level.dimension.has_skylight() && y >= 0 && c.sky_light(x, y, z) >= 15
 }
 
-/// `World.getBrightness` (table d'éclairage de l'Overworld, ambiance 0).
+/// `World.getBrightness` (`DimensionType.func_236021_a_` : lumière ambiante 0.1 dans le Nether, 0 sinon).
 pub fn brightness(level: &Level, pos: BlockPos) -> f32 {
     let dark = crate::blocks::sky_darken(level.day_time, level.raining);
     let l = level.light_at(pos, dark) as f32 / 15.0;
-    l / (3.0 * (1.0 - l) + 1.0)
+    let f = l / (3.0 * (1.0 - l) + 1.0);
+    let ambient = if level.dimension == voxel_core::Dimension::Nether { 0.1 } else { 0.0 };
+    ambient + f * (1.0 - ambient)
 }
 
 /// `World.isDaytime` : assombrissement < 4.
@@ -914,8 +1361,10 @@ pub fn is_daytime(level: &Level) -> bool {
     level.dimension.has_skylight() && crate::blocks::sky_darken(level.day_time, level.raining) < 4
 }
 
-fn set_fire(m: &mut Mob, seconds: i32) {
-    m.fire_ticks = m.fire_ticks.max(seconds * 20);
+pub fn set_fire(m: &mut Mob, seconds: i32) {
+    if !m.kind.fire_immune() {
+        m.fire_ticks = m.fire_ticks.max(seconds * 20);
+    }
 }
 
 /// Tick d'un mob (entité sortie de la carte ; `others` = autres entités).
@@ -926,6 +1375,16 @@ pub fn tick_mob(level: &mut Level, e: &mut Entity, others: &mut FxHashMap<Entity
 }
 
 fn tick_inner(level: &mut Level, e: &mut Entity, m: &mut Mob, others: &mut FxHashMap<EntityId, Entity>) {
+    if m.kind.is_projectile() {
+        crate::ai::nether::tick_fireball(level, e, m, others);
+        return;
+    }
+    if m.kind.slime_like() && !m.sized {
+        // Rechargé depuis la sauvegarde : santé maximale selon la taille (`color`).
+        let h = m.health;
+        m.set_slime_size(m.slime_size());
+        m.health = h.min(m.max_health);
+    }
     m.hurt_time = m.hurt_time.saturating_sub(1);
     m.hurt_resistant = m.hurt_resistant.saturating_sub(1);
     if m.death_time > 0 {
@@ -937,6 +1396,9 @@ fn tick_inner(level: &mut Level, e: &mut Entity, m: &mut Mob, others: &mut FxHas
         travel(level, e, m);
         if m.death_time >= 20 {
             e.removed = true;
+            if m.kind.slime_like() {
+                crate::ai::nether::split_slime(level, e, m);
+            }
             if m.recently_hit > 0 && level.rules.do_entity_drops {
                 let xp = xp_value(level, m);
                 if xp > 0 {
@@ -988,7 +1450,7 @@ fn tick_inner(level: &mut Level, e: &mut Entity, m: &mut Mob, others: &mut FxHas
             }
         }
         // `isInDaylight` → `setFire(8)`.
-        MobKind::Zombie | MobKind::Skeleton if is_daytime(level) => {
+        k if k.burns_in_sun() && is_daytime(level) => {
             let bp = BlockPos::new(e.pos.x.floor() as i32, (e.pos.y + m.eye_height()).floor() as i32, e.pos.z.floor() as i32);
             let f = brightness(level, bp);
             if f > 0.5 && level.rng.next_f32() * 30.0 < (f - 0.4) * 2.0 && can_see_sky(level, bp) {
@@ -1009,6 +1471,11 @@ fn tick_inner(level: &mut Level, e: &mut Entity, m: &mut Mob, others: &mut FxHas
     m.idle_time += 1;
     crate::ai::tick_brain(level, e, m, others);
     if e.removed {
+        return;
+    }
+    crate::ai::nether::tick_kind(level, e, m, others);
+    if e.removed || m.is_dead() {
+        sync_meta(level, e, m);
         return;
     }
     if m.kind == MobKind::Creeper {
@@ -1041,9 +1508,7 @@ fn tick_inner(level: &mut Level, e: &mut Entity, m: &mut Mob, others: &mut FxHas
     // Son d'ambiance (`MobEntity.baseTick`).
     if level.rng.next_int(1000) < m.ambient_timer {
         m.ambient_timer = -m.kind.talk_interval();
-        if let Some(s) = m.kind.ambient_sound(m) {
-            play(level, e, m, s);
-        }
+        play_ev(level, e, m, "ambient");
     } else {
         m.ambient_timer += 1;
     }
@@ -1057,6 +1522,20 @@ fn jump_factor(level: &Level, e: &Entity) -> f64 {
 }
 
 fn sync_meta(level: &mut Level, e: &Entity, m: &mut Mob) {
+    let eq = m.equipment();
+    if eq != m.sent_equipment {
+        // Équipement modifié (lingot admiré, objet rendu) : diffusé avec des emplacements vidés.
+        let mut slots = eq.clone();
+        for (slot, _) in &m.sent_equipment {
+            if !eq.iter().any(|(s, _)| s == slot) {
+                slots.push((*slot, ItemStack::EMPTY));
+            }
+        }
+        if m.sent_meta.is_some() {
+            level.broadcast(e.chunk(), None, S2C::EntityEquipment { id: e.id, slots });
+        }
+        m.sent_equipment = eq;
+    }
     let meta = m.meta();
     if m.sent_meta.as_ref() != Some(&meta) {
         if m.sent_meta.is_some() {
@@ -1103,12 +1582,17 @@ fn base_tick(level: &mut Level, e: &mut Entity, m: &mut Mob) {
     let wet_rain =
         raining_at(level, BlockPos::from_vec(e.pos)) || raining_at(level, BlockPos::from_vec(e.pos + DVec3::new(0.0, bb.size().y, 0.0)));
     let wet = water > 0.0 || wet_rain;
+    if m.kind.fire_immune() {
+        m.fire_ticks = -1;
+    }
     if lava > 0.0 {
         // `setOnFireFromLava`.
-        set_fire(m, 15);
-        hurt(level, e, m, 4.0, Src::Lava);
+        if !m.kind.fire_immune() {
+            set_fire(m, 15);
+            hurt(level, e, m, 4.0, Src::Lava);
+        }
         e.fall_distance *= 0.5;
-    } else if in_fire {
+    } else if in_fire && !m.kind.fire_immune() {
         if m.fire_ticks <= 0 {
             set_fire(m, 8);
         } else {
@@ -1137,7 +1621,8 @@ fn base_tick(level: &mut Level, e: &mut Entity, m: &mut Mob) {
     let eyes_in_water = fluid_at(level, eb)
         .map(|f| f.kind == FluidKind::Water && eye.y < eb.y as f64 + fluid_height(level, eb, &f) as f64)
         .unwrap_or(false);
-    if eyes_in_water && !m.kind.undead() {
+    let suffocating = if m.kind.aquatic() { water <= 0.0 } else { eyes_in_water && !m.kind.undead() };
+    if suffocating {
         m.air -= 1;
         if m.air <= -20 {
             m.air = 0;
@@ -1151,8 +1636,8 @@ fn base_tick(level: &mut Level, e: &mut Entity, m: &mut Mob) {
     } else if m.air < 300 {
         m.air = (m.air + 4).min(300);
     }
-    // Enderman : sensible à l'eau (`isWaterSensitive`).
-    if m.kind == MobKind::Enderman && wet && m.health > 0.0 {
+    // Enderman, blaze, strider : sensibles à l'eau (`isWaterSensitive`).
+    if m.kind.water_sensitive() && wet && m.health > 0.0 {
         hurt(level, e, m, 1.0, Src::Drown);
     }
 }
@@ -1181,7 +1666,46 @@ fn travel(level: &mut Level, e: &mut Entity, m: &mut Mob) {
     let (lh, _) = fluid_depth(level, &bb, FluidKind::Lava);
     let input = DVec3::new(m.move_strafe as f64, 0.0, m.move_forward as f64);
     let falling = e.vel.y <= 0.0;
-    let climbing = m.kind == MobKind::Spider && m.horizontal_collision;
+    let climbing = matches!(m.kind, MobKind::Spider | MobKind::CaveSpider) && m.horizontal_collision;
+    if m.kind.flying() {
+        // `FlyingEntity.travel` : pas de gravité, traînée 0.91 (vitesse pilotée par l'IA).
+        move_relative(e, 0.02, input);
+        do_move(level, e, m);
+        let f = if wh > 0.0 { 0.8 } else { 0.91 };
+        e.vel *= f;
+        e.fall_distance = 0.0;
+        return;
+    }
+    if m.kind.aquatic() {
+        // `SquidEntity.travel` : la vitesse est fixée par l'IA dans l'eau ; hors de l'eau, chute droite.
+        if wh <= 0.0 {
+            e.vel = DVec3::new(0.0, (e.vel.y - 0.08) * 0.98, 0.0);
+        }
+        do_move(level, e, m);
+        if wh > 0.0 {
+            e.vel *= 0.9;
+            e.fall_distance = 0.0;
+        }
+        return;
+    }
+    if m.kind == MobKind::Strider && lh > 0.0 {
+        // `StriderEntity.floatStrider` : remonte à la surface de la lave et y marche.
+        let top = lava_top(level, e.pos);
+        if let Some(t) = top.filter(|t| e.pos.y >= t - 0.35) {
+            e.pos.y = e.pos.y.max(t);
+            e.vel.y = e.vel.y.max(0.0);
+            e.on_ground = true;
+        } else {
+            e.vel = e.vel * 0.5 + DVec3::new(0.0, 0.05, 0.0);
+        }
+        let factor = m.speed() * m.brain.mv.speed_mul * 0.21600002 / (0.6 * 0.6 * 0.6);
+        move_relative(e, factor, input);
+        do_move(level, e, m);
+        e.on_ground = true;
+        e.vel = DVec3::new(e.vel.x * 0.546, e.vel.y, e.vel.z * 0.546);
+        e.fall_distance = 0.0;
+        return;
+    }
     if wh > 0.0 {
         // Courant (`handleFluidAcceleration` 0.014).
         if flow.length_squared() > 0.0 {
@@ -1234,12 +1758,26 @@ fn travel(level: &mut Level, e: &mut Entity, m: &mut Mob) {
             v.y = 0.2;
         }
         v.y -= crate::physics::GRAVITY;
-        // Poule : chute ralentie.
-        if m.kind == MobKind::Chicken && !e.on_ground && v.y < 0.0 {
+        // Poule et blaze : chute ralentie (`motion.y *= 0.6`).
+        if matches!(m.kind, MobKind::Chicken | MobKind::Blaze) && !e.on_ground && v.y < 0.0 {
             v.y *= 0.6;
         }
         e.vel = DVec3::new(v.x * f4, v.y * 0.98, v.z * f4);
     }
+}
+
+/// Surface de la lave dans la colonne des pieds (bloc de lave sans lave au-dessus).
+fn lava_top(level: &Level, pos: DVec3) -> Option<f64> {
+    let mut p = BlockPos::from_vec(pos);
+    for _ in 0..3 {
+        let f = fluid_at(level, p).filter(|f| f.kind == FluidKind::Lava)?;
+        let up = p.up();
+        if fluid_at(level, up).map(|f| f.kind != FluidKind::Lava).unwrap_or(true) {
+            return Some(p.y as f64 + fluid_height(level, p, &f) as f64);
+        }
+        p = up;
+    }
+    None
 }
 
 /// `func_233626_a_` : gravité dans un fluide.
@@ -1288,7 +1826,8 @@ fn do_move(level: &mut Level, e: &mut Entity, m: &mut Mob) -> crate::physics::Mo
     }
     // `updateFallState` / `onLivingFall`.
     if e.on_ground {
-        if e.fall_distance > 0.0 && m.kind != MobKind::Chicken {
+        // Pas de dégâts de chute : poule, blaze, cube de magma (`onLivingFall` → false).
+        if e.fall_distance > 0.0 && !matches!(m.kind, MobKind::Chicken | MobKind::Blaze | MobKind::MagmaCube) {
             let mult = crate::physics::landing_multiplier(level, e.pos, false);
             let dmg = ((e.fall_distance - 3.0) * mult).ceil();
             if dmg > 0.0 {
@@ -1327,7 +1866,7 @@ fn do_move(level: &mut Level, e: &mut Entity, m: &mut Mob) -> crate::physics::Mo
 fn push_others(e: &mut Entity, m: &Mob, others: &mut FxHashMap<EntityId, Entity>) {
     let bb = m.aabb(e.pos);
     for o in others.values_mut() {
-        if o.removed || !matches!(&o.data, EntityData::Mob(om) if !om.is_dead()) {
+        if o.removed || !matches!(&o.data, EntityData::Mob(om) if !om.is_dead() && !om.kind.is_projectile()) {
             continue;
         }
         if !o.aabb().intersects(&bb) {

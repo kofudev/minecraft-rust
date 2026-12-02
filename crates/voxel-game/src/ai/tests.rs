@@ -259,6 +259,7 @@ fn arrow_physics_falls_and_sticks_in_ground() {
         ticks_in_ground: 0,
         ticks_in_air: 0,
         crit: false,
+        ..Default::default()
     };
     let id = crate::projectile::spawn_arrow(&mut l, DVec3::new(0.5, 70.0, 0.5), DVec3::new(1.0, 0.0, 0.0), a);
     let t = ticking(&l);

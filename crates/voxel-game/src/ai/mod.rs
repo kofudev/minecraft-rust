@@ -1,7 +1,9 @@
 //! IA par objectifs (`GoalSelector` 1.16.5) : sélecteurs d'objectifs et de cibles avec drapeaux
 //! d'exclusion MOVE/LOOK/JUMP/TARGET et priorités, contrôles de mouvement/regard/saut, objectifs
 //! vanilla des mobs implémentés. La navigation est dans `nav`.
+pub mod extra;
 pub mod nav;
+pub mod nether;
 #[cfg(test)]
 mod tests;
 
@@ -86,6 +88,16 @@ pub enum G {
     HurtBy { last_tick: u32, unseen: i32 },
     Nearest { found: Option<EntityId>, unseen: i32 },
     FindPlayer { pending: Option<EntityId>, aggro: i32, teleport_time: i32, unseen: i32 },
+    /// Salve de boules de feu du blaze (`BlazeEntity.FireballAttackGoal`).
+    BlazeAttack { see_time: i32 },
+    /// Attaque à distance de la sorcière (`RangedAttackGoal(1.0, 60, 10)`).
+    WitchAttack { see_time: i32 },
+    /// Loup : attaque de la cible mob (`MeleeAttackGoal` sur `mob_target`).
+    MobMelee { cooldown: i32, delay: i32 },
+    /// Loup apprivoisé : suit son maître (`FollowOwnerGoal(1.0, 10, 2)`).
+    FollowOwner { recalc: i32 },
+    /// Loup assis (`SitGoal`).
+    Sit,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +133,7 @@ fn goal(prio: u8, flags: u8, g: G) -> Goal {
 const PIG_FOOD: &[&str] = &["carrot", "potato", "beetroot", "carrot_on_a_stick"];
 const WHEAT: &[&str] = &["wheat"];
 const SEEDS: &[&str] = &["wheat_seeds", "melon_seeds", "pumpkin_seeds", "beetroot_seeds"];
+const STRIDER_FOOD: &[&str] = &["warped_fungus", "warped_fungus_on_a_stick"];
 
 /// Objectifs vanilla par type (`registerGoals`).
 fn build(m: &Mob) -> (Vec<Goal>, Vec<Goal>) {
@@ -148,7 +161,7 @@ fn build(m: &Mob) -> (Vec<Goal>, Vec<Goal>) {
         MobKind::Cow => (animal(2.0, 3, 1.25, WHEAT, 5, None), vec![]),
         MobKind::Sheep => (animal(1.25, 3, 1.1, WHEAT, 6, Some(goal(5, MOVE | LOOK | JUMP, EatGrass { timer: 0 }))), vec![]),
         MobKind::Chicken => (animal(1.4, 3, 1.0, SEEDS, 5, None), vec![]),
-        MobKind::Zombie => (
+        MobKind::Zombie | MobKind::Husk | MobKind::Drowned => (
             vec![
                 goal(1, 0, BreakDoor { door: None, time: 0, stage: -1 }),
                 goal(2, MOVE | LOOK, melee(1.0, false)),
@@ -158,7 +171,7 @@ fn build(m: &Mob) -> (Vec<Goal>, Vec<Goal>) {
             ],
             vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
         ),
-        MobKind::Skeleton => (
+        MobKind::Skeleton | MobKind::Stray => (
             vec![
                 goal(2, 0, RestrictSun),
                 goal(3, MOVE, FleeSun),
@@ -180,7 +193,7 @@ fn build(m: &Mob) -> (Vec<Goal>, Vec<Goal>) {
             ],
             vec![goal(1, TARGET, nearest()), goal(2, TARGET, hurt_by())],
         ),
-        MobKind::Spider => (
+        MobKind::Spider | MobKind::CaveSpider => (
             vec![
                 goal(1, JUMP, Swim),
                 goal(3, JUMP | MOVE, Leap),
@@ -204,6 +217,78 @@ fn build(m: &Mob) -> (Vec<Goal>, Vec<Goal>) {
             ],
             vec![goal(1, TARGET, FindPlayer { pending: None, aggro: 0, teleport_time: 0, unseen: 0 }), goal(2, TARGET, hurt_by())],
         ),
+        MobKind::Piglin => (
+            vec![
+                goal(0, JUMP, Swim),
+                goal(2, MOVE | LOOK, melee(1.0, true)),
+                goal(3, MOVE | LOOK, Bow { see_time: 0, attack_time: -1, strafe_time: -1, cw: false, back: false }),
+                goal(7, MOVE, Walk { speed: 0.6, prob: 0.001 }),
+                goal(8, LOOK, look(8.0)),
+                goal(8, MOVE | LOOK, lr()),
+            ],
+            vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
+        ),
+        MobKind::ZombifiedPiglin => (
+            vec![goal(2, MOVE | LOOK, melee(1.0, false)), goal(7, MOVE, walk(1.0)), goal(8, LOOK, look(8.0)), goal(8, MOVE | LOOK, lr())],
+            vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
+        ),
+        MobKind::Hoglin | MobKind::Zoglin => (
+            vec![goal(2, MOVE | LOOK, melee(1.0, true)), goal(7, MOVE, Walk { speed: 0.4, prob: 0.001 }), goal(8, LOOK, look(8.0)), goal(8, MOVE | LOOK, lr())],
+            vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
+        ),
+        MobKind::Strider => (
+            vec![
+                goal(1, MOVE, Panic { speed: 1.65 }),
+                goal(3, MOVE | LOOK, Tempt { speed: 1.4, items: STRIDER_FOOD, delay: 0, player: None }),
+                goal(5, MOVE, walk(1.0)),
+                goal(6, LOOK, look(8.0)),
+                goal(7, MOVE | LOOK, lr()),
+            ],
+            vec![],
+        ),
+        MobKind::Ghast | MobKind::Slime | MobKind::MagmaCube => (vec![], vec![goal(1, TARGET, nearest())]),
+        MobKind::Blaze => (
+            vec![
+                goal(4, MOVE | LOOK, BlazeAttack { see_time: 0 }),
+                goal(7, MOVE, Walk { speed: 1.0, prob: 0.0 }),
+                goal(8, LOOK, look(8.0)),
+                goal(8, MOVE | LOOK, lr()),
+            ],
+            vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
+        ),
+        MobKind::WitherSkeleton => (
+            vec![goal(4, MOVE | LOOK, melee(1.2, false)), goal(5, MOVE, walk(1.0)), goal(6, LOOK, look(8.0)), goal(6, MOVE | LOOK, lr())],
+            vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
+        ),
+        MobKind::Witch => (
+            vec![
+                goal(1, JUMP, Swim),
+                goal(2, MOVE | LOOK, WitchAttack { see_time: 0 }),
+                goal(2, MOVE, walk(1.0)),
+                goal(3, LOOK, look(8.0)),
+                goal(3, MOVE | LOOK, lr()),
+            ],
+            vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
+        ),
+        MobKind::Silverfish => (
+            vec![goal(1, JUMP, Swim), goal(4, MOVE | LOOK, melee(1.0, false)), goal(5, MOVE, walk(1.0))],
+            vec![goal(1, TARGET, hurt_by()), goal(2, TARGET, nearest())],
+        ),
+        MobKind::Wolf => (
+            vec![
+                goal(1, JUMP, Swim),
+                goal(2, JUMP | MOVE, Sit),
+                goal(4, JUMP | MOVE, Leap),
+                goal(5, MOVE | LOOK, melee(1.0, true)),
+                goal(5, MOVE | LOOK, MobMelee { cooldown: 0, delay: 0 }),
+                goal(6, MOVE | LOOK, FollowOwner { recalc: 0 }),
+                goal(8, MOVE, walk(1.0)),
+                goal(10, LOOK, look(8.0)),
+                goal(10, MOVE | LOOK, lr()),
+            ],
+            vec![goal(3, TARGET, hurt_by())],
+        ),
+        MobKind::Bat | MobKind::Squid | MobKind::Fireball | MobKind::SmallFireball => (vec![], vec![]),
     }
 }
 
@@ -241,7 +326,7 @@ fn params(m: &Mob) -> NavParams {
         h: (h + 1.0).floor() as i32,
         max_fall: max_fall.max(3),
         break_doors: m.can_break_doors,
-        fire_blocked: !m.kind.hostile(),
+        fire_blocked: !m.kind.hostile() && !m.kind.fire_immune(),
     }
 }
 
@@ -268,6 +353,13 @@ fn start_node(c: &Ctx) -> BlockPos {
 /// `PathNavigator.tryMoveToXYZ`.
 pub fn move_to(c: &mut Ctx, dest: DVec3, speed: f64) -> bool {
     let tb = BlockPos::from_vec(dest);
+    if c.m.kind == MobKind::Strider {
+        // Le strider marche sur la lave : déplacement direct (le pathfinding terrestre bloque la lave).
+        c.m.brain.nav.stop();
+        c.m.brain.nav.direct = Some(dest);
+        c.m.brain.nav.speed = speed;
+        return true;
+    }
     if c.m.brain.nav.dest == Some(tb) && !c.m.brain.nav.is_done() {
         c.m.brain.nav.speed = speed;
         return true;
@@ -298,14 +390,15 @@ pub fn move_to(c: &mut Ctx, dest: DVec3, speed: f64) -> bool {
 
 /// `tryMoveToEntityLiving` (araignée : déplacement direct sans chemin).
 fn move_to_player(c: &mut Ctx, t: &PlayerInfo, speed: f64) -> bool {
+    let spider = matches!(c.m.kind, MobKind::Spider | MobKind::CaveSpider);
     if move_to(c, t.pos, speed) {
-        if c.m.kind == MobKind::Spider {
+        if spider {
             // `ClimberPathNavigator` : après le chemin, droit vers la cible (escalade des murs).
             c.m.brain.nav.direct = Some(t.pos);
         }
         return true;
     }
-    if c.m.kind == MobKind::Spider {
+    if spider {
         c.m.brain.nav.stop();
         c.m.brain.nav.direct = Some(t.pos);
         c.m.brain.nav.speed = speed;
@@ -350,6 +443,11 @@ fn rng_int(c: &mut Ctx, n: i32) -> i32 {
 
 /// `getBlockPathWeight`.
 fn path_weight(level: &Level, m: &Mob, p: BlockPos) -> f32 {
+    if m.kind == MobKind::Strider {
+        // `StriderEntity.getBlockPathWeight` : la lave attire (10), le reste est neutre.
+        let lava = |q: BlockPos| registry().block_of(level.get(q)).name == "lava";
+        return if lava(p) || lava(p.down()) { 10.0 } else { 0.0 };
+    }
     if m.kind.hostile() {
         0.5 - brightness(level, p)
     } else if registry().block_of(level.get(p.down())).name == "grass_block" {
@@ -372,7 +470,10 @@ fn random_pos(c: &mut Ctx, xz: i32, y: i32, land_only: bool) -> Option<DVec3> {
             continue;
         }
         let t = nav::node_at(c.level, &NavParams { w: 1, h: 1, ..p }, bp.x, bp.y, bp.z);
-        let ok = match t {
+        let strider_ok = c.m.kind == MobKind::Strider
+            && registry().is_air(c.level.get(bp))
+            && registry().block_of(c.level.get(bp.down())).name == "lava";
+        let ok = strider_ok || match t {
             Node::Walkable | Node::Open => true,
             Node::Water => !land_only,
             _ => false,
@@ -442,23 +543,34 @@ pub fn stared_at(level: &Level, e: &Entity, m: &Mob, p: &PlayerInfo) -> bool {
     dot > 1.0 - 0.025 / d && can_see(level, p.eye, me_eye)
 }
 
-/// `MobEntity.attackEntityAsMob` contre un joueur.
+/// Difficulté régionale approchée sans temps d'habitation : 0 / 0.75 / 1.5 / 2.25.
+fn regional(level: &Level) -> f32 {
+    match level.difficulty {
+        Difficulty::Peaceful => 0.0,
+        Difficulty::Easy => 0.75,
+        Difficulty::Normal => 1.5,
+        Difficulty::Hard => 2.25,
+    }
+}
+
+/// `MobEntity.attackEntityAsMob` contre un joueur (+ effets propres : wither, poison, faim, projection).
 fn attack_player(c: &mut Ctx, t: &PlayerInfo) {
     let chunk = c.e.chunk();
     c.level.broadcast(chunk, None, S2C::EntityEvent { id: c.e.id, event: EntityEvent::SwingMainHand });
-    let dmg = c.m.kind.attrs().damage;
+    let mut dmg = c.m.attack_damage();
     let mut fire_ticks = 0;
-    if c.m.kind == MobKind::Zombie && c.m.fire_ticks > 0 {
-        // Difficulté régionale approchée sans temps d'habitation : 0.75/1.5/2.25.
-        let f = match c.level.difficulty {
-            Difficulty::Peaceful => 0.0,
-            Difficulty::Easy => 0.75,
-            Difficulty::Normal => 1.5,
-            Difficulty::Hard => 2.25,
-        };
-        if rng_f32(c) < f * 0.3 {
-            fire_ticks = 2 * (f as i32) * 20;
-        }
+    let f = regional(c.level);
+    if matches!(c.m.kind, MobKind::Zombie | MobKind::Husk | MobKind::Drowned) && c.m.fire_ticks > 0 && rng_f32(c) < f * 0.3 {
+        fire_ticks = 2 * (f as i32) * 20;
+    }
+    if matches!(c.m.kind, MobKind::Hoglin | MobKind::Zoglin) && !c.m.is_baby() {
+        // `HoglinTasks.func_234403_a_` : dégâts f/2 + rand(f), puis projection vers le haut.
+        let base = dmg as i32;
+        dmg = dmg / 2.0 + rng_int(c, base.max(1)) as f32;
+        let d = DVec3::new(t.pos.x - c.e.pos.x, 0.0, t.pos.z - c.e.pos.z).normalize_or_zero();
+        let k = 1.0 * (rng_f32(c) as f64 * 0.5 + 0.2);
+        let up = 1.0 * rng_f32(c) as f64 * 0.5;
+        c.level.player_effects.push(PlayerEffect::Push { target: t.id, vel: DVec3::new(d.x * k, up, d.z * k) });
     }
     c.level.player_effects.push(PlayerEffect::Hurt {
         target: t.id,
@@ -468,6 +580,22 @@ fn attack_player(c: &mut Ctx, t: &PlayerInfo) {
         scaled: true,
         fire_ticks,
     });
+    let effect = match c.m.kind {
+        // `WitherSkeletonEntity.attackEntityAsMob` : wither 10 s.
+        MobKind::WitherSkeleton => Some(("wither", 200)),
+        // `CaveSpiderEntity` : poison 7 s (normal) / 15 s (difficile).
+        MobKind::CaveSpider => match c.level.difficulty {
+            Difficulty::Normal => Some(("poison", 140)),
+            Difficulty::Hard => Some(("poison", 300)),
+            _ => None,
+        },
+        // `HuskEntity` : faim 140 × ⌊difficulté régionale⌋ ticks.
+        MobKind::Husk if c.m.main_hand.is_empty() && f as i32 > 0 => Some(("hunger", 140 * f as i32)),
+        _ => None,
+    };
+    if let Some((name, duration)) = effect {
+        c.level.player_effects.push(PlayerEffect::Effect { target: t.id, name, duration, amp: 0 });
+    }
 }
 
 // ------------------------------------------------------------------ objectifs
@@ -545,7 +673,7 @@ impl Goal {
                 r.block_of(c.level.get(bp)).name == "grass" || r.block_of(c.level.get(bp.down())).name == "grass_block"
             }
             G::Melee { speed, last_check, .. } => {
-                if c.level.time.saturating_sub(*last_check) < 20 {
+                if c.level.time.saturating_sub(*last_check) < 20 || ranged(c.m) || c.m.sitting {
                     return false;
                 }
                 *last_check = c.level.time;
@@ -556,7 +684,7 @@ impl Goal {
                 }
                 reach_sq(c) >= c.e.pos.distance_squared(t.pos)
             }
-            G::Bow { .. } => current_target(c).is_some() && c.m.kind == MobKind::Skeleton,
+            G::Bow { .. } => current_target(c).is_some() && ranged(c.m),
             G::Swell => c.m.swell_dir > 0 || current_target(c).map(|t| t.pos.distance_squared(c.e.pos) < 9.0).unwrap_or(false),
             G::Leap => {
                 let Some(t) = current_target(c) else { return false };
@@ -598,18 +726,19 @@ impl Goal {
             G::PlaceBlock => c.m.carried.is_some() && c.level.rules.mob_griefing && rng_int(c, 2000) == 0,
             G::HurtBy { last_tick, .. } => {
                 c.m.revenge_tick != *last_tick
+                    && c.m.last_attacker != c.m.owner
                     && c.m.last_attacker.and_then(|id| player(c.level, id)).map(|p| p.targetable()).unwrap_or(false)
             }
             G::Nearest { found, .. } => {
                 if rng_int(c, 10) != 0 {
                     return false;
                 }
-                let spider = c.m.kind == MobKind::Spider;
+                let spider = matches!(c.m.kind, MobKind::Spider | MobKind::CaveSpider);
                 if spider && brightness(c.level, BlockPos::from_vec(eye(c))) >= 0.5 {
                     return false;
                 }
                 let r = c.m.kind.attrs().follow_range;
-                *found = nearest_player(c, r, true, &|_, _| true).map(|p| p.id);
+                *found = nearest_player(c, r, true, &target_ok).map(|p| p.id);
                 found.is_some()
             }
             G::FindPlayer { pending, .. } => {
@@ -617,6 +746,13 @@ impl Goal {
                 *pending = nearest_player(c, r, false, &|c, p| stared_at(c.level, c.e, c.m, p)).map(|p| p.id);
                 pending.is_some()
             }
+            G::BlazeAttack { .. } | G::WitchAttack { .. } => current_target(c).is_some(),
+            G::MobMelee { .. } => !c.m.sitting && extra::mob_target_pos(c).is_some(),
+            G::FollowOwner { .. } => {
+                let Some(o) = c.m.owner.and_then(|id| player(c.level, id)) else { return false };
+                !c.m.sitting && o.mode != voxel_core::GameMode::Spectator && o.pos.distance_squared(c.e.pos) >= 100.0
+            }
+            G::Sit => c.m.owner.is_some() && c.m.sitting,
         }
     }
 
@@ -638,7 +774,12 @@ impl Goal {
                 }
                 *long_memory || !c.m.brain.nav.is_done()
             }
-            G::Bow { .. } => (current_target(c).is_some() || !c.m.brain.nav.is_done()) && c.m.kind == MobKind::Skeleton,
+            G::Bow { .. } => (current_target(c).is_some() || !c.m.brain.nav.is_done()) && ranged(c.m),
+            G::MobMelee { .. } => !c.m.sitting && extra::mob_target_pos(c).is_some(),
+            G::FollowOwner { .. } => {
+                let Some(o) = c.m.owner.and_then(|id| player(c.level, id)) else { return false };
+                !c.m.sitting && !c.m.brain.nav.is_done() && o.pos.distance_squared(c.e.pos) > 4.0
+            }
             G::Swell => self.can_use(c),
             G::Leap => !c.e.on_ground,
             G::RestrictSun => is_daytime(c.level),
@@ -700,6 +841,13 @@ impl Goal {
                 c.m.aggressive = true;
             }
             G::Bow { .. } => c.m.aggressive = true,
+            G::BlazeAttack { .. } => c.m.attack_step = 0,
+            G::Sit | G::FollowOwner { .. } => c.m.brain.nav.stop(),
+            G::MobMelee { cooldown, delay } => {
+                *cooldown = 0;
+                *delay = 0;
+                c.m.aggressive = true;
+            }
             G::Swell | G::Stare => c.m.brain.nav.stop(),
             G::Leap => {
                 if let Some(t) = current_target(c) {
@@ -718,7 +866,9 @@ impl Goal {
                 *unseen = 0;
                 c.m.target = c.m.last_attacker;
                 set_target_hook(c);
-                if c.m.kind == MobKind::Zombie {
+                // `setCallsForHelp` (zombie, piglin zombifié, blaze, loup) / `angerNearbyPiglins`, hoglins.
+                use MobKind::*;
+                if matches!(c.m.kind, Zombie | ZombifiedPiglin | Piglin | Hoglin | Blaze | Wolf) {
                     alert_others(c);
                 }
             }
@@ -744,13 +894,18 @@ impl Goal {
                 c.m.brain.nav.stop();
             }
             G::EatGrass { timer } => *timer = 0,
-            G::Melee { .. } => {
+            G::Melee { .. } | G::MobMelee { .. } => {
                 c.m.aggressive = false;
                 c.m.brain.nav.stop();
                 if current_target(c).is_none() {
                     c.m.target = None;
                 }
             }
+            G::BlazeAttack { see_time } => {
+                c.m.attack_step = 0;
+                *see_time = 0;
+            }
+            G::FollowOwner { .. } => c.m.brain.nav.stop(),
             G::Bow { see_time, attack_time, .. } => {
                 c.m.aggressive = false;
                 *see_time = 0;
@@ -885,9 +1040,15 @@ impl Goal {
                         c.m.bow_use = 0;
                     } else if sees {
                         c.m.bow_use += 1;
-                        if c.m.bow_use > 20 {
+                        // Arc : 20 ticks ; arbalète du piglin : temps de charge 25 ticks.
+                        let charge = if c.m.kind == MobKind::Piglin { 25 } else { 20 };
+                        if c.m.bow_use > charge {
                             c.m.bow_use = 0;
-                            crate::projectile::skeleton_shoot(c.level, c.e, c.m, &t);
+                            if c.m.kind == MobKind::Piglin {
+                                nether::piglin_shoot(c.level, c.e, c.m, &t);
+                            } else {
+                                crate::projectile::skeleton_shoot(c.level, c.e, c.m, &t);
+                            }
                             *attack_time = if c.level.difficulty == Difficulty::Hard { 20 } else { 40 };
                         }
                     }
@@ -931,6 +1092,14 @@ impl Goal {
             }
             G::TakeBlock => take_block(c),
             G::PlaceBlock => place_block(c),
+            G::BlazeAttack { see_time } => nether::blaze_attack_tick(c, see_time),
+            G::WitchAttack { see_time } => extra::witch_attack_tick(c, see_time),
+            G::MobMelee { cooldown, delay } => extra::mob_melee_tick(c, cooldown, delay),
+            G::FollowOwner { recalc } => extra::follow_owner_tick(c, recalc),
+            G::Sit => {
+                c.m.brain.nav.stop();
+                c.m.brain.jump = false;
+            }
             G::FindPlayer { pending, aggro, teleport_time, .. } => {
                 if let Some(pid) = *pending {
                     *aggro -= 1;
@@ -958,9 +1127,31 @@ impl Goal {
     }
 }
 
+/// Attaque à distance : squelettes à l'arc, piglin à l'arbalète.
+fn ranged(m: &Mob) -> bool {
+    match m.kind {
+        MobKind::Skeleton | MobKind::Stray => true,
+        MobKind::Piglin => m.main_hand.name() == "crossbow",
+        _ => false,
+    }
+}
+
+/// Prédicats de `NearestAttackableTargetGoal` propres au type.
+fn target_ok(c: &Ctx, p: &PlayerInfo) -> bool {
+    match c.m.kind {
+        // Les piglins ignorent les porteurs d'or et n'attaquent pas en admirant un objet.
+        MobKind::Piglin => !p.gold_armor && c.m.off_hand.is_empty() && !c.m.is_baby(),
+        // Piglin zombifié : seulement le joueur contre lequel il est en colère.
+        MobKind::ZombifiedPiglin => c.m.anger > 0 && c.m.anger_target == Some(p.id),
+        // Ghast, slimes : |Δy| ≤ 4.
+        MobKind::Ghast | MobKind::Slime | MobKind::MagmaCube => (p.pos.y - c.e.pos.y).abs() <= 4.0,
+        _ => true,
+    }
+}
+
 fn reach_sq(c: &Ctx) -> f64 {
     let (w, _) = c.m.size();
-    if c.m.kind == MobKind::Spider {
+    if matches!(c.m.kind, MobKind::Spider | MobKind::CaveSpider) {
         4.0 + 0.6
     } else {
         w * 2.0 * w * 2.0 + 0.6
@@ -992,12 +1183,17 @@ fn alert_others(c: &mut Ctx) {
         if let EntityData::Mob(om) = &mut o.data {
             if om.kind == c.m.kind
                 && om.target.is_none()
+                && om.owner.is_none()
                 && !om.is_dead()
                 && (o.pos.x - me.x).abs() <= r
                 && (o.pos.z - me.z).abs() <= r
                 && (o.pos.y - me.y).abs() <= 10.0
             {
                 om.target = Some(t);
+                if om.kind == MobKind::ZombifiedPiglin {
+                    om.anger_target = Some(t);
+                    om.anger = 400 + c.level.rng.next_int(380);
+                }
             }
         }
     }

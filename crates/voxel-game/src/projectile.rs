@@ -20,6 +20,44 @@ pub struct Arrow {
     pub ticks_in_ground: u32,
     pub ticks_in_air: u32,
     pub crit: bool,
+    /// Qui peut ramasser la flèche plantée (`PickupStatus`).
+    pub pickup: Pickup,
+    /// Niveau de perforation (`getPierceLevel`) ; la flèche s'arrête après `pierce + 1` entités touchées.
+    pub pierce: u8,
+    pub pierced: Vec<EntityId>,
+    /// Enchantement frappe (`knockbackStrength`).
+    pub knockback: u8,
+    /// Flèche enflammée (flamme) : met le mob touché en feu 100 ticks.
+    pub fire: bool,
+}
+
+/// `AbstractArrowEntity.PickupStatus`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pickup {
+    Disallowed,
+    #[default]
+    Allowed,
+    CreativeOnly,
+}
+
+impl Default for Arrow {
+    fn default() -> Self {
+        Arrow {
+            shooter: None,
+            origin: DVec3::ZERO,
+            by_player: false,
+            damage: 2.0,
+            in_ground: None,
+            ticks_in_ground: 0,
+            ticks_in_air: 0,
+            crit: false,
+            pickup: Pickup::Allowed,
+            pierce: 0,
+            pierced: Vec::new(),
+            knockback: 0,
+            fire: false,
+        }
+    }
 }
 
 fn difficulty_id(d: Difficulty) -> f64 {
@@ -73,6 +111,7 @@ pub fn skeleton_shoot(level: &mut Level, e: &Entity, m: &Mob, t: &PlayerInfo) {
             ticks_in_ground: 0,
             ticks_in_air: 0,
             crit: false,
+            ..Default::default()
         },
     );
 }
@@ -122,7 +161,7 @@ fn tick_inner(level: &mut Level, e: &mut Entity, a: &mut Arrow, others: &mut FxH
     // Entités sur le segment (boîtes agrandies de 0.3), le tireur est ignoré les 5 premiers ticks.
     let mut best: Option<(f64, Hit)> = None;
     for (id, o) in others.iter() {
-        if o.removed || (Some(*id) == a.shooter && a.ticks_in_air < 5) {
+        if o.removed || (Some(*id) == a.shooter && a.ticks_in_air < 5) || a.pierced.contains(id) {
             continue;
         }
         let EntityData::Mob(m) = &o.data else { continue };
@@ -148,14 +187,35 @@ fn tick_inner(level: &mut Level, e: &mut Entity, a: &mut Arrow, others: &mut FxH
     if let Some((_, hit)) = best {
         let dmg = (len * a.damage).clamp(0.0, 2.147483647e9).ceil() as i32;
         let dmg = if a.crit { dmg + level.rng.next_int(dmg / 2 + 2) } else { dmg };
+        let hit_id = match &hit {
+            Hit::Mob(id) => *id,
+            Hit::Player(p) => p.id,
+        };
         let applied = match hit {
             Hit::Mob(id) => match others.get_mut(&id) {
-                Some(o) => crate::mob::hurt_entity(
-                    level,
-                    o,
-                    dmg as f32,
-                    Src::Arrow { shooter: a.shooter, from: Some(a.origin), by_player: a.by_player },
-                ),
+                Some(o) => {
+                    if a.fire {
+                        if let EntityData::Mob(m) = &mut o.data {
+                            if m.kind != crate::mob::MobKind::Enderman {
+                                m.fire_ticks = m.fire_ticks.max(100); // `setFire(5)`
+                            }
+                        }
+                    }
+                    let ok = crate::mob::hurt_entity(
+                        level,
+                        o,
+                        dmg as f32,
+                        Src::Arrow { shooter: a.shooter, from: Some(a.origin), by_player: a.by_player },
+                    );
+                    if ok && a.knockback > 0 {
+                        // Frappe : `motion.mul(1,0,1).normalize() × niveau × 0.6`, +0.1 en Y.
+                        let h = DVec3::new(e.vel.x, 0.0, e.vel.z).normalize_or_zero() * (a.knockback as f64 * 0.6);
+                        o.vel += DVec3::new(h.x, 0.1, h.z);
+                        let chunk = o.chunk();
+                        level.broadcast(chunk, None, voxel_net::S2C::EntityVelocity { id, vel: o.vel });
+                    }
+                    ok
+                }
                 None => false,
             },
             Hit::Player(p) => {
@@ -168,7 +228,7 @@ fn tick_inner(level: &mut Level, e: &mut Entity, a: &mut Arrow, others: &mut FxH
                         cause: DamageCause::Mob,
                         from: Some(a.origin),
                         scaled: !a.by_player,
-                        fire_ticks: 0,
+                        fire_ticks: if a.fire { 100 } else { 0 },
                     });
                     true
                 }
@@ -176,15 +236,20 @@ fn tick_inner(level: &mut Level, e: &mut Entity, a: &mut Arrow, others: &mut FxH
         };
         if applied {
             hit_sound(level, e.pos);
-            e.removed = true;
+            a.pierced.push(hit_id);
+            if a.pierced.len() > a.pierce as usize {
+                e.removed = true;
+                return;
+            }
+            // Perforation : la flèche continue sa route.
         } else {
             e.vel *= -0.1;
             e.yaw += 180.0;
             if e.vel.length_squared() < 1.0e-7 {
                 e.removed = true;
             }
+            return;
         }
-        return;
     }
     if let Some(h) = block {
         // `func_230299_a_` : plantée juste avant le point d'impact.

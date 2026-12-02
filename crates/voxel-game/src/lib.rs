@@ -25,10 +25,12 @@ pub mod player;
 pub mod portal;
 pub mod potion;
 pub mod projectile;
+pub mod ranged;
 pub mod redstone;
 pub mod rng;
 pub mod smelting;
 pub mod spawn;
+pub mod throwable;
 pub mod workstation;
 
 pub use level::{Broadcast, GameRules, Level};
