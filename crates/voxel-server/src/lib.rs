@@ -10,9 +10,11 @@
 
 pub mod combat;
 pub mod commands;
+pub mod completion;
 pub mod config;
 pub mod dimension;
 pub mod genpool;
+pub mod locate;
 pub mod net;
 pub mod server;
 pub mod storage;

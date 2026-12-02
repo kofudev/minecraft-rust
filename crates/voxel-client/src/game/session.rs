@@ -101,6 +101,9 @@ pub struct Session {
     pub sent_history: Vec<String>,
     /// Défilement du tchat ouvert (lignes).
     pub chat_scroll: i32,
+    /// Dernier identifiant de complétion demandé et dernière réponse du serveur (id, début, suggestions).
+    pub tab_id: u32,
+    pub tab_result: Option<(u32, u16, Vec<String>)>,
     pub action_bar: Option<(String, i32)>,
     pub title: Option<TitleState>,
     pub players: BTreeMap<EntityId, (String, GameMode)>,
@@ -144,6 +147,8 @@ impl Session {
             chat: VecDeque::new(),
             sent_history: Vec::new(),
             chat_scroll: 0,
+            tab_id: 0,
+            tab_result: None,
             action_bar: None,
             title: None,
             players: BTreeMap::new(),
@@ -422,6 +427,7 @@ impl Session {
                 self.world.rain = rain;
                 self.world.thunder = thunder;
             }
+            S2C::TabCompleteResult { id, start, matches } => self.tab_result = Some((id, start, matches)),
             S2C::Chat { text, kind } => match kind {
                 ChatKind::ActionBar => self.action_bar = Some((text, 60)),
                 _ => {

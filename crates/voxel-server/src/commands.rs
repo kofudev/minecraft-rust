@@ -6,7 +6,7 @@ use voxel_net::{ChatKind, S2C};
 
 const HELP: &str = "Commandes : /help, /list, /seed, /gamemode <mode> [joueur], /tp <x y z | joueur> [cible], /time set|add|query, \
 /give <joueur> <objet> [n], /weather clear|rain|thunder, /kill [joueur], /difficulty <niv>, /spawnpoint [joueur] [x y z], \
-/setworldspawn [x y z], /setblock <x y z> <bloc>, /fill <x1 y1 z1> <x2 y2 z2> <bloc>, /dimension <overworld|the_nether|the_end> (test, non vanilla), /say <msg>, /gamerule <règle> [valeur], /op /deop <joueur>, /save-all, /stop";
+/setworldspawn [x y z], /locate <structure>, /effect give|clear, /setblock <x y z> <bloc>, /fill <x1 y1 z1> <x2 y2 z2> <bloc>, /dimension <overworld|the_nether|the_end> (test, non vanilla), /say <msg>, /gamerule <règle> [valeur], /op /deop <joueur>, /save-all, /stop";
 
 /// Exécute une commande (sans le '/'). `sender` = index de session, `None` = console.
 pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<String> {
@@ -14,9 +14,10 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
     let Some(&cmd) = args.first() else { return vec![] };
     let cmd = cmd.to_ascii_lowercase();
     let is_op = sender.map(|i| server.sessions.get(i).map(|s| s.op).unwrap_or(false)).unwrap_or(true);
-    let public = matches!(cmd.as_str(), "help" | "list" | "me");
-    if !public && !is_op {
-        return vec!["Vous n'avez pas la permission d'utiliser cette commande".into()];
+    let public = crate::completion::PUBLIC.contains(&cmd.as_str());
+    // Vanilla : une commande hors de portée des droits est « inconnue » pour le joueur.
+    if (!public && !is_op) || !crate::completion::COMMAND_NAMES.contains(&cmd.as_str()) {
+        return unknown_command(line);
     }
     let name_of =
         |s: &Server, i: Option<usize>| i.and_then(|i| s.sessions.get(i)).map(|s| s.p.name.clone()).unwrap_or_else(|| "Server".into());
@@ -24,7 +25,15 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
     let targets = |s: &Server, arg: Option<&str>| -> Result<Vec<usize>, String> {
         match arg {
             None | Some("@s") | Some("@p") => sender.map(|i| vec![i]).ok_or_else(|| "Cible requise depuis la console".to_string()),
-            Some("@a") => Ok((0..s.sessions.len()).collect()),
+            // @e : seules les entités joueurs sont ciblables par ces commandes (documenté).
+            Some("@a") | Some("@e") => Ok((0..s.sessions.len()).collect()),
+            Some("@r") => {
+                if s.sessions.is_empty() {
+                    return Err("Aucun joueur trouvé".into());
+                }
+                let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) as usize;
+                Ok(vec![(n ^ (s.tick as usize).wrapping_mul(2654435761)) % s.sessions.len()])
+            }
             Some(n) => s
                 .sessions
                 .iter()
@@ -369,6 +378,116 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
             server.meta.rules = server.worlds[&voxel_core::Dimension::Overworld].level.rules.clone();
             msgs
         }
+        "locate" => {
+            let Some(name) = args.get(1) else { return vec!["Usage : /locate <structure>".into()] };
+            let (dim, pos) = match sender.and_then(|i| server.sessions.get(i)) {
+                Some(s) => (s.p.dimension, s.p.body.pos),
+                None => (Dimension::Overworld, DVec3::ZERO),
+            };
+            use crate::locate::Outcome;
+            let shown = crate::locate::display_name(name);
+            vec![match crate::locate::locate(name, dim, server.meta.seed, pos.x.floor() as i32, pos.z.floor() as i32) {
+                Outcome::Found { x, z, dist } => format!("La structure {shown} la plus proche est en [{x}, ~, {z}] (à {dist} blocs)"),
+                Outcome::NotFound => format!("Impossible de trouver la structure {shown} à une distance raisonnable"),
+                Outcome::WrongDimension => {
+                    format!("Impossible de trouver la structure {shown} : elle ne se génère pas dans cette dimension")
+                }
+                Outcome::NotGenerated => format!("Structure {shown} non générée dans cette version de Ferrocube"),
+                Outcome::Unknown => format!("§cStructure inconnue : {name}"),
+            }]
+        }
+        "effect" => {
+            let usage = || {
+                vec!["Usage : /effect give <cible> <effet> [secondes] [amplificateur] [masquerParticules] | /effect clear <cible> [effet]"
+                    .to_string()]
+            };
+            let effect_of = |a: &str| {
+                let n = a.strip_prefix("minecraft:").unwrap_or(a);
+                voxel_game::potion::effect_id(n).filter(|_| !n.is_empty()).map(|id| voxel_game::potion::effect_name(id))
+            };
+            match args.get(1).copied() {
+                Some("give") => {
+                    let (Some(who), Some(en)) = (args.get(2), args.get(3)) else { return usage() };
+                    let Some(name) = effect_of(en) else { return vec![format!("§cEffet inconnu : {en}")] };
+                    let instant = matches!(name, "instant_health" | "instant_damage");
+                    let secs = match args.get(4) {
+                        None => None,
+                        Some(v) => match v.parse::<i32>() {
+                            Ok(n) if (1..=1_000_000).contains(&n) => Some(n),
+                            _ => return vec!["§cLa durée doit être comprise entre 1 et 1000000 secondes".into()],
+                        },
+                    };
+                    let amp = match args.get(5) {
+                        None => 0u8,
+                        Some(v) => match v.parse::<u8>() {
+                            Ok(n) => n,
+                            Err(_) => return vec!["§cL'amplificateur doit être compris entre 0 et 255".into()],
+                        },
+                    };
+                    // Le dernier argument (masquer les particules) n'a pas de support protocolaire : validé puis ignoré.
+                    if args.get(6).is_some_and(|h| h.parse::<bool>().is_err()) || args.len() > 7 {
+                        return usage();
+                    }
+                    // Vanilla : instantané = 1 tick ; sinon secondes * 20 (30 s par défaut).
+                    let ticks = if instant { 1 } else { secs.unwrap_or(30).saturating_mul(20) };
+                    let t = match targets(server, Some(who)) {
+                        Ok(t) => t,
+                        Err(e) => return vec![e],
+                    };
+                    let label = voxel_game::potion::effect_name(voxel_game::potion::effect_id(name).unwrap_or(0));
+                    let nice = registry()
+                        .effects
+                        .iter()
+                        .find(|e| voxel_game::potion::effect_name(e.id) == label)
+                        .map(|e| e.display_name.clone())
+                        .unwrap_or_else(|| label.to_string());
+                    let mut out = Vec::new();
+                    for i in t {
+                        let dim = server.sessions[i].p.dimension;
+                        let Some(w) = server.worlds.get_mut(&dim) else { continue };
+                        let p = &mut server.sessions[i].p;
+                        if p.give_effect(&mut w.level, name, ticks, amp) {
+                            out.push(format!("Effet {nice} appliqué à {}", p.name));
+                        }
+                    }
+                    out
+                }
+                Some("clear") => {
+                    let t = match targets(server, args.get(2).copied()) {
+                        Ok(t) => t,
+                        Err(e) => return vec![e],
+                    };
+                    match args.get(3).copied() {
+                        None => t
+                            .into_iter()
+                            .map(|i| {
+                                let p = &mut server.sessions[i].p;
+                                if p.effects.is_empty() {
+                                    format!("§cÉchec : {} n'a aucun effet à retirer", p.name)
+                                } else {
+                                    p.clear_effects();
+                                    format!("Tous les effets de {} ont été retirés", p.name)
+                                }
+                            })
+                            .collect(),
+                        Some(en) => {
+                            let Some(name) = effect_of(en) else { return vec![format!("§cEffet inconnu : {en}")] };
+                            t.into_iter()
+                                .map(|i| {
+                                    let p = &mut server.sessions[i].p;
+                                    if p.remove_effect(name) {
+                                        format!("Effet {name} retiré de {}", p.name)
+                                    } else {
+                                        format!("§cÉchec : {} n'a pas l'effet {name}", p.name)
+                                    }
+                                })
+                                .collect()
+                        }
+                    }
+                }
+                _ => usage(),
+            }
+        }
         "op" | "deop" => {
             let Some(name) = args.get(1) else { return vec![format!("Usage : /{cmd} <joueur>")] };
             if !crate::storage::valid_username(name) {
@@ -400,8 +519,13 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
             server.stop_requested = true;
             vec!["Arrêt du serveur...".into()]
         }
-        _ => vec![format!("Commande inconnue : /{cmd} (voir /help)")],
+        _ => unknown_command(line),
     }
+}
+
+/// Message vanilla `command.unknown.command` + marque `command.context.here`.
+fn unknown_command(line: &str) -> Vec<String> {
+    vec!["§cCommande inconnue ou incomplète, voir les suggestions ci-dessous".into(), format!("§7/{}§c§o<--[ICI]", line.trim())]
 }
 
 fn set_bool(field: &mut bool, v: Option<bool>, raw: Option<&str>) -> Result<String, String> {

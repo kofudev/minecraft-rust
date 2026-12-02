@@ -5,7 +5,7 @@ use super::{Action, Cx, Screen};
 use crate::game::inventory::{layout, Layout};
 use crate::game::session::Session;
 use crate::gui::item::{draw_slot_highlight, tooltip_lines};
-use crate::gui::widgets::KeyInput;
+use crate::gui::widgets::{KeyInput, TextField};
 use crate::gui::Ui;
 use crate::input::{Action as KeyAction, Binding};
 use voxel_core::ItemStack;
@@ -30,6 +30,9 @@ pub struct ContainerScreen {
     hovered: Option<usize>,
     /// Le relâchement suivant ne doit rien faire (clic déjà traité à l'appui).
     skip_release: bool,
+    /// Enclume : champ de renommage (35 caractères), objet de gauche suivi et tick pour le clignotement.
+    rename: Option<(TextField, Option<(u16, String)>)>,
+    blink: u64,
 }
 
 /// Nombre d'objets déposés par slot lors d'un glisser (`ScreenHandler.calculateStackSize`).
@@ -90,7 +93,32 @@ impl ContainerScreen {
             double: false,
             hovered: None,
             skip_release: false,
+            rename: (kind == WindowKind::Anvil).then(|| {
+                let mut f = TextField::new("", 35);
+                f.bordered = false;
+                (f, None)
+            }),
+            blink: 0,
         })
+    }
+
+    /// Enclume : le champ n'est actif que si le slot de gauche contient un objet.
+    fn rename_active(&self, s: &Session) -> bool {
+        self.rename.is_some() && self.slots(s).first().is_some_and(|l| !l.is_empty())
+    }
+
+    /// Envoie `C2S::RenameItem`. Un nom égal au nom par défaut affiché (éventuellement traduit par le client)
+    /// est envoyé vide : le serveur compare avec le nom du registre et facturerait sinon un renommage.
+    fn send_rename(&self, s: &mut Session) {
+        let Some((f, _)) = &self.rename else { return };
+        let left = self.slots(s).first().cloned().unwrap_or_default();
+        let custom = left.tag.as_ref().is_some_and(|t| t.display_name.is_some());
+        let name = if left.is_empty() || (!custom && f.text == crate::gui::item::stack_display_name(&left)) {
+            String::new()
+        } else {
+            f.text.clone()
+        };
+        s.send(C2S::RenameItem { name });
     }
 
     fn slots<'a>(&self, s: &'a Session) -> &'a [ItemStack] {
@@ -142,6 +170,22 @@ impl Screen for ContainerScreen {
         true
     }
     fn tick(&mut self, cx: &mut Cx) -> Action {
+        self.blink += 1;
+        // Enclume : un nouvel objet à gauche remet le champ à son nom (`RepairScreen.slotChanged`).
+        if self.rename.is_some() {
+            if let Some(s) = cx.session.as_deref_mut() {
+                let left = self.slots(s).first().cloned().unwrap_or_default();
+                let key = (!left.is_empty()).then(|| (left.item, crate::gui::item::stack_display_name(&left)));
+                let changed = self.rename.as_ref().is_some_and(|r| r.1 != key);
+                if changed {
+                    if let Some((f, track)) = &mut self.rename {
+                        f.set(&key.as_ref().map(|k| k.1.clone()).unwrap_or_default());
+                        *track = key;
+                    }
+                    self.send_rename(s);
+                }
+            }
+        }
         // Fenêtre fermée par le serveur.
         match cx.session.as_deref() {
             Some(s) if self.window == 0 || s.window.as_ref().map(|w| w.id == self.window).unwrap_or(false) => Action::None,
@@ -191,6 +235,11 @@ impl Screen for ContainerScreen {
             None => ((self.layout.w - ui.width(&title)) / 2, self.layout.title_y),
         };
         ui.text_flat(&title, ox + tx, oy + ty, 0xFF40_4040);
+        if let Some((f, _)) = &self.rename {
+            if self.rename_active(s) {
+                f.render(ui, ox + 62, oy + 24, 103, 12, true, self.blink, 0xFFFF_FFFF);
+            }
+        }
         if let Some((lx, ly)) = self.layout.inv_label {
             ui.text_flat("Inventaire", ox + lx, oy + ly, 0xFF40_4040);
         }
@@ -348,9 +397,20 @@ impl Screen for ContainerScreen {
         let b = Binding::Key(k.code);
         let inv_key = cx.keys.get(KeyAction::Inventory) == b;
         let Some(s) = cx.session.as_deref_mut() else { return Action::Pop };
-        if k.code == KeyCode::Escape || inv_key {
+        if k.code == KeyCode::Escape || (inv_key && !self.rename_active(s)) {
             self.close(s);
             return Action::Pop;
+        }
+        // Champ de renommage actif : il capte les touches (comme un `TextFieldWidget` ciblé).
+        if self.rename_active(s) {
+            let before = self.rename.as_ref().map(|r| r.0.text.clone());
+            if let Some((f, _)) = &mut self.rename {
+                f.key(k);
+            }
+            if before != self.rename.as_ref().map(|r| r.0.text.clone()) {
+                self.send_rename(s);
+            }
+            return Action::None;
         }
         let Some(i) = self.hovered else { return Action::None };
         for h in 0..9u8 {
@@ -363,6 +423,17 @@ impl Screen for ContainerScreen {
             self.click(s, i as i16, 40, ClickMode::Swap);
         } else if cx.keys.get(KeyAction::Drop) == b && s.carried.is_empty() {
             self.click(s, i as i16, k.ctrl as u8, ClickMode::Throw);
+        }
+        Action::None
+    }
+    fn char_typed(&mut self, cx: &mut Cx, c: char) -> Action {
+        let Some(s) = cx.session.as_deref_mut() else { return Action::None };
+        if self.rename_active(s) {
+            if let Some((f, _)) = &mut self.rename {
+                if f.insert(c) {
+                    self.send_rename(s);
+                }
+            }
         }
         Action::None
     }
