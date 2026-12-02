@@ -180,8 +180,11 @@ fn accept_loop(l: TcpListener, logins: Sender<PendingLogin>, stop: Arc<AtomicBoo
             Ok((mut stream, addr)) => {
                 if OPEN_CONNECTIONS.fetch_add(1, Ordering::Relaxed) >= MAX_CONNECTIONS {
                     OPEN_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+                    // Pas de fermeture lente ici : ne jamais bloquer le thread d'acceptation.
+                    let _ = stream.set_nonblocking(false);
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-                    refuse(&mut stream, "Trop de connexions simultanées");
+                    let _ = write_frame(&mut stream, &S2C::Disconnect { reason: "Trop de connexions simultanées".into() });
+                    let _ = stream.shutdown(Shutdown::Write);
                     continue;
                 }
                 let tx = logins.clone();
@@ -205,8 +208,11 @@ fn accept_loop(l: TcpListener, logins: Sender<PendingLogin>, stop: Arc<AtomicBoo
 fn refuse(stream: &mut TcpStream, reason: &str) {
     log::info!("Connexion refusée : {reason}");
     let _ = write_frame(stream, &S2C::Disconnect { reason: reason.to_string() });
-    let _ = stream.flush();
-    let _ = stream.shutdown(Shutdown::Both);
+    if let Ok(s) = stream.try_clone() {
+        graceful_close(s);
+    } else {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
 }
 
 /// Handshake puis boucle de lecture (le thread devient le lecteur de la connexion).
@@ -231,10 +237,11 @@ fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<Pen
     let (s2c_tx, s2c_rx) = bounded::<S2C>(SEND_QUEUE);
     let reason = Arc::new(Mutex::new(None));
     let Ok(wstream) = stream.try_clone() else { return };
-    let Ok(gstream) = stream.try_clone() else { return };
-    let guard = Arc::new(StreamGuard(gstream));
     let _ = std::thread::Builder::new().name(format!("conn-w-{addr}")).spawn(move || writer_loop(wstream, s2c_rx));
-    let conn = Conn { tx: s2c_tx, rx: c2s_rx, remote: Some(addr), reason: reason.clone(), _stream: Some(guard) };
+    // Pas de garde côté serveur : c'est l'écrivain qui ferme le socket, APRÈS avoir envoyé le dernier
+    // message (Disconnect). Une garde qui coupait le socket à l'abandon de la session faisait la course
+    // avec l'écrivain et perdait la raison de déconnexion (test réseau instable).
+    let conn = Conn { tx: s2c_tx, rx: c2s_rx, remote: Some(addr), reason: reason.clone(), _stream: None };
     if logins.send(PendingLogin { username, view_distance, conn }).is_err() {
         return;
     }
@@ -291,8 +298,28 @@ fn writer_loop(stream: TcpStream, rx: Receiver<S2C>) {
     }
     let _ = w.flush();
     if let Ok(s) = w.into_inner() {
-        let _ = s.shutdown(Shutdown::Both);
+        graceful_close(s);
     }
+}
+
+/// Fermeture propre : FIN après les données déjà écrites, puis lecture des octets restants du pair
+/// (bornée à ~1 s) avant de fermer. Fermer un socket qui a encore des octets non lus envoie un RST,
+/// et le pair peut alors perdre le dernier message (Disconnect) encore dans son tampon de réception.
+fn graceful_close(mut s: TcpStream) {
+    let _ = s.flush();
+    let _ = s.shutdown(Shutdown::Write);
+    let end = Instant::now() + Duration::from_secs(1);
+    let mut buf = [0u8; 4096];
+    while Instant::now() < end {
+        let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
+        match s.read(&mut buf) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = s.shutdown(Shutdown::Both);
 }
 
 /// Connexion à un serveur TCP (client) : handshake Hello/Login, threads lecteur/écrivain.

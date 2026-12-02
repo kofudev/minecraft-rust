@@ -300,7 +300,7 @@ pub fn grayscale(img: &RgbaImage) -> RgbaImage {
 /// Décale cycliquement de `k` images une bande d'animation verticale (images carrées).
 pub fn roll_frames(img: &RgbaImage, k: u32) -> RgbaImage {
     let w = img.width();
-    let n = if w == 0 { 0 } else { img.height() / w };
+    let n = img.height().checked_div(w).unwrap_or(0);
     if n < 2 {
         return img.clone();
     }
