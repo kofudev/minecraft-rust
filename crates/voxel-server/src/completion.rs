@@ -114,13 +114,17 @@ fn syntaxes(cmd: &str) -> Vec<Vec<Arg>> {
             v.push(vec![Lit("give"), Target, Effect, Free, Free, Lit("false")]);
             v.push(vec![Lit("clear"), Target, Effect]);
         }
+        "plugins" => {
+            v.push(vec![Lit("list")]);
+            v.push(vec![Lit("reload")]);
+        }
         _ => {}
     }
     v
 }
 
-/// Noms de toutes les commandes proposées.
-pub const COMMAND_NAMES: [&str; 25] = [
+/// Noms de toutes les commandes intégrées (les commandes des plugins s'y ajoutent à la complétion).
+pub const COMMAND_NAMES: [&str; 26] = [
     "help",
     "list",
     "me",
@@ -146,6 +150,7 @@ pub const COMMAND_NAMES: [&str; 25] = [
     "stop",
     "locate",
     "effect",
+    "plugins",
 ];
 
 /// `SharedSuggestionProvider.matchesSubStr` : `input` préfixe `candidate` à une frontière de mot.
@@ -230,6 +235,12 @@ fn accepts(a: Arg, word: &str) -> bool {
 
 /// Complète `text` (avec son '/'). Renvoie (`start`, suggestions triées, 100 max).
 pub fn complete(text: &str, is_op: bool, players: &[String]) -> (u16, Vec<String>) {
+    complete_ext(text, is_op, players, &[])
+}
+
+/// Comme `complete`, avec les commandes des plugins (`(nom, réservée aux opérateurs)`), dont seul
+/// le nom est complété.
+pub fn complete_ext(text: &str, is_op: bool, players: &[String], extra: &[(String, bool)]) -> (u16, Vec<String>) {
     let chars: Vec<char> = text.chars().take(MAX_TEXT + 1).collect();
     if chars.len() > MAX_TEXT || chars.first() != Some(&'/') {
         return (0, Vec::new());
@@ -241,6 +252,7 @@ pub fn complete(text: &str, is_op: bool, players: &[String]) -> (u16, Vec<String
     let mut out: Vec<String> = Vec::new();
     if words.is_empty() {
         out.extend(COMMAND_NAMES.iter().filter(|c| (is_op || PUBLIC.contains(c)) && starts(word, c)).map(|c| c.to_string()));
+        out.extend(extra.iter().filter(|(c, op)| (is_op || !op) && starts(word, c)).map(|(c, _)| c.clone()));
     } else {
         let cmd = words[0].to_ascii_lowercase();
         if is_op || PUBLIC.contains(&cmd.as_str()) {

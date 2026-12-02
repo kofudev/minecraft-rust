@@ -15,7 +15,9 @@ pub mod config;
 pub mod dimension;
 pub mod genpool;
 pub mod locate;
+pub mod mods;
 pub mod net;
+pub mod plugins;
 pub mod server;
 pub mod storage;
 
@@ -180,6 +182,9 @@ pub fn start_integrated(world_dir: &Path, settings: WorldSettings) -> Result<(In
         ops: vec![settings.username.clone()],
         cheats_for_all: cheats,
         chunks_per_tick: 16,
+        // Solo : `plugins/` et `mods/` du dossier du monde (absents : rien n'est chargé).
+        plugins_dir: Some(world_dir.join("plugins")),
+        mods_dir: Some(world_dir.join("mods")),
         ..Default::default()
     };
     let mut srv = Server::open(world_dir, &settings, opts)?;
@@ -217,6 +222,9 @@ pub fn run_dedicated(root: &Path) -> Result<(), ServerError> {
         view_distance: cfg.view_distance,
         ops: config::read_ops(&ops_file),
         ops_file: Some(ops_file),
+        // Dédié : `plugins/` et `mods/` à côté de `server.properties`.
+        plugins_dir: Some(root.join("plugins")),
+        mods_dir: Some(root.join("mods")),
         ..Default::default()
     };
     let settings = WorldSettings {
@@ -235,6 +243,14 @@ pub fn run_dedicated(root: &Path) -> Result<(), ServerError> {
     let control = srv.control();
     let console = control.console.clone();
     let stop_ctl = control.clone();
+    // Ctrl+C / SIGTERM (docker stop, arrêt du panel) : même chemin que « stop » (sauvegarde puis arrêt).
+    let sig = control.clone();
+    if let Err(e) = ctrlc::set_handler(move || {
+        log::info!("Signal d'arrêt reçu : sauvegarde puis arrêt");
+        sig.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }) {
+        log::warn!("gestionnaire de signal indisponible : {e}");
+    }
     std::thread::Builder::new()
         .name("console".into())
         .spawn(move || {

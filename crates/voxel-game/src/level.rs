@@ -99,6 +99,26 @@ pub struct Level {
     pub mobs: crate::spawn::MobWorldState,
     /// Index des blocs portail du Nether (POI).
     pub portals: crate::portal::PortalIndex,
+    /// Garde externe (plugins serveur) consultée avant qu'un joueur casse ou pose un bloc.
+    pub block_guard: Option<Box<dyn BlockGuard>>,
+}
+
+/// Décision externe sur la casse / la pose d'un bloc par un joueur (événements annulables des plugins).
+pub trait BlockGuard: Send {
+    /// `place` : pose de `state` en `pos` (sinon casse de `state`). Faux : action annulée.
+    fn allow(&mut self, level: &mut Level, player: &crate::player::PlayerState, pos: BlockPos, state: BlockStateId, place: bool) -> bool;
+}
+
+impl Level {
+    /// Consulte la garde (vrai si aucune). La garde est retirée pendant l'appel (pas de réentrance).
+    pub fn guard_allows(&mut self, player: &crate::player::PlayerState, pos: BlockPos, state: BlockStateId, place: bool) -> bool {
+        let Some(mut g) = self.block_guard.take() else { return true };
+        let ok = g.allow(self, player, pos, state, place);
+        if self.block_guard.is_none() {
+            self.block_guard = Some(g);
+        }
+        ok
+    }
 }
 
 impl Level {
@@ -128,6 +148,7 @@ impl Level {
             player_effects: Vec::new(),
             mobs: crate::spawn::MobWorldState::default(),
             portals: Default::default(),
+            block_guard: None,
         }
     }
 

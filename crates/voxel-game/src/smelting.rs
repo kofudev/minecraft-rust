@@ -89,8 +89,36 @@ const COLORS: &[&str] = &[
 ];
 const OVERWORLD_WOODS: &[&str] = &["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
 
+/// Cuisson ajoutée par un mod de données (`smelting` / `blasting` / `smoking` 1.16.5).
+#[derive(Clone, Debug)]
+pub struct ExtraSmelt {
+    /// Objets acceptés en entrée.
+    pub input: Vec<ItemId>,
+    /// Seul type de four qui accepte cette recette (comme les types de recette vanilla).
+    pub furnace: FurnaceType,
+    pub result: ItemStack,
+    pub xp: f32,
+}
+
+/// Cuissons de mods, consultées après la table vanilla. État global au processus (voir
+/// `crafting::set_extra_recipes`).
+static EXTRA: std::sync::RwLock<Vec<ExtraSmelt>> = std::sync::RwLock::new(Vec::new());
+
+/// Remplace les cuissons de mods (liste vide : retire tout).
+pub fn set_extra_smelting(list: Vec<ExtraSmelt>) {
+    *EXTRA.write().unwrap_or_else(|e| e.into_inner()) = list;
+}
+
 /// Résultat de cuisson : (sortie, xp) selon le type de four.
 pub fn smelt_result(ty: FurnaceType, input: ItemId) -> Option<(ItemStack, f32)> {
+    vanilla_smelt_result(ty, input).or_else(|| {
+        let extra = EXTRA.read().unwrap_or_else(|e| e.into_inner());
+        extra.iter().find(|e| e.furnace == ty && e.input.contains(&input)).map(|e| (e.result.clone(), e.xp))
+    })
+}
+
+/// Résultat de cuisson selon la seule table vanilla.
+pub fn vanilla_smelt_result(ty: FurnaceType, input: ItemId) -> Option<(ItemStack, f32)> {
     let name = registry().item(input)?.name.as_str();
     let (out, xp, cat): (String, f32, Cat) = if let Some((_, o, xp, c)) = SMELTING.iter().find(|(i, ..)| *i == name) {
         ((*o).to_string(), *xp, *c)

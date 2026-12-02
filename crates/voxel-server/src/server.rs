@@ -41,6 +41,10 @@ pub struct ServerOptions {
     pub chunks_per_tick: usize,
     /// Fichier `ops.json` à réécrire après `/op` (serveur dédié).
     pub ops_file: Option<PathBuf>,
+    /// Dossier des plugins Rhai (`plugins/*.rhai` + `permissions.json`) ; `None` : aucun.
+    pub plugins_dir: Option<PathBuf>,
+    /// Dossier des mods de données (`mods/<nom>/data/...`) ; `None` : recettes de mods inchangées.
+    pub mods_dir: Option<PathBuf>,
 }
 
 impl Default for ServerOptions {
@@ -56,6 +60,8 @@ impl Default for ServerOptions {
             gen_threads: (cores.saturating_sub(1)).clamp(1, 3),
             chunks_per_tick: 10,
             ops_file: None,
+            plugins_dir: None,
+            mods_dir: None,
         }
     }
 }
@@ -83,6 +89,8 @@ pub(crate) struct Session {
     /// Tick de la dernière complétion traitée (cadence limitée).
     pub last_tab: u64,
     pub last_broadcast: (DVec3, f32, f32),
+    /// État « mort » déjà signalé aux plugins (`on_death`).
+    pub plugin_dead: bool,
 }
 
 pub(crate) struct World {
@@ -138,6 +146,8 @@ pub struct Server {
     _lock: std::fs::File,
     /// Sortie console (réponses aux commandes console).
     pub console_out: Vec<String>,
+    /// Plugins Rhai (partagés avec les gardes de casse/pose des niveaux).
+    pub(crate) plugins: crate::plugins::Plugins,
 }
 
 fn spiral() -> &'static [(i32, i32)] {
@@ -245,6 +255,17 @@ impl Server {
             })
             .map_err(|e| ServerError::Io(e.to_string()))?;
         log::info!("Monde « {} » ouvert (graine {}, {})", meta.name, meta.seed, dir.display());
+        // Mods de données (recettes) puis plugins ; la garde des plugins est installée dans chaque niveau.
+        if let Some(d) = &opts.mods_dir {
+            crate::mods::load_and_install(d);
+        }
+        let plugins = crate::plugins::Plugins::new(opts.plugins_dir.clone());
+        for line in plugins.lock().reload() {
+            log::info!("{line}");
+        }
+        for w in worlds.values_mut() {
+            w.level.block_guard = Some(plugins.guard());
+        }
         Ok(Server {
             dir: dir.to_path_buf(),
             meta,
@@ -265,6 +286,7 @@ impl Server {
             saver: Some((stop, saver)),
             _lock: lock,
             console_out: Vec::new(),
+            plugins,
         })
     }
 
@@ -343,6 +365,7 @@ impl Server {
             }
         }
         self.process_messages();
+        self.apply_plugin_actions();
         self.process_portals();
         self.tick_time();
         self.manage_chunks();
@@ -377,6 +400,9 @@ impl Server {
             s.p.pickup(&mut w.level);
             voxel_game::mob::apply_player_effects(&mut w.level, &mut s.p);
         }
+        // Événements de plugins du tick (morts, casses différées) puis leurs actions.
+        self.detect_plugin_deaths();
+        self.apply_plugin_actions();
         self.tick_sleep();
         self.broadcast();
         self.keepalive();
@@ -473,6 +499,7 @@ impl Server {
             let _ = other.conn.send(S2C::PlayerListAdd { id, name: username.clone(), mode: p.mode });
         }
         let op = self.opts.cheats_for_all || self.opts.ops.iter().any(|o| o.eq_ignore_ascii_case(&username));
+        let dead = p.dead;
         log::info!("{username} a rejoint la partie ({})", conn.remote.map(|a| a.to_string()).unwrap_or_else(|| "local".into()));
         self.broadcast_chat(&format!("{username} joined the game"), ChatKind::System);
         self.sessions.push(Session {
@@ -489,9 +516,14 @@ impl Server {
             op,
             last_tab: 0,
             last_broadcast: (DVec3::NAN, 0.0, 0.0),
+            plugin_dead: dead,
         });
         if let Some(w) = self.worlds.get_mut(&self.sessions.last().unwrap().p.dimension) {
             w.wanted_dirty = true;
+        }
+        let info = self.sessions.last().map(|s| crate::plugins::PlayerInfo::of(&s.p, s.op).to_dynamic());
+        if let Some(info) = info {
+            self.plugin_event("on_join", vec![info], None);
         }
     }
 
@@ -522,6 +554,7 @@ impl Server {
                 log::error!("sauvegarde de {} impossible : {e}", s.p.name);
             }
             log::info!("{} a quitté la partie ({reason})", s.p.name);
+            let info = crate::plugins::PlayerInfo::of(&s.p, s.op).to_dynamic();
             let id = s.p.id;
             let name = s.p.name.clone();
             for o in &mut self.sessions {
@@ -531,6 +564,7 @@ impl Server {
                 }
             }
             self.broadcast_chat(&format!("{name} left the game"), ChatKind::System);
+            self.plugin_event("on_quit", vec![info, reason.into()], None);
         }
     }
 
@@ -538,6 +572,7 @@ impl Server {
 
     fn process_messages(&mut self) {
         let mut commands: Vec<(usize, String)> = Vec::new();
+        let plugin_cmds = self.plugins.lock().command_names();
         let n = self.sessions.len();
         for i in 0..n {
             // Boîtes des joueurs (pose de blocs).
@@ -604,14 +639,9 @@ impl Server {
                         // Borne AVANT le filtrage : le coût reste O(1 Kio) quel que soit le texte reçu.
                         let t: String = text.chars().take(1024).filter(|c| !c.is_control() && *c != '§').take(256).collect();
                         let t = t.trim().to_string();
-                        if t.starts_with('/') {
+                        // Commandes et tchat différés (événements de plugins après la lecture des messages).
+                        if !t.is_empty() {
                             commands.push((i, t));
-                        } else if !t.is_empty() {
-                            let line = format!("<{}> {}", s.p.name, t);
-                            log::info!("{line}");
-                            for o in &self.sessions {
-                                let _ = o.conn.send(S2C::Chat { text: line.clone(), kind: ChatKind::Chat });
-                            }
                         }
                     }
                     C2S::Respawn => {
@@ -637,7 +667,7 @@ impl Server {
                     C2S::TabComplete { id, text } => {
                         if self.tick >= s.last_tab + 2 {
                             s.last_tab = self.tick;
-                            let (start, matches) = crate::completion::complete(&text, s.op, &player_names);
+                            let (start, matches) = crate::completion::complete_ext(&text, s.op, &player_names, &plugin_cmds);
                             let _ = s.conn.send(S2C::TabCompleteResult { id, start, matches });
                         }
                     }
@@ -651,14 +681,34 @@ impl Server {
                 }
             }
         }
-        for (i, cmd) in commands {
-            if i >= self.sessions.len() {
-                continue;
-            }
-            let out = crate::commands::execute(self, Some(i), &cmd[1..]);
-            if let Some(s) = self.sessions.get(i) {
-                for l in out {
-                    let _ = s.conn.send(S2C::Chat { text: l, kind: ChatKind::System });
+        for (i, text) in commands {
+            let Some(s) = self.sessions.get(i) else { continue };
+            let (name, info) = (s.p.name.clone(), crate::plugins::PlayerInfo::of(&s.p, s.op).to_dynamic());
+            if let Some(cmd) = text.strip_prefix('/') {
+                // `on_command` (annulable) puis exécution.
+                if self.plugin_event("on_command", vec![info, cmd.to_string().into()], None).cancelled {
+                    continue;
+                }
+                let out = crate::commands::execute(self, Some(i), cmd);
+                if let Some(s) = self.sessions.get(i) {
+                    for l in out {
+                        let _ = s.conn.send(S2C::Chat { text: l, kind: ChatKind::System });
+                    }
+                }
+            } else {
+                // `on_chat` (annulable ; un plugin peut remplacer le texte).
+                let ev = self.plugin_event("on_chat", vec![info, text.clone().into()], Some(1));
+                if ev.cancelled {
+                    continue;
+                }
+                let t: String = ev.text.map(|t| t.chars().filter(|c| *c != '§').take(256).collect()).unwrap_or(text);
+                if t.trim().is_empty() {
+                    continue;
+                }
+                let line = format!("<{name}> {t}");
+                log::info!("{line}");
+                for o in &self.sessions {
+                    let _ = o.conn.send(S2C::Chat { text: line.clone(), kind: ChatKind::Chat });
                 }
             }
         }

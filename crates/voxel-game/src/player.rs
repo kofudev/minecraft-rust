@@ -675,6 +675,12 @@ impl PlayerState {
         if registry().is_air(state) {
             return;
         }
+        // Casse annulée par la garde (plugins) : bloc rétabli chez le client.
+        if !level.guard_allows(self, pos, state, false) {
+            level.broadcast(pos.chunk(), None, S2C::BlockBreakProgress { breaker: self.id, pos, stage: 255 });
+            self.resync_block(level, pos);
+            return;
+        }
         let r = registry();
         let tool = self.inv.held().clone();
         level.break_effects(pos, state, None);
@@ -833,6 +839,10 @@ impl PlayerState {
             {
                 return false;
             }
+        }
+        // Pose annulée par la garde (plugins) : l'appelant resynchronise blocs et inventaire.
+        if !level.guard_allows(self, ctx.pos, state, true) {
+            return false;
         }
         if !level.set_block(ctx.pos, state, UPDATE_NEIGHBORS) {
             return false;

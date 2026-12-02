@@ -5,7 +5,7 @@
 //! (planches d'essences mélangées acceptées). Les motifs sont normalisés (lignes/colonnes vides
 //! retirées) et testés aussi en miroir horizontal, comme `ShapedRecipe.matches`.
 use rustc_hash::FxHashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock, RwLock};
 use voxel_core::registry::RecipeShape;
 use voxel_core::{registry, ItemId, ItemStack};
 
@@ -35,8 +35,41 @@ pub struct RecipeBook {
 
 static BOOK: OnceLock<RecipeBook> = OnceLock::new();
 
+/// Recettes ajoutées par des mods de données (`mods/<nom>/data/<ns>/recipes`), remplacées en bloc
+/// à l'ouverture d'un serveur. Consultées APRÈS les recettes vanilla (qui gardent la priorité).
+/// État global au processus : un seul serveur actif par processus en pratique (dédié ou solo).
+static EXTRA: RwLock<Option<Arc<RecipeBook>>> = RwLock::new(None);
+
 pub fn recipes() -> &'static RecipeBook {
     BOOK.get_or_init(build)
+}
+
+impl Shaped {
+    /// Motif `width` x `height` (row-major) ; les lignes et colonnes vides sont retirées.
+    /// `None` si le motif est vide ou de taille invalide.
+    pub fn new(width: usize, height: usize, cells: Vec<Option<Vec<ItemId>>>, result: ItemId, count: u8) -> Option<Shaped> {
+        if width == 0 || height == 0 || width > 3 || height > 3 || cells.len() != width * height {
+            return None;
+        }
+        let (w, h, cells) = trim(width, height, &cells);
+        (w > 0).then_some(Shaped { width: w, height: h, cells, result, count })
+    }
+}
+
+/// Remplace les recettes de mods (liste vide : retire tout).
+pub fn set_extra_recipes(shaped: Vec<Shaped>, shapeless: Vec<Shapeless>) {
+    let book = (!shaped.is_empty() || !shapeless.is_empty()).then(|| Arc::new(RecipeBook { shaped, shapeless }));
+    *EXTRA.write().unwrap_or_else(|e| e.into_inner()) = book;
+}
+
+/// Recettes de mods actuellement installées (`None` si aucune).
+pub fn extra_recipes() -> Option<Arc<RecipeBook>> {
+    EXTRA.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Résultat d'une grille selon les seules recettes vanilla (détection des conflits de mods).
+pub fn vanilla_craft_result(grid: &[ItemStack], w: usize, h: usize) -> ItemStack {
+    match_book(recipes(), grid, w, h)
 }
 
 /// Retire les lignes et colonnes vides d'un motif.
@@ -161,12 +194,22 @@ fn shapeless_matches(rec: &Shapeless, items: &[ItemId]) -> bool {
 
 /// Résultat de la grille `grid` (`w` x `h`, row-major) ; vide si aucune recette.
 pub fn craft_result(grid: &[ItemStack], w: usize, h: usize) -> ItemStack {
+    let r = match_book(recipes(), grid, w, h);
+    if !r.is_empty() {
+        return r;
+    }
+    match extra_recipes() {
+        Some(book) => match_book(&book, grid, w, h),
+        None => ItemStack::EMPTY,
+    }
+}
+
+fn match_book(book: &RecipeBook, grid: &[ItemStack], w: usize, h: usize) -> ItemStack {
     if grid.len() < w * h || grid.iter().all(|s| s.is_empty()) {
         return ItemStack::EMPTY;
     }
     let cells: Vec<Option<ItemId>> = grid[..w * h].iter().map(|s| (!s.is_empty()).then_some(s.item)).collect();
     let (tw, th, trimmed) = trim(w, h, &cells);
-    let book = recipes();
     for rec in &book.shaped {
         if shaped_matches(rec, tw, th, &trimmed) {
             return ItemStack::new(rec.result, rec.count);

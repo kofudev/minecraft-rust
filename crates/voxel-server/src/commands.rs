@@ -6,7 +6,7 @@ use voxel_net::{ChatKind, S2C};
 
 const HELP: &str = "Commandes : /help, /list, /seed, /gamemode <mode> [joueur], /tp <x y z | joueur> [cible], /time set|add|query, \
 /give <joueur> <objet> [n], /weather clear|rain|thunder, /kill [joueur], /difficulty <niv>, /spawnpoint [joueur] [x y z], \
-/setworldspawn [x y z], /locate <structure>, /effect give|clear, /setblock <x y z> <bloc>, /fill <x1 y1 z1> <x2 y2 z2> <bloc>, /dimension <overworld|the_nether|the_end> (test, non vanilla), /say <msg>, /gamerule <règle> [valeur], /op /deop <joueur>, /save-all, /stop";
+/setworldspawn [x y z], /locate <structure>, /effect give|clear, /setblock <x y z> <bloc>, /fill <x1 y1 z1> <x2 y2 z2> <bloc>, /dimension <overworld|the_nether|the_end> (test, non vanilla), /say <msg>, /gamerule <règle> [valeur], /op /deop <joueur>, /plugins [list|reload], /save-all, /stop";
 
 /// Exécute une commande (sans le '/'). `sender` = index de session, `None` = console.
 pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<String> {
@@ -15,8 +15,12 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
     let cmd = cmd.to_ascii_lowercase();
     let is_op = sender.map(|i| server.sessions.get(i).map(|s| s.op).unwrap_or(false)).unwrap_or(true);
     let public = crate::completion::PUBLIC.contains(&cmd.as_str());
+    // Commandes des plugins (les commandes intégrées gardent la priorité).
+    if !crate::completion::COMMAND_NAMES.contains(&cmd.as_str()) {
+        return crate::plugins::run_command(server, sender, &cmd, &args[1..], is_op).unwrap_or_else(|| unknown_command(line));
+    }
     // Vanilla : une commande hors de portée des droits est « inconnue » pour le joueur.
-    if (!public && !is_op) || !crate::completion::COMMAND_NAMES.contains(&cmd.as_str()) {
+    if !public && !is_op {
         return unknown_command(line);
     }
     let name_of =
@@ -50,7 +54,16 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
         }
     };
     match cmd.as_str() {
-        "help" => vec![HELP.into()],
+        "help" => {
+            let mut out = vec![HELP.to_string()];
+            let extra: Vec<String> =
+                server.plugins.lock().command_names().into_iter().filter(|(_, op)| is_op || !op).map(|(n, _)| format!("/{n}")).collect();
+            if !extra.is_empty() {
+                out.push(format!("Commandes des plugins : {}", extra.join(", ")));
+            }
+            out
+        }
+        "plugins" => crate::plugins::admin_command(server, &args[1..]),
         "list" => {
             let names: Vec<String> = server.sessions.iter().map(|s| s.p.name.clone()).collect();
             vec![format!("Il y a {} joueur(s) sur {} : {}", names.len(), server.opts.max_players, names.join(", "))]

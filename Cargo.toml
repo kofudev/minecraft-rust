@@ -45,6 +45,10 @@ wgpu = "24.0.5"
 winit = "0.30.13"
 pollster = "0.4.0"
 rodio = { version = "0.20.1", default-features = false, features = ["vorbis", "wav"] }
+# Plugins serveur (scripts Rhai en bac à sable) ; `sync` : moteur partageable avec le thread serveur.
+rhai = { version = "1.27.0", features = ["sync"] }
+# Arrêt propre du serveur dédié sur Ctrl+C / SIGTERM (docker stop, panel Pterodactyl).
+ctrlc = { version = "3", features = ["termination"] }
 
 [profile.dev]
 opt-level = 1
