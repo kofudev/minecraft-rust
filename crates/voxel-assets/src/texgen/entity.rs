@@ -56,6 +56,7 @@ pub const NAMES: &[&str] = &[
     "wolf/wolf_angry",
     "wolf/wolf_collar",
     "silverfish",
+    "enchanting_table_book",
     "armor/leather_layer_1",
     "armor/leather_layer_2",
     "armor/leather_layer_1_overlay",
@@ -88,12 +89,49 @@ fn armor(r: &mut Rng, name: &str) -> RgbaImage {
     };
     let overlay = name.ends_with("overlay");
     let mut img = new_img(64, 32);
-    let mut boxes: Vec<(i32, i32, i32, i32, i32)> = vec![(16, 16, 8, 12, 4), (0, 16, 4, 12, 4)];
-    if !layer2 {
-        boxes.extend([(0, 0, 8, 8, 8), (40, 16, 4, 12, 4)]);
+    // Pièces : (u, v, w, h, d, rôle). Le calque 1 porte casque, plastron (torse + épaulières) et bottes
+    // (boîtes des jambes) ; le calque 2 les jambières (ceinture + cuisses).
+    #[derive(Clone, Copy, PartialEq)]
+    enum Piece {
+        Helmet,
+        Chest,
+        Shoulder,
+        Boot,
+        Belt,
+        Thigh,
     }
-    for (u, v, w, h, d) in boxes {
+    let pieces: Vec<(i32, i32, i32, i32, i32, Piece)> = if layer2 {
+        vec![(16, 16, 8, 12, 4, Piece::Belt), (0, 16, 4, 12, 4, Piece::Thigh)]
+    } else {
+        vec![
+            (0, 0, 8, 8, 8, Piece::Helmet),
+            (16, 16, 8, 12, 4, Piece::Chest),
+            (40, 16, 4, 12, 4, Piece::Shoulder),
+            (0, 16, 4, 12, 4, Piece::Boot),
+        ]
+    };
+    // Parties couvertes (dessin original) : visage dégagé, épaulières courtes, bottes basses, jambières
+    // de la taille aux chevilles. Le reste reste transparent pour laisser voir le corps.
+    let covered = |p: Piece, f: Face, x: i32, y: i32, w: i32| -> bool {
+        match p {
+            Piece::Helmet => match f {
+                Face::Bottom => false,
+                Face::Front => y <= 1 || ((x == 0 || x == w - 1) && y <= 5),
+                Face::Left | Face::Right => y <= 6,
+                _ => true,
+            },
+            Piece::Chest => f != Face::Bottom,
+            Piece::Shoulder => f == Face::Top || (!matches!(f, Face::Bottom) && y <= 4),
+            Piece::Boot => f == Face::Bottom || (!matches!(f, Face::Top) && y >= 8),
+            Piece::Belt => !matches!(f, Face::Top | Face::Bottom) && y >= 8,
+            Piece::Thigh => f == Face::Top || (!matches!(f, Face::Bottom) && y <= 9),
+        }
+    };
+    for (u, v, w, h, d, piece) in pieces {
         paint_box(&mut img, u, v, w, h, d, |f, x, y| {
+            if !covered(piece, f, x, y, w) {
+                return [0; 4];
+            }
             if overlay {
                 // Coutures du cuir : points clairs sur les bords des faces.
                 return if (x + y) % 4 == 0 && (x == 0 || y == 0) && !matches!(f, Face::Top | Face::Bottom) {
@@ -102,25 +140,46 @@ fn armor(r: &mut Rng, name: &str) -> RgbaImage {
                     [0; 4]
                 };
             }
-            let k = match f {
-                Face::Top => 1.1,
-                Face::Bottom => 0.7,
-                _ => 1.0 - 0.015 * y as f32,
+            let fw = match f {
+                Face::Left | Face::Right => d,
+                _ => w,
             };
-            let mut c = shade(base, k * (1.0 + (r.f() - 0.5) * 0.12));
+            let k = match f {
+                Face::Top => 1.12,
+                Face::Bottom => 0.72,
+                Face::Front => 1.0,
+                _ => 0.9,
+            };
+            let mut c = shade(base, k * (1.0 + (r.f() - 0.5) * 0.1));
             if mat == "chainmail" && (x + y) % 2 == 0 {
-                c = shade(c, 0.78);
+                c = shade(c, 0.72);
             }
-            if x % 4 == 1 && y % 5 == 2 {
-                c = shade(c, 1.2);
+            // Arêtes : bord haut éclairé, bords latéraux et bas assombris (relief des plaques).
+            let last_row = match piece {
+                Piece::Shoulder => 4,
+                Piece::Thigh => 9,
+                Piece::Helmet if matches!(f, Face::Left | Face::Right | Face::Front) => 5,
+                _ => h - 1,
+            };
+            if !matches!(f, Face::Top | Face::Bottom) {
+                if y == 0 || (piece == Piece::Boot && y == 8) || (piece == Piece::Belt && y == 8) {
+                    c = shade(c, 1.25);
+                } else if x == 0 || x == fw - 1 || y == last_row {
+                    c = shade(c, 0.74);
+                }
+                // Rivets clairs sur les plaques de métal.
+                if mat != "leather" && mat != "chainmail" && (x == 1 || x == fw - 2) && (y == 2 || y == 10) && fw > 3 {
+                    c = shade(base, 1.45);
+                }
             }
             c
         });
     }
-    if !overlay && !layer2 {
-        // Fente de visière sur le devant du casque.
+    if !overlay && !layer2 && mat != "leather" {
+        // Arête du nasal sur le devant du casque.
         let (fx, fy) = front(0, 0, 8);
-        img.hline(fx + 1, fy + 4, 6, shade(base, 0.35));
+        img.put(fx + 3, fy + 2, shade(base, 0.8));
+        img.put(fx + 4, fy + 2, shade(base, 0.8));
     }
     img
 }
@@ -804,6 +863,57 @@ pub fn generate(name: &str) -> RgbaImage {
             ];
             for (i, b) in B.iter().enumerate() {
                 fill_box(&mut img, r, *b, shade(c, if i >= 7 { 0.8 } else { 1.0 }), 0.12);
+            }
+            img
+        }
+        "enchanting_table_book" => {
+            // Livre de la table d'enchantement (dessin original), UV du `BookModel` : couvertures
+            // (0,0) et (16,0) 12x10 recto/verso, dos (12,0) 4x10, blocs de pages (0,10) et (12,10),
+            // page volante (24,10) 10x8.
+            let mut img = new_img(64, 32);
+            let leather = rgb(0x6A2E1E);
+            for (u, w) in [(0, 12), (16, 12)] {
+                for y in 0..10 {
+                    for x in 0..w {
+                        let back = x >= w / 2; // face intérieure de la couverture
+                        let edge = y == 0 || y == 9 || x == 0 || x == w - 1 || x == w / 2 - 1 || x == w / 2;
+                        let c = if back {
+                            rgb(0x8A5A3A)
+                        } else if edge {
+                            rgb(0xC89A3A)
+                        } else {
+                            shade(leather, 0.9 + ((x * 5 + y * 3) % 4) as f32 * 0.05)
+                        };
+                        img.put(u + x, y, c);
+                    }
+                }
+                // Motif doré sur la couverture.
+                img.put(u + 2, 4, rgb(0xE8C060));
+                img.put(u + 3, 5, rgb(0xE8C060));
+                img.put(u + 2, 5, rgb(0x9A3A8A));
+            }
+            for y in 0..10 {
+                for x in 12..16 {
+                    img.put(x, y, if y == 0 || y == 9 { rgb(0xC89A3A) } else { shade(leather, 0.75) });
+                }
+            }
+            // Pages : tranche crème, faces lignées d'écriture violette pâle.
+            for (u, v) in [(0, 10), (12, 10)] {
+                for y in 0..9 {
+                    for x in 0..12 {
+                        img.put(u + x, v + y, if y == 0 { rgb(0xE6DCC0) } else { rgb(0xF2EAD2) });
+                    }
+                }
+                for y in (13..19).step_by(2) {
+                    img.hline(u + 2, y, 3, rgb(0xA898B8));
+                    img.hline(u + 8, y, 3, rgb(0xA898B8));
+                }
+            }
+            for y in 10..18 {
+                for x in 24..34 {
+                    let line = (y - 10) % 2 == 1 && (1..4).contains(&((x - 24) % 5)) && y < 17;
+                    img.put(x, y, if line { rgb(0xA898B8) } else { rgb(0xF6EFDA) });
+                }
             }
             img
         }

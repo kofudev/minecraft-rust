@@ -212,6 +212,57 @@ impl JavaRandom {
     }
 }
 
+/// Livre flottant de la table d'enchantement (`BookModel`, texture 64x32) : couvertures, dos,
+/// blocs de pages et deux pages qui tournent.
+pub fn enchant_book() -> EntityModel {
+    EntityModel {
+        texture: "entity/enchanting_table_book",
+        tex_w: 64.0,
+        tex_h: 32.0,
+        parts: vec![
+            Part::new("cover_right", [0.0, 0.0, -1.0]).cube(0.0, 0.0, [-6.0, -5.0, -0.005], [6.0, 10.0, 0.005], 0.0),
+            Part::new("cover_left", [0.0, 0.0, 1.0]).cube(16.0, 0.0, [0.0, -5.0, -0.005], [6.0, 10.0, 0.005], 0.0),
+            Part::new("spine", [0.0, 0.0, 0.0]).cube(12.0, 0.0, [-1.0, -5.0, 0.0], [2.0, 10.0, 0.005], 0.0).rot(0.0, PI / 2.0, 0.0),
+            Part::new("pages_right", [0.0, 0.0, 0.0]).cube(0.0, 10.0, [0.0, -4.0, -0.99], [5.0, 8.0, 1.0], 0.0),
+            Part::new("pages_left", [0.0, 0.0, 0.0]).cube(12.0, 10.0, [0.0, -4.0, -0.01], [5.0, 8.0, 1.0], 0.0),
+            Part::new("flip_right", [0.0, 0.0, 0.0]).cube(24.0, 10.0, [0.0, -4.0, 0.0], [5.0, 8.0, 0.005], 0.0),
+            Part::new("flip_left", [0.0, 0.0, 0.0]).cube(24.0, 10.0, [0.0, -4.0, 0.0], [5.0, 8.0, 0.005], 0.0),
+        ],
+        baby: BIPED_BABY,
+        death_rot: 0.0,
+        shadow: 0.0,
+    }
+}
+
+/// `BookModel.setBookState` : ouverture `open` (0..1), pages qui tournent `flip_r`/`flip_l` (0..1).
+pub fn set_book_state(m: &mut EntityModel, tick: f32, flip_r: f32, flip_l: f32, open: f32) {
+    let f = ((tick * 0.02).sin() * 0.1 + 1.25) * open;
+    let s = f.sin();
+    for p in m.parts.iter_mut() {
+        match p.name {
+            "cover_right" => p.rot.y = PI + f,
+            "cover_left" => p.rot.y = -f,
+            "pages_right" => {
+                p.rot.y = f;
+                p.pivot.x = s;
+            }
+            "pages_left" => {
+                p.rot.y = -f;
+                p.pivot.x = s;
+            }
+            "flip_right" => {
+                p.rot.y = f - f * 2.0 * flip_r;
+                p.pivot.x = s;
+            }
+            "flip_left" => {
+                p.rot.y = f - f * 2.0 * flip_l;
+                p.pivot.x = s;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Modèle vanilla d'un type d'entité vivante (None = pas de modèle connu).
 pub fn model_for(type_name: &str) -> Option<EntityModel> {
     let t = type_name.strip_prefix("minecraft:").unwrap_or(type_name);

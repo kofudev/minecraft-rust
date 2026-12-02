@@ -3,7 +3,9 @@
 //! chaque frame puis dessinée par texture (peu d'entités : coût CPU faible, aucun buffer par entité).
 use super::blockinfo::{face_shade, BlockTables, Tint};
 use super::camera::Camera;
-use super::entity_models::{animate, armor_model, emit_cube, model_for, sheep_wool, Anim, CubeVertex, EntityModel};
+use super::entity_models::{
+    animate, armor_model, emit_cube, enchant_book, model_for, set_book_state, sheep_wool, Anim, CubeVertex, EntityModel,
+};
 use super::gpu::{self, DepthMode, GpuCtx};
 use crate::game::world::{ClientEntity, ClientWorld};
 use crate::gfx::Gfx;
@@ -90,7 +92,73 @@ pub struct EntityRenderer {
     swell_start: FxHashMap<u32, f32>,
     /// Slimes/cubes de magma : (âge du dernier tick, au sol, squishAmount, squishFactor, précédent).
     squish: FxHashMap<u32, (u32, bool, f32, f32, f32)>,
+    /// Livres flottants des tables d'enchantement proches (état d'animation par position).
+    books: FxHashMap<BlockPos, BookAnim>,
+    /// Positions des tables d'enchantement autour de la caméra (rafraîchies périodiquement).
+    book_tables: Vec<BlockPos>,
+    book_scan: u32,
+    book_clock: std::time::Instant,
     pub rendered: usize,
+}
+
+/// `EnchantingTableTileEntity` côté client : ouverture, orientation et pages (valeurs du tick courant
+/// et du précédent pour l'interpolation).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BookAnim {
+    pub ticks: u32,
+    pub spread: f32,
+    pub prev_spread: f32,
+    pub rot: f32,
+    pub prev_rot: f32,
+    pub flip: f32,
+    pub prev_flip: f32,
+    pub flip_target: f32,
+    pub flip_speed: f32,
+}
+
+impl BookAnim {
+    /// `EnchantingTableTileEntity.bookAnimationTick` (joueur le plus proche à moins de 3 blocs).
+    pub fn tick(&mut self, rel_player: Option<(f64, f64)>, rnd: &mut u64) {
+        let mut next = || {
+            *rnd ^= *rnd << 13;
+            *rnd ^= *rnd >> 7;
+            *rnd ^= *rnd << 17;
+            (*rnd >> 11) as f32 / (1u64 << 53) as f32
+        };
+        self.prev_spread = self.spread;
+        self.prev_rot = self.rot;
+        self.prev_flip = self.flip;
+        let mut target = self.rot;
+        if let Some((dx, dz)) = rel_player {
+            target = dz.atan2(dx) as f32;
+            self.spread += 0.1;
+            if self.spread < 0.5 || next() < 0.025 {
+                let old = self.flip_target;
+                while (old - self.flip_target).abs() < 1e-3 {
+                    self.flip_target += (next() * 8.0).floor() - (next() * 8.0).floor();
+                }
+            }
+        } else {
+            target += 0.02;
+            self.spread -= 0.1;
+        }
+        let wrap = |mut a: f32| {
+            while a >= PI {
+                a -= 2.0 * PI;
+            }
+            while a < -PI {
+                a += 2.0 * PI;
+            }
+            a
+        };
+        self.rot = wrap(self.rot);
+        self.rot += wrap(target - self.rot) * 0.4;
+        self.spread = self.spread.clamp(0.0, 1.0);
+        self.ticks += 1;
+        let f = ((self.flip_target - self.flip) * 0.4).clamp(-0.2, 0.2);
+        self.flip_speed += (f - self.flip_speed) * 0.9;
+        self.flip += self.flip_speed;
+    }
 }
 
 /// Couleurs de laine (`SheepEntity.createSheepColor`) par variante de couleur 0..15.
@@ -253,6 +321,10 @@ impl EntityRenderer {
             font_cell: (font_img.width() as f32 / 16.0, font_img.height() as f32 / 16.0),
             swell_start: FxHashMap::default(),
             squish: FxHashMap::default(),
+            books: FxHashMap::default(),
+            book_tables: Vec::new(),
+            book_scan: 0,
+            book_clock: std::time::Instant::now(),
             rendered: 0,
         };
         r.set_atlas(gfx, g, atlas_view);
@@ -383,6 +455,81 @@ impl EntityRenderer {
                 let size = if e.meta.baby { shadow * 0.5 } else { shadow };
                 self.shadow(world, tables, pos, eye, size, weight);
             }
+        }
+        self.enchant_books(world, cam);
+    }
+
+    /// `EnchantmentTableTileEntityRenderer` : livre flottant au-dessus de chaque table d'enchantement
+    /// proche, qui s'ouvre et se tourne vers le joueur à moins de 3 blocs et dont les pages tournent.
+    fn enchant_books(&mut self, world: &ClientWorld, cam: &Camera) {
+        let eye = cam.eye;
+        let table = registry().default_state("enchanting_table");
+        // Recherche des tables toutes les 20 images dans un rayon de 24 blocs (±12 en hauteur).
+        if self.book_scan == 0 {
+            self.book_tables.clear();
+            let c = BlockPos::from_vec(eye);
+            for y in (c.y - 12).max(0)..=(c.y + 12).min(255) {
+                for z in c.z - 24..=c.z + 24 {
+                    for x in c.x - 24..=c.x + 24 {
+                        let p = BlockPos::new(x, y, z);
+                        if world.get(p) == table {
+                            self.book_tables.push(p);
+                        }
+                    }
+                }
+            }
+            self.books.retain(|p, _| world.get(*p) == table);
+        }
+        self.book_scan = (self.book_scan + 1) % 20;
+        // Ticks à 20 Hz depuis l'horloge du moteur de rendu.
+        let now = self.book_clock.elapsed().as_secs_f32() * 20.0;
+        let positions = self.book_tables.clone();
+        let mut model = enchant_book();
+        for p in positions {
+            let center = DVec3::new(p.x as f64 + 0.5, p.y as f64 + 0.5, p.z as f64 + 0.5);
+            if center.distance_squared(eye) > 64.0 * 64.0 {
+                continue;
+            }
+            let rel = (center - eye).as_vec3();
+            if !cam.aabb_visible(rel - Vec3::splat(1.0), rel + Vec3::splat(1.5)) {
+                continue;
+            }
+            let anim = self.books.entry(p).or_default();
+            let mut seed =
+                (p.x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (p.z as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ p.y as u64 | 1;
+            while (anim.ticks as f32) < now.floor() {
+                // Joueur (caméra) le plus proche à moins de 3 blocs du centre de la table.
+                let d = eye - center;
+                let near = (d.length_squared() < 9.0).then_some((d.x, d.z));
+                seed = seed.wrapping_add(anim.ticks as u64);
+                anim.tick(near, &mut seed);
+                if anim.ticks as f32 + 40.0 < now {
+                    // Rattrapage borné (table rechargée après une longue absence).
+                    anim.ticks = now as u32;
+                }
+            }
+            let a = *anim;
+            let pt = now.fract();
+            let tick = a.ticks as f32 + pt;
+            let mut rot = a.rot - a.prev_rot;
+            while rot >= PI {
+                rot -= 2.0 * PI;
+            }
+            while rot < -PI {
+                rot += 2.0 * PI;
+            }
+            let rot = a.prev_rot + rot * pt;
+            let flip = a.prev_flip + (a.flip - a.prev_flip) * pt;
+            let f4 = (((flip + 0.25).fract()) * 1.6 - 0.3).clamp(0.0, 1.0);
+            let f5 = (((flip + 0.75).fract()) * 1.6 - 0.3).clamp(0.0, 1.0);
+            let spread = a.prev_spread + (a.spread - a.prev_spread) * pt;
+            set_book_state(&mut model, tick, f4, f5, spread);
+            let base = DVec3::new(p.x as f64 + 0.5, p.y as f64 + 0.75, p.z as f64 + 0.5) - eye;
+            let root = Mat4::from_translation(base.as_vec3() + Vec3::new(0.0, 0.1 + (tick * 0.1).sin() * 0.01, 0.0))
+                * Mat4::from_rotation_y(-rot)
+                * Mat4::from_rotation_z(80f32.to_radians());
+            let light = Self::light_at(world, p.up(), false);
+            self.emit_model(&model, &root, "entity/enchanting_table_book", [1.0; 3], light, false, false);
         }
     }
 

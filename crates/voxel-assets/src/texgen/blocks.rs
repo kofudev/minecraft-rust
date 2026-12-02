@@ -2201,18 +2201,50 @@ fn special(name: &str, r: &mut Rng) -> Option<RgbaImage> {
             i.rect(5, 5, 6, 6, rgb(0xF0FFFF));
             i
         }
+        // Table d'enchantement (dessin original) : dessus en tissu pourpre bordé d'or sur un cadre
+        // d'obsidienne, avec un diamant serti à chaque coin ; côtés : drapé pourpre à franges dorées.
+        // Le modèle fait 12 px de haut : seules les lignes 4..16 des côtés sont visibles.
         "enchanting_table_top" => {
-            let mut i = noise_tex(r, 16, 16, rgb(0x8A2A2A), 0.8, 1.1, 4);
-            i.frame(0, 0, 16, 16, rgb(0x2A1A3A));
-            i.rect(4, 4, 8, 8, rgb(0xE8E0C8));
-            i.vline(7, 4, 8, rgb(0x8A6A4A));
+            let mut i = noise_tex(r, 16, 16, mat("obsidian"), 0.8, 2.0, 4);
+            let cloth = rgb(0xA0242C);
+            for y in 2..14 {
+                for x in 2..14 {
+                    let n = ((x * 7 + y * 13) % 5) as f32 * 0.03;
+                    let edge = x == 2 || y == 2 || x == 13 || y == 13;
+                    i.put(x, y, if edge { rgb(0xD8A93A) } else { shade(cloth, 0.9 + n) });
+                }
+            }
+            // Motif central discret (losange de fil plus sombre).
+            for k in 0..4 {
+                for (x, y) in [(7 - k, 4 + k), (8 + k, 4 + k), (7 - k, 11 - k), (8 + k, 11 - k)] {
+                    i.put(x, y, shade(cloth, 0.7));
+                }
+            }
+            for (x, y) in [(0, 0), (13, 0), (0, 13), (13, 13)] {
+                i.rect(x + 1, y + 1, 2, 2, rgb(0x5CEAD8));
+                i.put(x + 1, y + 1, rgb(0xC8FFF8));
+                i.put(x + 2, y + 2, rgb(0x1A7F7A));
+            }
             i
         }
         "enchanting_table_side" | "enchanting_table_bottom" => {
             let mut i = noise_tex(r, 16, 16, mat("obsidian"), 0.8, 2.0, 4);
             if name.ends_with("side") {
-                i.rect(0, 0, 16, 4, rgb(0x8A2A2A));
-                i.hline(0, 4, 16, rgb(0xE0C040));
+                let cloth = rgb(0xA0242C);
+                for y in 0..7 {
+                    for x in 0..16 {
+                        i.put(x, y, shade(cloth, if y == 6 { 0.75 } else { 0.92 + ((x + y) % 3) as f32 * 0.04 }));
+                    }
+                }
+                i.hline(0, 7, 16, rgb(0xD8A93A));
+                // Franges dorées pendantes.
+                for x in (1..16).step_by(3) {
+                    i.put(x, 8, rgb(0xB8892A));
+                }
+                // Reflets violacés dans l'obsidienne.
+                for (x, y) in [(3, 11), (10, 13), (13, 10), (6, 14)] {
+                    i.put(x, y, rgb(0x4A2A6A));
+                }
             }
             i
         }

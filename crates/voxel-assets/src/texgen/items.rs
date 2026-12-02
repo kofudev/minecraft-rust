@@ -71,170 +71,6 @@ fn finish(mut img: RgbaImage, r: &mut Rng) -> RgbaImage {
 
 const HANDLE: C = rgb(0x6B4F2A);
 
-// Outils : manche en diagonale bas-gauche -> haut-droit, tête en haut à droite.
-const SWORD: [&str; 16] = [
-    "..............##",
-    ".............#l#",
-    "............#l#.",
-    "...........#l#..",
-    "..........#l#...",
-    ".........#l#....",
-    "........#l#.....",
-    ".......#l#......",
-    "..aa..#l#.......",
-    "...aa#l#........",
-    "....aa#.........",
-    "....haa.........",
-    "...h..aa........",
-    "..h.............",
-    ".k..............",
-    "................",
-];
-const PICKAXE: [&str; 16] = [
-    "................",
-    "....######......",
-    "...#llllll##....",
-    "....####llll#...",
-    "........##ll#...",
-    ".......h..#l#...",
-    "......h...#l##..",
-    ".....h.....#l#..",
-    "....h......#l#..",
-    "...h........##..",
-    "..h.............",
-    ".h..............",
-    "................",
-    "................",
-    "................",
-    "................",
-];
-const AXE: [&str; 16] = [
-    "................",
-    ".......##.......",
-    "......#ll##.....",
-    ".....#llll##....",
-    ".....#lll#h#....",
-    "......###h......",
-    "........h.......",
-    ".......h........",
-    "......h.........",
-    ".....h..........",
-    "....h...........",
-    "...h............",
-    "..h.............",
-    "................",
-    "................",
-    "................",
-];
-const SHOVEL: [&str; 16] = [
-    "................",
-    "..........###...",
-    ".........#lll#..",
-    "........#llll#..",
-    "........#lll#...",
-    ".......h.###....",
-    "......h.........",
-    ".....h..........",
-    "....h...........",
-    "...h............",
-    "..h.............",
-    ".h..............",
-    "................",
-    "................",
-    "................",
-    "................",
-];
-const HOE: [&str; 16] = [
-    "................",
-    ".....#####......",
-    "....#llll#h.....",
-    ".....###.h......",
-    "........h.......",
-    ".......h........",
-    "......h.........",
-    ".....h..........",
-    "....h...........",
-    "...h............",
-    "..h.............",
-    ".h..............",
-    "................",
-    "................",
-    "................",
-    "................",
-];
-
-const HELMET: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "....########....",
-    "...#llllllll#...",
-    "...#l######l#...",
-    "...#l#....#l#...",
-    "...##......##...",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-];
-const CHESTPLATE: [&str; 16] = [
-    "................",
-    "................",
-    "..####....####..",
-    "..#ll######ll#..",
-    "..#l########l#..",
-    "..###l####l###..",
-    "....#l####l#....",
-    "....#l####l#....",
-    "....#l#ll#l#....",
-    "....#l####l#....",
-    "....#l####l#....",
-    "....########....",
-    "................",
-    "................",
-    "................",
-    "................",
-];
-const LEGGINGS: [&str; 16] = [
-    "................",
-    "................",
-    "....########....",
-    "....#llllll#....",
-    "....#l####l#....",
-    "....#l#..#l#....",
-    "....#l#..#l#....",
-    "....#l#..#l#....",
-    "....#l#..#l#....",
-    "....#l#..#l#....",
-    "....###..###....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-];
-const BOOTS: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "...###....###...",
-    "...#l#....#l#...",
-    "...#l#....#l#...",
-    "...#l#....#l#...",
-    "..##l#....#l##..",
-    "..#ll#....#ll#..",
-    "..####....####..",
-    "................",
-    "................",
-    "................",
-    "................",
-];
 const INGOT: [&str; 16] = [
     "................",
     "................",
@@ -718,25 +554,218 @@ fn compass(r: &mut Rng, frame: usize, clock: bool) -> RgbaImage {
     img
 }
 
+/// Contour sombre : chaque pixel transparent voisin (4-connexe) d'un pixel opaque prend `f(voisin)`.
+fn outline(img: &mut RgbaImage, f: impl Fn(C) -> C) {
+    let src = img.clone();
+    for y in 0..16 {
+        for x in 0..16 {
+            if src.at(x, y)[3] != 0 {
+                continue;
+            }
+            let n = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)].into_iter().map(|(a, b)| src.at(a, b)).find(|p| p[3] > 0);
+            if let Some(p) = n {
+                img.put(x, y, f(p));
+            }
+        }
+    }
+}
+
+/// Outils (dessin original) : le manche suit l'anti-diagonale bas-gauche → haut-droit.
+/// Repère tourné : `s = x + y` (travers du manche, 15-16 = axe) et `w = x - y` (le long du manche,
+/// croissant vers le haut-droit). Volumes ombrés en 3 tons + contour sombre teinté.
 fn tool(r: &mut Rng, kind: &str, mat: &str) -> Option<RgbaImage> {
     let (main, dark) = palette::tool_material(mat)?;
-    let rows: &[&str] = match kind {
-        "sword" => &SWORD,
-        "pickaxe" => &PICKAXE,
-        "axe" => &AXE,
-        "shovel" => &SHOVEL,
-        "hoe" => &HOE,
-        _ => return None,
-    };
-    let img = tpl(rows, &|ch| match ch {
-        '#' => Some(main),
-        'l' => Some(shade(main, 1.15)),
-        'a' => Some(dark),
-        'h' => Some(HANDLE),
-        'k' => Some(shade(main, 0.8)),
+    let (hl, hd) = (HANDLE, shade(HANDLE, 0.68));
+    let (ml, mm, md) = (shade(main, 1.28), main, shade(main, 0.74));
+    let handle = |s: i32, w: i32, top: i32| (s == 15 || s == 16) && (-14..=top).contains(&w);
+    let hcol = |s: i32| if s == 15 { hl } else { hd };
+    let mut img = new_img(16, 16);
+    for y in 0..16i32 {
+        for x in 0..16i32 {
+            let (s, w) = (x + y, x - y);
+            let c = match kind {
+                "sword" => {
+                    if (14..=16).contains(&s) && (-3..=12).contains(&w) || (s == 15 && w == 13) {
+                        Some(match s {
+                            14 => ml,
+                            15 => mm,
+                            _ => md,
+                        })
+                    } else if (w == -5 || w == -6) && (12..=19).contains(&s) {
+                        Some(if w == -5 { shade(dark, 1.25) } else { dark })
+                    } else if (s == 15 || s == 16) && (-11..=-7).contains(&w) {
+                        Some(hcol(s))
+                    } else if (s == 15 || s == 16) && (-13..=-12).contains(&w) {
+                        Some(dark)
+                    } else {
+                        None
+                    }
+                }
+                "pickaxe" => {
+                    let (dx, dy) = (x as f32 + 0.5 - 2.0, y as f32 + 0.5 - 14.0);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    let cos = (dx - dy) / (std::f32::consts::SQRT_2 * d.max(0.01));
+                    if (10.9..=12.9).contains(&d) && cos >= 0.72 {
+                        Some(if cos < 0.79 {
+                            md
+                        } else if d > 11.9 {
+                            ml
+                        } else {
+                            mm
+                        })
+                    } else if handle(s, w, 7) {
+                        Some(hcol(s))
+                    } else {
+                        None
+                    }
+                }
+                "axe" => {
+                    let head = (0..=8).contains(&w) && (9..=14).contains(&s) && !(s < 11 && !(2..=7).contains(&w));
+                    if head {
+                        Some(if s <= 10 {
+                            ml
+                        } else if s == 14 {
+                            md
+                        } else {
+                            mm
+                        })
+                    } else if handle(s, w, 8) {
+                        Some(hcol(s))
+                    } else {
+                        None
+                    }
+                }
+                "shovel" => {
+                    let blade = (13..=18).contains(&s)
+                        && (4..=11).contains(&w)
+                        && !(w >= 10 && (s == 13 || s == 18))
+                        && !(w == 11 && (s == 14 || s == 17));
+                    if blade {
+                        Some(if s <= 14 {
+                            ml
+                        } else if s >= 17 {
+                            md
+                        } else {
+                            mm
+                        })
+                    } else if handle(s, w, 4) {
+                        Some(hcol(s))
+                    } else {
+                        None
+                    }
+                }
+                "hoe" => {
+                    let head = ((6..=8).contains(&w) && (9..=16).contains(&s)) || ((4..=5).contains(&w) && (9..=10).contains(&s));
+                    if head {
+                        Some(if w == 8 {
+                            ml
+                        } else if w <= 6 {
+                            md
+                        } else {
+                            mm
+                        })
+                    } else if handle(s, w, 7) {
+                        Some(hcol(s))
+                    } else {
+                        None
+                    }
+                }
+                _ => return None,
+            };
+            if let Some(c) = c {
+                img.put(x, y, c);
+            }
+        }
+    }
+    texture_sprite(&mut img, r, 0.06);
+    outline(&mut img, |c| shade(c, 0.32));
+    Some(img)
+}
+
+// Armures (dessin original revu) : 'o' contour, 'l' reflet, 'm' teinte, 'd' ombre.
+const HELMET: [&str; 16] = [
+    "................",
+    "................",
+    "................",
+    "....oooooooo....",
+    "...ollllllllo...",
+    "..olmmmmmmmmdo..",
+    "..olmmmmmmmmdo..",
+    "..olmdoooodmdo..",
+    "..olmo....omdo..",
+    "..olmo....omdo..",
+    "..oddo....oddo..",
+    "..oooo....oooo..",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const CHESTPLATE: [&str; 16] = [
+    "................",
+    "..oooo....oooo..",
+    ".ollmmoooommmdo.",
+    ".olmmmmmmmmmmdo.",
+    ".olmmmmmmmmmmdo.",
+    ".oddolmmmmdoddo.",
+    ".oooolmmmmdoooo.",
+    "....olmmmmdo....",
+    "....olmmmmdo....",
+    "....olmmmmdo....",
+    "....olmmmmdo....",
+    "....oddddddo....",
+    "....oooooooo....",
+    "................",
+    "................",
+    "................",
+];
+const LEGGINGS: [&str; 16] = [
+    "................",
+    "................",
+    "...ooooooooooo..",
+    "...olmmmmmmmdo..",
+    "...olmmdolmmdo..",
+    "...olmdo.olmdo..",
+    "...olmdo.olmdo..",
+    "...olmdo.olmdo..",
+    "...olmdo.olmdo..",
+    "...olmdo.olmdo..",
+    "...olmdo.olmdo..",
+    "...oddo..oddo...",
+    "...oooo..oooo...",
+    "................",
+    "................",
+    "................",
+];
+const BOOTS: [&str; 16] = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "..ooooo..ooooo..",
+    "..olmdo..olmdo..",
+    "..olmdo..olmdo..",
+    "..olmdo..olmdo..",
+    ".oolmdo..olmdoo.",
+    ".ollmdo..olmmdo.",
+    ".oddddo..oddddo.",
+    ".oooooo..oooooo.",
+    "................",
+    "................",
+];
+
+fn armor_sprite(rows: &[&str], main: C, r: &mut Rng) -> RgbaImage {
+    let mut img = tpl(rows, &|ch| match ch {
+        'o' => Some(shade(main, 0.34)),
+        'l' => Some(shade(main, 1.3)),
+        'm' => Some(main),
+        'd' => Some(shade(main, 0.72)),
         _ => None,
     });
-    Some(finish(img, r))
+    texture_sprite(&mut img, r, 0.06);
+    img
 }
 
 fn armor(r: &mut Rng, kind: &str, mat: &str) -> Option<RgbaImage> {
@@ -750,12 +779,21 @@ fn armor(r: &mut Rng, kind: &str, mat: &str) -> Option<RgbaImage> {
         "boots" => &BOOTS,
         _ => return None,
     };
-    let mut img = mk(rows, main, main, r);
+    let mut img = armor_sprite(rows, main, r);
     if mat == "leather" {
         map_px(&mut img, |_, _, c| to_gray(c));
     }
     if mat == "chainmail" {
-        map_px(&mut img, |x, y, c| if c[3] > 0 && (x + y) % 2 == 0 { shade(c, 0.7) } else { c });
+        // Mailles : un pixel sur deux assombri à l'intérieur (pas sur le contour).
+        let src = img.clone();
+        map_px(&mut img, |x, y, c| {
+            let inner = c[3] > 0 && luma(c) > luma(shade(main, 0.5));
+            if inner && (x + y) % 2 == 0 && src.at(x as i32, y as i32 - 1)[3] > 0 {
+                shade(c, 0.66)
+            } else {
+                c
+            }
+        });
     }
     Some(img)
 }
@@ -1274,7 +1312,7 @@ fn special(name: &str, r: &mut Rng) -> Option<RgbaImage> {
         }
         "heart_of_the_sea" => blob(r, rgb(0x2A8AC8), 5.0, true),
         "scute" => blob(r, rgb(0x4FA34A), 4.6, false),
-        "turtle_helmet" => mk(&HELMET, rgb(0x4FA34A), rgb(0x4FA34A), r),
+        "turtle_helmet" => armor_sprite(&HELMET, rgb(0x4FA34A), r),
         "elytra" | "broken_elytra" => {
             let mut img = new_img(16, 16);
             for y in 2..14i32 {

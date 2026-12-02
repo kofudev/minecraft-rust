@@ -443,17 +443,35 @@ fn hopper() -> RgbaImage {
 fn enchanting_table() -> RgbaImage {
     let mut img = sheet();
     panel(&mut img, 0, 0, 176, 166, true, true);
-    // Socle sombre à la place du livre 3D (dessin original, le client ne rend pas le livre).
-    img.rect(8, 14, 46, 57, rgb(0x2A2530));
-    img.frame(8, 14, 46, 57, OUT);
-    img.rect(10, 16, 42, 53, rgb(0x3B2F4A));
-    img.rect(18, 30, 26, 22, rgb(0x6B3FA0));
-    img.frame(18, 30, 26, 22, rgb(0x2A1848));
-    img.vline(31, 30, 22, rgb(0x2A1848));
-    img.hline(22, 36, 6, rgb(0xC9B6E8));
-    img.hline(35, 36, 6, rgb(0xC9B6E8));
-    img.hline(22, 41, 6, rgb(0xC9B6E8));
-    img.hline(35, 41, 6, rgb(0xC9B6E8));
+    // Niche du livre (dessin original) : livre ouvert vu de face au-dessus des deux emplacements.
+    img.rect(8, 14, 46, 30, rgb(0x2A2530));
+    img.frame(8, 14, 46, 30, OUT);
+    img.rect(9, 15, 44, 28, rgb(0x34293F));
+    // Halo violet diffus derrière le livre.
+    for y in 16..42 {
+        for x in 10..52 {
+            let (dx, dy) = ((x - 31) as f32 / 20.0, (y - 29) as f32 / 12.0);
+            let k = (1.0 - (dx * dx + dy * dy)).max(0.0);
+            if k > 0.0 {
+                img.put(x, y, mix(rgb(0x34293F), rgb(0x6A4A9A), k * 0.7));
+            }
+        }
+    }
+    // Couverture (cuir brun, coins dorés) puis pages crème lignées.
+    img.rect(13, 19, 37, 21, rgb(0x5A2618));
+    img.frame(13, 19, 37, 21, rgb(0x2A1008));
+    for (x, y) in [(13, 19), (48, 19), (13, 38), (48, 38)] {
+        img.rect(x, y, 2, 2, rgb(0xD8A93A));
+    }
+    img.rect(15, 20, 16, 18, rgb(0xF2EAD2));
+    img.rect(32, 20, 16, 18, rgb(0xF2EAD2));
+    img.vline(31, 20, 18, rgb(0x8A6A4A));
+    img.vline(15, 20, 18, rgb(0xD8CCA8));
+    img.vline(47, 20, 18, rgb(0xD8CCA8));
+    for y in (23..36).step_by(3) {
+        img.hline(17, y, 12, rgb(0xA898B8));
+        img.hline(34, y, if y > 30 { 7 } else { 12 }, rgb(0xA898B8));
+    }
     slot(&mut img, 14, 46); // objet (15,47)
     slot(&mut img, 34, 46); // lapis (35,47)
     player_inventory(&mut img, 84, 142);
