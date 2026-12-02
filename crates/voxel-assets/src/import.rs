@@ -301,9 +301,30 @@ pub fn load_pack(root: &Path) -> Result<RawPack, ImportError> {
     // 32 Mpx (128 Mio RGBA) : un pack vanilla 1.16.5 en utilise une petite fraction.
     let mut pixel_budget: u64 = 32 << 20;
     let mut pack = RawPack::default();
-    for (rel, path) in walk(&base.join("textures"), &mut budget) {
+    let t0 = std::time::Instant::now();
+    let files = walk(&base.join("textures"), &mut budget);
+    // Lecture + décodage des PNG en parallèle (des milliers de fichiers), puis budget appliqué dans l'ordre.
+    let pngs: Vec<&(String, PathBuf)> = files.iter().filter(|(rel, _)| rel.ends_with(".png")).collect();
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8);
+    let chunk = pngs.len().div_ceil(threads).max(1);
+    let decoded: FxHashMap<&str, Option<RgbaImage>> = std::thread::scope(|sc| {
+        let handles: Vec<_> = pngs
+            .chunks(chunk)
+            .map(|part| {
+                sc.spawn(move || {
+                    part.iter()
+                        .map(|(rel, path)| (rel.as_str(), read_bounded(path, MAX_PNG).as_deref().and_then(decode_png)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let mut decoded = decoded;
+    for (rel, path) in &files {
+        let rel = rel.as_str();
         if let Some(name) = rel.strip_suffix(".png.mcmeta") {
-            if let Some(s) = read_bounded(&path, MAX_JSON).and_then(|d| String::from_utf8(d).ok()) {
+            if let Some(s) = read_bounded(path, MAX_JSON).and_then(|d| String::from_utf8(d).ok()) {
                 pack.mcmeta.insert(name.to_string(), s);
             }
         } else if let Some(name) = rel.strip_suffix(".png") {
@@ -311,7 +332,7 @@ pub fn load_pack(root: &Path) -> Result<RawPack, ImportError> {
                 log::warn!("import : budget total de pixels épuisé, texture {rel} ignorée");
                 continue;
             }
-            match read_bounded(&path, MAX_PNG).as_deref().and_then(decode_png) {
+            match decoded.remove(rel).flatten() {
                 Some(img) => {
                     // Budget cumulé (audit M2) : borne la mémoire totale même avec beaucoup de grandes images.
                     let px = img.width() as u64 * img.height() as u64;
@@ -339,7 +360,13 @@ pub fn load_pack(root: &Path) -> Result<RawPack, ImportError> {
     if let Some(s) = read_bounded(&base.join("lang").join("fr_fr.json"), MAX_JSON).and_then(|d| String::from_utf8(d).ok()) {
         pack.lang = parse_lang(&s);
     }
+    let t1 = std::time::Instant::now();
     pack.sounds = load_sounds(&base);
+    log::info!(
+        "import : textures et modèles en {:.0} ms, sons en {:.0} ms",
+        (t1 - t0).as_secs_f64() * 1000.0,
+        t1.elapsed().as_secs_f64() * 1000.0
+    );
     if pack.textures.is_empty() && pack.models.is_empty() && pack.sounds.events.is_empty() {
         return Err(ImportError::Empty(root.display().to_string()));
     }
