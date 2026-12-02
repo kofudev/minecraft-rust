@@ -49,6 +49,8 @@ rhai = { version = "1.27.0", features = ["sync"] }
 ctrlc = { version = "3", features = ["termination"] }
 # Comptes des joueurs du serveur dédié (mots de passe hachés Argon2id).
 argon2 = { version = "0.5", features = ["std"] }
+# Presse-papiers du client (copier-coller dans le tchat et les champs texte).
+arboard = { version = "3", default-features = false }
 
 [profile.dev]
 opt-level = 1
