@@ -155,6 +155,8 @@ pub struct PlayerState {
     pub xp_total: u32,
     pub spawn: Option<BlockPos>,
     pub dig: Option<DigState>,
+    /// Casse terminée trop tôt côté client, effectuée à 100 % (`receivedFinishDiggingPacket`).
+    pub delayed_dig: Option<DigState>,
     pub dead: bool,
     /// Ticks d'invulnérabilité restants (`hurtResistantTime`).
     pub hurt_resistant: u32,
@@ -295,6 +297,7 @@ impl PlayerState {
             xp_total: save.xp_total,
             spawn: save.spawn.map(|a| BlockPos::new(a[0], a[1], a[2])),
             dig: None,
+            delayed_dig: None,
             dead: save.dead || save.health <= 0.0,
             hurt_resistant: 0,
             last_damage: 0.0,
@@ -557,12 +560,17 @@ impl PlayerState {
         let in_water = physics::fluid_at(level, eye_block)
             .map(|f| f.kind == FluidKind::Water && eye.y < eye_block.y as f64 + physics::fluid_height(level, eye_block, &f) as f64)
             .unwrap_or(false);
+        // `EffectUtils.getMiningSpeedup` : max(Célérité, Puissance de conduit) ; niveau = amplificateur + 1.
+        let haste = match (self.effect_amp("haste"), self.effect_amp("conduit_power")) {
+            (None, None) => 0,
+            (a, b) => a.unwrap_or(0).max(b.unwrap_or(0)).saturating_add(1),
+        };
         DigContext {
-            on_ground: self.body.on_ground || self.abilities.flying,
+            on_ground: self.body.on_ground,
             in_water,
             aqua_affinity: self.inv.armor[3].enchantment_level("aqua_affinity") > 0,
-            haste: 0,
-            mining_fatigue: 0,
+            haste,
+            mining_fatigue: self.effect_amp("mining_fatigue").map(|a| a.saturating_add(1)).unwrap_or(0),
         }
     }
 
@@ -571,8 +579,16 @@ impl PlayerState {
         e.distance_squared(pos.center()) <= range_sq
     }
 
-    /// `C2S::Dig`.
-    pub fn handle_dig(&mut self, level: &mut Level, action: DigAction, pos: BlockPos, face: Direction) {
+    /// Progression cumulée d'une casse commencée au tick `start` (`func_229859_a_` : dureté relative
+    /// courante x (ticks écoulés + 1)).
+    fn dig_progress(&self, level: &Level, pos: BlockPos, start: u64) -> f32 {
+        let ctx = self.dig_context(level);
+        let p = items::break_progress_per_tick(self.inv.held(), level.get(pos), &ctx);
+        p * (level.time.saturating_sub(start) as f32 + 1.0)
+    }
+
+    /// `C2S::Dig` (`PlayerInteractionManager.func_225416_a` 1.16.5).
+    pub fn handle_dig(&mut self, level: &mut Level, action: DigAction, pos: BlockPos, _face: Direction) {
         if self.dead || self.mode == GameMode::Spectator {
             return;
         }
@@ -587,12 +603,13 @@ impl PlayerState {
                     self.resync_block(level, pos);
                     return;
                 }
-                // Clic gauche sur la face d'un feu : l'éteindre.
-                let fp = pos.relative(face);
-                if info(level.get(fp)).kind == Kind::Fire {
-                    level.set_block(fp, AIR, UPDATE_NEIGHBORS);
-                    level.play_sound(fp.center(), "block.fire.extinguish", SoundCategory::Blocks, 0.5, 2.6, None);
-                    return;
+                // Autre bloc encore en cours : abandonné et rétabli chez le client
+                // (« abort destroying since another started »).
+                if let Some(d) = self.dig.take() {
+                    level.broadcast(d.pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos: d.pos, stage: 255 });
+                    if d.pos != pos {
+                        self.resync_block(level, d.pos);
+                    }
                 }
                 let state = level.get(pos);
                 if registry().is_air(state) {
@@ -610,62 +627,63 @@ impl PlayerState {
                 let p = items::break_progress_per_tick(self.inv.held(), state, &ctx);
                 if p >= 1.0 {
                     self.break_block(level, pos);
-                } else if p <= 0.0 {
-                    self.resync_block(level, pos);
-                } else {
-                    self.dig = Some(DigState { pos, start_tick: level.time, state, pending_finish: false, last_stage: 255 });
+                } else if p > 0.0 {
+                    let stage = ((p * 10.0) as i32).clamp(0, 9) as u8;
+                    self.dig = Some(DigState { pos, start_tick: level.time, state, pending_finish: false, last_stage: stage });
+                    level.broadcast(pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos, stage });
                 }
             }
             DigAction::Finish => {
-                let Some(d) = self.dig.clone() else {
-                    self.resync_block(level, pos);
-                    return;
+                let d = match self.dig.take() {
+                    Some(d) if d.pos == pos => d,
+                    other => {
+                        self.dig = other;
+                        self.resync_block(level, pos);
+                        return;
+                    }
                 };
-                if d.pos != pos || level.get(pos) != d.state || !self.in_reach(pos, DIG_RANGE_SQ + 1.0) {
-                    self.dig = None;
+                level.broadcast(d.pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos, stage: 255 });
+                if registry().is_air(level.get(pos)) || !self.in_reach(pos, DIG_RANGE_SQ + 1.0) {
                     self.resync_block(level, pos);
                     return;
                 }
-                let ctx = self.dig_context(level);
-                let p = items::break_progress_per_tick(self.inv.held(), d.state, &ctx);
-                let elapsed = (level.time - d.start_tick) as f32;
                 // Tolérance vanilla : 70 % de la durée suffit, sinon casse différée à 100 %.
-                if p * (elapsed + 1.0) >= 0.7 {
-                    self.dig = None;
+                if self.dig_progress(level, pos, d.start_tick) >= 0.7 {
                     self.break_block(level, pos);
-                } else if let Some(dd) = self.dig.as_mut() {
-                    dd.pending_finish = true;
+                } else if self.delayed_dig.is_none() {
+                    self.delayed_dig = Some(DigState { pending_finish: true, ..d });
+                } else {
+                    self.resync_block(level, pos);
                 }
             }
         }
     }
 
-    /// Progression de casse visible par les autres et casse différée.
+    /// Progression de casse visible par les autres et casse différée (`PlayerInteractionManager.tick`).
     fn tick_digging(&mut self, level: &mut Level) {
+        // Casse annoncée trop tôt par le client : effectuée dès que la durée réelle est atteinte, même si
+        // le joueur a commencé un autre bloc entre-temps (sinon bloc fantôme chez le client).
+        if let Some(d) = self.delayed_dig.clone() {
+            if registry().is_air(level.get(d.pos)) {
+                self.delayed_dig = None;
+            } else if self.dig_progress(level, d.pos, d.start_tick) >= 1.0 {
+                self.delayed_dig = None;
+                self.break_block(level, d.pos);
+            }
+        }
         let Some(d) = self.dig.clone() else { return };
-        if level.get(d.pos) != d.state {
+        if registry().is_air(level.get(d.pos)) {
             self.dig = None;
             level.broadcast(d.pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos: d.pos, stage: 255 });
             return;
         }
-        let ctx = self.dig_context(level);
-        let p = items::break_progress_per_tick(self.inv.held(), d.state, &ctx);
-        let progress = p * ((level.time - d.start_tick) as f32 + 1.0);
-        if d.pending_finish && progress >= 1.0 {
-            self.dig = None;
-            self.break_block(level, d.pos);
-            return;
-        }
+        let progress = self.dig_progress(level, d.pos, d.start_tick);
         let stage = ((progress * 10.0) as i32).clamp(0, 9) as u8;
         if stage != d.last_stage {
             if let Some(dd) = self.dig.as_mut() {
                 dd.last_stage = stage;
             }
             level.broadcast(d.pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos: d.pos, stage });
-        }
-        if (level.time - d.start_tick).is_multiple_of(4) {
-            let s = info(d.state).sound;
-            level.play_sound(d.pos.center(), s.hit, SoundCategory::Blocks, (s.volume + 1.0) / 8.0, s.pitch * 0.5, Some(self.id));
         }
     }
 
@@ -683,7 +701,14 @@ impl PlayerState {
         }
         let r = registry();
         let tool = self.inv.held().clone();
-        level.break_effects(pos, state, None);
+        if info(state).kind == Kind::Fire {
+            // `AbstractFireBlock.onBlockHarvested` : événement 1009 (son d'extinction), sans particules de casse.
+            let pitch = 2.6 + (level.rng.next_f32() - level.rng.next_f32()) * 0.8;
+            level.play_sound(pos.center(), "block.fire.extinguish", SoundCategory::Blocks, 0.5, pitch, None);
+        } else {
+            // Événement 2001 diffusé aux autres : le client qui casse joue déjà son et particules (prédiction).
+            level.break_effects(pos, state, Some(self.id));
+        }
         level.broadcast(pos.chunk(), Some(self.id), S2C::BlockBreakProgress { breaker: self.id, pos, stage: 255 });
         let mut new_state = AIR;
         if !self.creative() {
@@ -952,17 +977,15 @@ impl PlayerState {
             self.damage_held(level, 1);
             return true;
         }
+        // `FlintAndSteelItem.onItemUse` : `AbstractFireBlock.getFireForPlacement` (feu orienté, feu des âmes).
         let target = pos.relative(face);
-        if !registry().is_air(level.get(target)) {
+        if !blocks::can_light_fire(level, target) {
             return false;
         }
-        let fire = r.default_state("fire");
-        if !blocks::can_survive(level, fire, target) {
-            return false;
-        }
+        let fire = blocks::fire_state_for(level, target);
         level.set_block(target, fire, UPDATE_NEIGHBORS);
-        blocks::on_placed(level, target, fire);
-        level.play_sound(target.center(), "item.flintandsteel.use", SoundCategory::Blocks, 1.0, 1.0, None);
+        let pitch = level.rng.next_f32() * 0.4 + 0.8;
+        level.play_sound(target.center(), "item.flintandsteel.use", SoundCategory::Blocks, 1.0, pitch, None);
         self.damage_held(level, 1);
         true
     }
@@ -1112,8 +1135,9 @@ impl PlayerState {
 
     pub fn handle_select(&mut self, slot: u8) {
         if slot < 9 {
+            // Vanilla ne coupe pas la casse au changement d'objet : le client la recommence (Abort + Start)
+            // et la progression serveur est recalculée avec l'objet tenu.
             self.inv.selected = slot;
-            self.dig = None;
             self.using = None;
         } else {
             self.out.push(S2C::HeldSlot { slot: self.inv.selected });
@@ -1586,6 +1610,7 @@ impl PlayerState {
         self.ranged.reset();
         self.clear_effects();
         self.dig = None;
+        self.delayed_dig = None;
         self.using = None;
         self.close_window(level);
         let msg = cause.death_message(&self.name);
@@ -1617,6 +1642,7 @@ impl PlayerState {
         self.dimension = dim;
         self.body.yaw = yaw;
         self.dig = None;
+        self.delayed_dig = None;
         self.portal.counter = 0;
         self.portal.cooldown = crate::portal::PLAYER_COOLDOWN;
         self.portal.request = None;
@@ -1735,7 +1761,8 @@ impl PlayerState {
         // Lave / feu / cactus (blocs touchés).
         let bb = self.aabb().inflate(-0.001, -0.001, -0.001);
         let mut lava = false;
-        let mut fire = false;
+        // Dégâts du feu touché : 1 (feu), 2 (feu des âmes) — `AbstractFireBlock.fireDamage`.
+        let mut fire = 0.0f32;
         let mut water = false;
         let mut cactus = false;
         for x in bb.min.x.floor() as i32..=bb.max.x.floor() as i32 {
@@ -1745,7 +1772,7 @@ impl PlayerState {
                     let s = level.get(p);
                     match info(s).kind {
                         Kind::Lava => lava = true,
-                        Kind::Fire => fire = true,
+                        Kind::Fire => fire = fire.max(if registry().block_of(s).name == "soul_fire" { 2.0 } else { 1.0 }),
                         _ => {}
                     }
                     if registry().has_flag(s, voxel_core::registry::flags::WATER) {
@@ -1767,18 +1794,21 @@ impl PlayerState {
         if lava {
             self.fire_ticks = self.fire_ticks.max(300);
             self.damage(level, 4.0, DamageCause::Lava);
-        } else if fire {
+        } else if fire > 0.0 {
             self.fire_ticks = self.fire_ticks.max(160);
-            self.damage(level, 1.0, DamageCause::InFire);
+            self.damage(level, fire, DamageCause::InFire);
         }
         if cactus {
             self.damage(level, 1.0, DamageCause::Cactus);
         }
-        if water && self.fire_ticks > 0 {
+        // `isInWaterRainOrBubbleColumn` : l'eau ou la pluie éteignent le joueur.
+        let head = BlockPos::from_vec(self.body.pos + DVec3::new(0.0, self.aabb().size().y, 0.0));
+        let rain = crate::mob::raining_at(level, BlockPos::from_vec(self.body.pos)) || crate::mob::raining_at(level, head);
+        if (water || rain) && self.fire_ticks > 0 {
             self.fire_ticks = 0;
         }
         if self.fire_ticks > 0 {
-            if self.fire_ticks % 20 == 0 && !lava && !fire {
+            if self.fire_ticks % 20 == 0 && !lava && fire == 0.0 {
                 self.damage(level, 1.0, DamageCause::OnFire);
             }
             self.fire_ticks -= 1;
@@ -1981,6 +2011,89 @@ mod tests {
             p.pickup(&mut l);
         }
         assert_eq!(p.inv.count(registry().item_id("cobblestone")), 1);
+    }
+
+    /// Bug reproduit : le client annonce la fin un peu trop tôt (casse différée), puis commence le bloc
+    /// suivant. L'ancien serveur oubliait la casse différée : le premier bloc restait chez le serveur
+    /// alors que le client l'avait déjà retiré (bloc fantôme).
+    #[test]
+    fn delayed_break_survives_starting_the_next_block() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        p.inv.main[0] = ItemStack::of("stone_pickaxe", 1);
+        let a = BlockPos::new(1, 63, 0);
+        let b = BlockPos::new(1, 63, 1);
+        // 4/1.5/30 par tick -> 12 ticks ; le client finit 2 ticks trop tôt (latence).
+        p.handle_dig(&mut l, DigAction::Start, a, Direction::Up);
+        for _ in 0..6 {
+            l.time += 1;
+            p.tick(&mut l);
+        }
+        p.handle_dig(&mut l, DigAction::Finish, a, Direction::Up);
+        assert_eq!(l.get(a), 1, "moins de 70 % : casse différée");
+        p.handle_dig(&mut l, DigAction::Start, b, Direction::Up);
+        for _ in 0..8 {
+            l.time += 1;
+            p.tick(&mut l);
+        }
+        assert!(registry().is_air(l.get(a)), "la casse différée aboutit malgré le bloc suivant");
+        assert_eq!(p.dig.as_ref().map(|d| d.pos), Some(b), "le bloc suivant est toujours en cours");
+    }
+
+    #[test]
+    fn haste_and_mining_fatigue_change_server_break_time() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        p.inv.main[0] = ItemStack::of("stone_pickaxe", 1);
+        let pos = BlockPos::new(1, 63, 0);
+        // Célérité II : x1.4 -> 4*1.4/1.5/30 = 0.1244/tick, 8 ticks suffisent (12 sans effet).
+        p.effects.push(crate::potion::ActiveEffect { id: crate::potion::effect_id("haste").unwrap(), amp: 1, duration: 600 });
+        p.handle_dig(&mut l, DigAction::Start, pos, Direction::Up);
+        for _ in 0..7 {
+            l.time += 1;
+            p.tick(&mut l);
+        }
+        p.handle_dig(&mut l, DigAction::Finish, pos, Direction::Up);
+        assert!(registry().is_air(l.get(pos)), "Célérité prise en compte par le serveur");
+        // Fatigue I : x0.3 -> 0.0267/tick : 12 ticks ne suffisent plus.
+        p.effects.clear();
+        p.effects.push(crate::potion::ActiveEffect { id: crate::potion::effect_id("mining_fatigue").unwrap(), amp: 0, duration: 600 });
+        let pos2 = BlockPos::new(2, 63, 0);
+        p.handle_dig(&mut l, DigAction::Start, pos2, Direction::Up);
+        for _ in 0..11 {
+            l.time += 1;
+            p.tick(&mut l);
+        }
+        p.handle_dig(&mut l, DigAction::Finish, pos2, Direction::Up);
+        assert_eq!(l.get(pos2), 1, "Fatigue de minage prise en compte");
+    }
+
+    #[test]
+    fn wooden_slab_breaks_by_hand_with_drop_and_fire_is_punched_out() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        let pos = BlockPos::new(1, 64, 0);
+        l.set_block(pos, registry().default_state("jungle_slab"), 0);
+        // Dalle en bois : 2 de dureté, aucun outil requis -> 2*1.5 = 3 s = 60 ticks, objet lâché.
+        p.handle_dig(&mut l, DigAction::Start, pos, Direction::Up);
+        for _ in 0..59 {
+            l.time += 1;
+            p.tick(&mut l);
+        }
+        p.handle_dig(&mut l, DigAction::Finish, pos, Direction::Up);
+        assert!(registry().is_air(l.get(pos)));
+        let drop = l.entities.map.values().find_map(|e| match &e.data {
+            crate::entity::EntityData::Item { stack, .. } => Some(stack.clone()),
+            _ => None,
+        });
+        assert_eq!(drop.map(|s| s.name().to_string()).as_deref(), Some("jungle_slab"));
+        // Feu : dureté 0, éteint d'un coup, son d'extinction et aucun objet.
+        let f = BlockPos::new(2, 64, 0);
+        l.set_block(f, registry().default_state("fire"), UPDATE_NEIGHBORS);
+        l.events.clear();
+        p.handle_dig(&mut l, DigAction::Start, f, Direction::Up);
+        assert!(registry().is_air(l.get(f)));
+        assert!(l.events.iter().any(|e| matches!(&e.msg, S2C::Sound { name, .. } if name == "block.fire.extinguish")));
     }
 
     #[test]

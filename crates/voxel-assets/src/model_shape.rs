@@ -139,7 +139,29 @@ pub fn outline(state: BlockStateId) -> Option<Vec<Aabb>> {
             let down = bo("powered") || reg.prop_int(state, "power").unwrap_or(0) > 0;
             vec![px(1.0, 0.0, 1.0, 15.0, if down { 0.5 } else { 1.0 }, 15.0)]
         }
-        "fire" | "soul_fire" => vec![px(0.0, 0.0, 0.0, 16.0, 1.0, 16.0)],
+        // `FireBlock.getShapeForState` : une plaque de 1 px par face qui brûle, sinon la base.
+        "fire" | "soul_fire" => {
+            let mut v = Vec::new();
+            if bo("up") {
+                v.push(px(0.0, 15.0, 0.0, 16.0, 16.0, 16.0));
+            }
+            if bo("north") {
+                v.push(px(0.0, 0.0, 0.0, 16.0, 16.0, 1.0));
+            }
+            if bo("south") {
+                v.push(px(0.0, 0.0, 15.0, 16.0, 16.0, 16.0));
+            }
+            if bo("west") {
+                v.push(px(0.0, 0.0, 0.0, 1.0, 16.0, 16.0));
+            }
+            if bo("east") {
+                v.push(px(15.0, 0.0, 0.0, 16.0, 16.0, 16.0));
+            }
+            if v.is_empty() {
+                v.push(px(0.0, 0.0, 0.0, 16.0, 1.0, 16.0));
+            }
+            v
+        }
         "vine" => {
             let mut v = Vec::new();
             if bo("up") {

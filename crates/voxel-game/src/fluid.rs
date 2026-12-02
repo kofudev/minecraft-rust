@@ -589,7 +589,7 @@ pub fn random_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) -> boo
             let bs = level.get(bp);
             if r.is_air(bs) {
                 if Direction::ALL.iter().any(|d| flammable(level, bp.relative(*d))) {
-                    level.set_block(bp, r.default_state("fire"), UPDATE_NEIGHBORS);
+                    level.set_block(bp, crate::blocks::fire_state_for(level, bp), UPDATE_NEIGHBORS);
                     return true;
                 }
             } else if is_solid(bs) {
@@ -603,7 +603,7 @@ pub fn random_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) -> boo
                 return true;
             }
             if r.is_air(level.get(bp.up())) && flammable(level, bp) {
-                level.set_block(bp.up(), r.default_state("fire"), UPDATE_NEIGHBORS);
+                level.set_block(bp.up(), crate::blocks::fire_state_for(level, bp.up()), UPDATE_NEIGHBORS);
             }
         }
     }

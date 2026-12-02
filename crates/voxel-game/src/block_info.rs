@@ -401,6 +401,12 @@ pub fn is_flower(n: &str) -> bool {
 
 const WOOD_TYPES: &[&str] = &["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "crimson", "warped"];
 
+/// Bloc d'une essence de bois (`oak_slab`, `stripped_birch_log`, `crimson_button`...).
+pub fn is_wood_type(n: &str) -> bool {
+    let n = n.strip_prefix("stripped_").unwrap_or(n);
+    WOOD_TYPES.iter().any(|w| n.strip_prefix(w).is_some_and(|rest| rest.starts_with('_')))
+}
+
 fn kind_for(n: &str, has_axis: bool, facing_values: usize, has_face: bool) -> Kind {
     match n {
         "air" | "cave_air" | "void_air" => return Kind::Air,
@@ -544,7 +550,9 @@ fn fire_for(n: &str) -> (u8, u8) {
         "lectern" => (30, 20),
         "composter" => (5, 20),
         "sweet_berry_bush" => (60, 100),
-        "beehive" | "bee_nest" => (5, 20),
+        "beehive" => (5, 20),
+        "bee_nest" => (30, 20),
+        "bamboo" => (60, 60),
         _ => (0, 0),
     }
 }
@@ -630,7 +638,7 @@ fn build() -> Vec<BlockInfo> {
                 climbable,
                 stuck,
                 landing,
-                sound: sound_for(n, b.material.as_deref()),
+                sound: sound_for(n, crate::items::vanilla_material(n, b.material.as_deref())),
                 kind,
                 fire: fire_for(n),
                 replaceable,

@@ -1581,14 +1581,17 @@ fn base_tick(level: &mut Level, e: &mut Entity, m: &mut Mob) {
     let bb = m.aabb(e.pos);
     let (lava, _) = fluid_depth(level, &bb, FluidKind::Lava);
     let (water, _) = fluid_depth(level, &bb, FluidKind::Water);
-    let mut in_fire = false;
+    let mut in_fire = 0.0f32;
     let mut cactus = false;
     let ib = bb.inflate(-0.001, -0.001, -0.001);
     for x in ib.min.x.floor() as i32..=ib.max.x.floor() as i32 {
         for y in ib.min.y.floor() as i32..=ib.max.y.floor() as i32 {
             for z in ib.min.z.floor() as i32..=ib.max.z.floor() as i32 {
-                if crate::block_info::info(level.get(BlockPos::new(x, y, z))).kind == crate::block_info::Kind::Fire {
-                    in_fire = true;
+                let st = level.get(BlockPos::new(x, y, z));
+                if crate::block_info::info(st).kind == crate::block_info::Kind::Fire {
+                    // `AbstractFireBlock.fireDamage` : 1 (feu), 2 (feu des âmes).
+                    let dmg = if registry().block_of(st).name == "soul_fire" { 2.0 } else { 1.0 };
+                    in_fire = in_fire.max(dmg);
                 }
             }
         }
@@ -1616,13 +1619,13 @@ fn base_tick(level: &mut Level, e: &mut Entity, m: &mut Mob) {
             hurt(level, e, m, 4.0, Src::Lava);
         }
         e.fall_distance *= 0.5;
-    } else if in_fire && !m.kind.fire_immune() {
+    } else if in_fire > 0.0 && !m.kind.fire_immune() {
         if m.fire_ticks <= 0 {
             set_fire(m, 8);
         } else {
             m.fire_ticks += 1;
         }
-        hurt(level, e, m, 1.0, Src::InFire);
+        hurt(level, e, m, in_fire, Src::InFire);
     }
     if cactus {
         hurt(level, e, m, 1.0, Src::Cactus);

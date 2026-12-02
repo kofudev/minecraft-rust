@@ -528,8 +528,7 @@ pub fn tick_fireball(level: &mut Level, e: &mut Entity, m: &mut Mob, others: &mu
 }
 
 fn fire_state(level: &Level, p: BlockPos) -> voxel_core::BlockStateId {
-    let below = registry().block_of(level.get(p.down())).name.as_str();
-    registry().default_state(if matches!(below, "soul_sand" | "soul_soil") { "soul_fire" } else { "fire" })
+    crate::blocks::fire_state_for(level, p)
 }
 
 /// Explosion (puissance 1, feu si `mobGriefing`) ou mise à feu du bloc (petite boule), puis retrait.

@@ -73,7 +73,56 @@ pub fn tool_of(item: u16) -> Option<(ToolKind, Option<Tier>)> {
     Some((kind, Some(tier)))
 }
 
-/// Multiplicateur de vitesse de l'objet tenu sur un bloc (`ItemStack.getDestroySpeed`).
+/// Matériau de minage vanilla 1.16.5 d'un bloc : `materials.json`/`blocks.json` de minecraft-data
+/// corrigés là où ils divergent du jeu (dalles en bois et plaques du Nether classées « rock »,
+/// podzol/terre stérile/feuilles classés « plant », blocs de pierre sans matériau...).
+pub fn vanilla_material<'a>(n: &str, data: Option<&'a str>) -> Option<&'a str> {
+    const ROCK: &[&str] = &[
+        "purpur_block",
+        "purpur_pillar",
+        "magma_block",
+        "red_nether_bricks",
+        "bone_block",
+        "observer",
+        "chiseled_polished_blackstone",
+        "piston",
+        "sticky_piston",
+        "piston_head",
+        "blue_ice",
+    ];
+    let wooden = crate::block_info::is_wood_type(n) && !n.ends_with("_nylium") && !n.ends_with("_fungus") && !n.ends_with("_roots");
+    if wooden && !n.ends_with("_sapling") && !n.ends_with("_leaves") && !n.ends_with("_button") {
+        return Some("wood");
+    }
+    if ROCK.contains(&n) || n.ends_with("shulker_box") {
+        return Some("rock");
+    }
+    match n {
+        "coarse_dirt" | "podzol" => return Some("dirt"),
+        "ladder" | "scaffolding" => return Some("wood"),
+        "beetroots" | "sweet_berry_bush" | "chorus_plant" | "chorus_flower" => return Some("plant"),
+        "cactus" | "seagrass" | "tall_seagrass" | "nether_sprouts" | "bamboo_sapling" => return None,
+        _ => {}
+    }
+    if n.ends_with("_leaves") {
+        return Some("leaves");
+    }
+    if n.starts_with("potted_") {
+        return None;
+    }
+    data
+}
+
+/// Le bloc exige-t-il un outil (`AbstractBlock.Properties.setRequiresTool`) ? minecraft-data marque à tort
+/// les dalles en bois et les plaques de pression du Nether comme « pioche requise ».
+fn requires_tool(n: &str) -> bool {
+    let wooden = crate::block_info::is_wood_type(n) && !n.ends_with("_nylium");
+    !wooden
+}
+
+/// Multiplicateur de vitesse de l'objet tenu sur un bloc (`ItemStack.getDestroySpeed`, 1.16.5) :
+/// `PickaxeItem` (matériaux ROCK/IRON/ANVIL + liste), `AxeItem` (WOOD/NETHER_WOOD/PLANTS/TALL_PLANTS/BAMBOO/GOURD
+/// + échelles, échafaudages, boutons en bois), `ShovelItem`/`HoeItem` (listes), `SwordItem`, `ShearsItem`.
 pub fn destroy_speed(held: &ItemStack, state: BlockStateId) -> f32 {
     if held.is_empty() {
         return 1.0;
@@ -81,8 +130,8 @@ pub fn destroy_speed(held: &ItemStack, state: BlockStateId) -> f32 {
     let r = registry();
     let b = r.block_of(state);
     let n = b.name.as_str();
+    let mat = vanilla_material(n, b.material.as_deref());
     if held.name() == "shears" {
-        // ShearsItem 1.16.5 (minecraft-data donne 6/4.8 : corrigé).
         if n == "cobweb" || n.ends_with("_leaves") {
             return 15.0;
         }
@@ -91,20 +140,53 @@ pub fn destroy_speed(held: &ItemStack, state: BlockStateId) -> f32 {
         }
         return 1.0;
     }
-    if let Some((ToolKind::Sword, _)) = tool_of(held.item) {
-        if n == "cobweb" {
-            return 15.0;
+    let Some((kind, tier)) = tool_of(held.item) else { return 1.0 };
+    let eff = tier.map(Tier::efficiency).unwrap_or(1.0);
+    let effective = match kind {
+        ToolKind::Sword => {
+            if n == "cobweb" {
+                return 15.0;
+            }
+            // Matériaux PLANTS, TALL_PLANTS, CORAL, GOURD et tag `leaves` : 1.5.
+            return if matches!(mat, Some("plant") | Some("leaves")) { 1.5 } else { 1.0 };
         }
+        ToolKind::Shears => return 1.0,
+        ToolKind::Pickaxe => {
+            mat == Some("rock") || matches!(n, "rail" | "powered_rail" | "detector_rail" | "activator_rail" | "ice" | "packed_ice")
+        }
+        ToolKind::Axe => matches!(mat, Some("wood") | Some("plant")) || (n.ends_with("_button") && crate::block_info::is_wood_type(n)),
+        ToolKind::Shovel => mat == Some("dirt"),
+        ToolKind::Hoe => {
+            matches!(
+                n,
+                "nether_wart_block"
+                    | "warped_wart_block"
+                    | "hay_block"
+                    | "dried_kelp_block"
+                    | "target"
+                    | "shroomlight"
+                    | "sponge"
+                    | "wet_sponge"
+            ) || n.ends_with("_leaves")
+        }
+    };
+    if effective {
+        eff
+    } else {
+        1.0
     }
-    let Some(mat) = b.material.as_deref() else { return 1.0 };
-    r.tool_speeds.get(mat).and_then(|m| m.get(&held.item)).copied().unwrap_or(1.0)
 }
 
-/// Le bloc lâche-t-il ses objets avec cet outil (`canHarvestBlock`) ?
+/// Le bloc lâche-t-il ses objets avec cet outil (`PlayerEntity.func_234569_d_`) ?
 pub fn can_harvest(held: &ItemStack, state: BlockStateId) -> bool {
-    match &registry().block_of(state).harvest_tools {
+    let b = registry().block_of(state);
+    if !requires_tool(&b.name) {
+        return true;
+    }
+    match &b.harvest_tools {
         None => true,
-        Some(tools) => !held.is_empty() && tools.contains(&held.item),
+        // `harvestTools: {}` (shroomlight, cible...) : aucun outil requis.
+        Some(tools) => tools.is_empty() || (!held.is_empty() && tools.contains(&held.item)),
     }
 }
 
@@ -160,6 +242,10 @@ pub fn break_progress_per_tick(held: &ItemStack, state: BlockStateId, ctx: &DigC
         return 0.0;
     }
     if hardness == 0.0 {
+        return 1.0;
+    }
+    // `BambooBlock.getPlayerRelativeBlockHardness` : l'épée casse le bambou instantanément.
+    if b.name == "bamboo" && matches!(tool_of(held.item), Some((ToolKind::Sword, _))) {
         return 1.0;
     }
     let div = if can_harvest(held, state) { 30.0 } else { 100.0 };
@@ -275,6 +361,48 @@ mod tests {
         assert!(can_harvest(&ItemStack::of("stone_pickaxe", 1), st("iron_ore")));
         assert!(can_harvest(&hand, st("dirt")));
         assert_eq!(destroy_speed(&ItemStack::of("shears", 1), st("oak_leaves")), 15.0);
+    }
+
+    /// `getDestroySpeed` 1.16.5 là où minecraft-data diverge (matériaux faux ou absents).
+    #[test]
+    fn vanilla_tool_effectiveness() {
+        let it = |n: &str| ItemStack::of(n, 1);
+        // Feuilles : hache inefficace (matériau LEAVES), houe efficace, épée 1.5, cisailles 15.
+        assert_eq!(destroy_speed(&it("iron_axe"), st("oak_leaves")), 1.0);
+        assert_eq!(destroy_speed(&it("iron_hoe"), st("oak_leaves")), 6.0);
+        assert_eq!(destroy_speed(&it("iron_sword"), st("oak_leaves")), 1.5);
+        // Podzol / terre stérile : pelle (liste de ShovelItem), pas la hache.
+        assert_eq!(destroy_speed(&it("iron_shovel"), st("podzol")), 6.0);
+        assert_eq!(destroy_speed(&it("iron_axe"), st("coarse_dirt")), 1.0);
+        // Blocs de pierre sans matériau dans minecraft-data : pioche efficace.
+        for n in ["purpur_block", "magma_block", "bone_block", "observer", "red_nether_bricks", "shulker_box", "piston"] {
+            assert_eq!(destroy_speed(&it("diamond_pickaxe"), st(n)), 8.0, "{n}");
+        }
+        // Dalles en bois (« rock » dans minecraft-data) : hache, et récoltables à la main.
+        assert_eq!(destroy_speed(&it("iron_axe"), st("acacia_slab")), 6.0);
+        assert_eq!(destroy_speed(&it("iron_pickaxe"), st("acacia_slab")), 1.0);
+        assert!(can_harvest(&ItemStack::EMPTY, st("acacia_slab")));
+        assert!(can_harvest(&ItemStack::EMPTY, st("crimson_pressure_plate")));
+        assert!(can_harvest(&ItemStack::EMPTY, st("shroomlight")));
+        assert!(!can_harvest(&ItemStack::EMPTY, st("purpur_block")));
+        // Houe (1.16) : foin, éponge, blocs de verrues. Hache : échelle, boutons en bois.
+        assert_eq!(destroy_speed(&it("golden_hoe"), st("hay_block")), 12.0);
+        assert_eq!(destroy_speed(&it("stone_axe"), st("ladder")), 4.0);
+        assert_eq!(destroy_speed(&it("stone_axe"), st("oak_button")), 4.0);
+        assert_eq!(destroy_speed(&it("stone_axe"), st("stone_button")), 1.0);
+        // Citrouille (GOURD) : hache et épée.
+        assert_eq!(destroy_speed(&it("wooden_axe"), st("pumpkin")), 2.0);
+        assert_eq!(destroy_speed(&it("wooden_sword"), st("pumpkin")), 1.5);
+        // Bambou : instantané à l'épée.
+        let ground = DigContext { on_ground: true, ..Default::default() };
+        assert_eq!(break_ticks(&it("wooden_sword"), st("bamboo"), &ground), Some(0));
+        // Diamant sur purpur : 1.5 / 8 * 30 -> 6 ticks (45 avant correction).
+        assert_eq!(break_ticks(&it("diamond_pickaxe"), st("purpur_block"), &ground), Some(6));
+        // Célérité II et Fatigue I.
+        let haste = DigContext { on_ground: true, haste: 2, ..Default::default() };
+        assert_eq!(break_ticks(&it("stone_pickaxe"), st("stone"), &haste), Some(9));
+        let fatigue = DigContext { on_ground: true, mining_fatigue: 1, ..Default::default() };
+        assert_eq!(break_ticks(&it("stone_pickaxe"), st("stone"), &fatigue), Some(38));
     }
 
     #[test]

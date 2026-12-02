@@ -39,6 +39,10 @@ struct Digging {
     pos: BlockPos,
     face: Direction,
     progress: f32,
+    /// Objet tenu au début (`currentItemHittingBlock`) : en changer recommence la casse.
+    item: u16,
+    /// `stepSoundTickCounter` : son de frappe tous les 4 ticks.
+    ticks: u32,
 }
 
 pub struct LocalPlayer {
@@ -79,6 +83,8 @@ pub struct LocalPlayer {
     /// Œil dans l'eau / la lave (brouillard et bulles).
     pub eye_in_water: bool,
     pub eye_in_lava: bool,
+    /// Graine des effets d'ambiance des blocs (`ClientWorld.animateTick`).
+    anim_seed: u64,
 }
 
 pub const MAX_AIR: i32 = 300;
@@ -98,6 +104,7 @@ impl LocalPlayer {
             use_active: false,
             use_ticks: 0,
             swing_ticks: None,
+            anim_seed: 0x9E37_79B9_7F4A_7C15,
             prev_swing: 0.0,
             swing: 0.0,
             attack_ticks: 100,
@@ -184,9 +191,12 @@ impl LocalPlayer {
         p + DVec3::new(0.0, cy, 0.0)
     }
 
-    /// Étape de casse affichée (0..9) pour le rendu.
+    /// Étape de casse affichée (0..9) pour le rendu : `(int)(curBlockDamageMP * 10) - 1`, rien sous 0.
     pub fn breaking(&self) -> Option<(BlockPos, u8)> {
-        self.digging.filter(|d| d.progress > 0.0).map(|d| (d.pos, ((d.progress * 10.0) as i32 - 1).clamp(0, 9) as u8))
+        self.digging.and_then(|d| {
+            let stage = (d.progress * 10.0) as i32 - 1;
+            (0..=9).contains(&stage).then_some((d.pos, stage as u8))
+        })
     }
 
     pub fn reach(mode: GameMode) -> f64 {
@@ -449,10 +459,108 @@ impl Session {
             self.send(C2S::PlayerState { sneaking: state.0, sprinting: state.1, flying: state.2 });
         }
         self.send(msg_move);
+        if !paused {
+            self.animate_blocks();
+        }
         if paused || self.game_mode == GameMode::Spectator {
             return;
         }
         self.tick_actions(&c);
+    }
+
+    /// Nombre pseudo-aléatoire [0, 1) des effets d'ambiance (xorshift64*).
+    fn anim_rand(&mut self) -> f64 {
+        let mut x = self.player.anim_seed;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.player.anim_seed = x;
+        (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn anim_int(&mut self, n: i32) -> i32 {
+        (self.anim_rand() * n as f64) as i32
+    }
+
+    /// `ClientWorld.animateTick` : 667 tirages à 16 et 32 blocs autour du joueur ; seul le feu
+    /// (`AbstractFireBlock.animateTick`) a des effets d'ambiance ici.
+    fn animate_blocks(&mut self) {
+        let c = BlockPos::from_vec(self.player.body.pos);
+        for _ in 0..667 {
+            for off in [16, 32] {
+                let p = BlockPos::new(
+                    c.x + self.anim_int(off) - self.anim_int(off),
+                    c.y + self.anim_int(off) - self.anim_int(off),
+                    c.z + self.anim_int(off) - self.anim_int(off),
+                );
+                let s = self.world.get(p);
+                if voxel_game::block_info::info(s).kind == voxel_game::block_info::Kind::Fire {
+                    self.animate_fire(p, s);
+                }
+            }
+        }
+    }
+
+    /// `AbstractFireBlock.animateTick` : crépitement (1/24) et grosse fumée (au sol ou sur les faces qui brûlent).
+    fn animate_fire(&mut self, pos: BlockPos, state: voxel_core::BlockStateId) {
+        if self.anim_int(24) == 0 {
+            let volume = 1.0 + self.anim_rand() as f32;
+            let pitch = self.anim_rand() as f32 * 0.7 + 0.3;
+            self.events.push(SessionEvent::Sound {
+                name: "block.fire.ambient".into(),
+                pos: pos.center(),
+                volume,
+                pitch,
+                category: SoundCategory::Blocks,
+            });
+        }
+        let o = pos.as_dvec3();
+        let soul = registry().block_of(state).name == "soul_fire";
+        let below = self.world.get(pos.down());
+        let burns = |s| voxel_game::fire::can_burn(s);
+        let mut points: Vec<DVec3> = Vec::new();
+        if soul || burns(below) || voxel_game::blocks::face_full(below, Direction::Up) {
+            for _ in 0..3 {
+                points.push(o + DVec3::new(self.anim_rand(), self.anim_rand() * 0.5 + 0.5, self.anim_rand()));
+            }
+        } else {
+            let sides = [
+                (Direction::West, [0.0, -1.0, -1.0]),
+                (Direction::East, [1.0, -1.0, -1.0]),
+                (Direction::North, [-1.0, -1.0, 0.0]),
+                (Direction::South, [-1.0, -1.0, 1.0]),
+                (Direction::Up, [-1.0, 1.0, -1.0]),
+            ];
+            for (d, fixed) in sides {
+                if !burns(self.world.get(pos.relative(d))) {
+                    continue;
+                }
+                for _ in 0..2 {
+                    // Coordonnée collée à la face (± 0.1), les autres aléatoires.
+                    let mut v = [0.0f64; 3];
+                    for (i, f) in fixed.iter().enumerate() {
+                        let r = self.anim_rand();
+                        v[i] = if *f < 0.0 {
+                            r
+                        } else if *f == 0.0 {
+                            r * 0.1
+                        } else {
+                            1.0 - r * 0.1
+                        };
+                    }
+                    points.push(o + DVec3::new(v[0], v[1], v[2]));
+                }
+            }
+        }
+        for p in points {
+            self.events.push(SessionEvent::Particles {
+                kind: voxel_net::ParticleKind::LargeSmoke,
+                pos: p,
+                spread: Vec3::ZERO,
+                speed: 0.0,
+                count: 0,
+            });
+        }
     }
 
     /// Clics : attaque, casse continue, utilisation (répétée toutes les 4 ticks), choix de bloc.
@@ -469,10 +577,10 @@ impl Session {
         if c.pick_presses > 0 {
             self.do_pick();
         }
-        // Casse continue (handleBlockBreaking).
+        // Casse continue (`sendClickBlockToController`) : aussi au tick du clic, comme vanilla
+        // (clickMouse puis onPlayerDamageBlock dans le même tick).
         match (c.attack, self.player.target_block()) {
-            (true, Some(hit)) if c.attack_presses == 0 => self.continue_digging(hit.pos, hit.face),
-            (true, Some(_)) => {}
+            (true, Some(hit)) => self.continue_digging(hit.pos, hit.face),
             _ => self.cancel_digging(),
         }
         if c.use_item && c.use_presses == 0 && self.player.use_cooldown == 0 {
@@ -507,7 +615,11 @@ impl Session {
             submerged: self.player.eye_in_water
                 && self.held().enchantment_level("aqua_affinity") == 0
                 && self.inventory[5].enchantment_level("aqua_affinity") == 0,
-            haste: self.effect("haste").or(self.effect("conduit_power")),
+            // `EffectUtils.getMiningSpeedup` : max des amplificateurs Célérité / Puissance de conduit.
+            haste: match (self.effect("haste"), self.effect("conduit_power")) {
+                (None, None) => None,
+                (a, b) => Some(a.unwrap_or(0).max(b.unwrap_or(0))),
+            },
             fatigue: self.effect("mining_fatigue"),
         }
     }
@@ -525,38 +637,45 @@ impl Session {
         }
     }
 
+    /// `PlayerController.clickBlock` : début de casse (créatif : casse immédiate, délai de 5 ticks).
     fn start_digging(&mut self, pos: BlockPos, face: Direction) {
         if self.game_mode == GameMode::Adventure {
             return;
         }
         if self.is_creative() {
-            if self.player.dig_cooldown > 0 {
-                return;
-            }
             self.send(C2S::Dig { action: DigAction::Start, pos, face });
             self.predict_break(pos);
             self.player.dig_cooldown = 5;
             return;
         }
+        let item = self.held().item;
         if let Some(d) = self.player.digging {
-            if d.pos == pos {
+            if d.pos == pos && d.item == item {
                 return;
             }
             self.send(C2S::Dig { action: DigAction::Abort, pos: d.pos, face: d.face });
         }
         let state = self.world.get(pos);
         let delta = mining::break_delta(state, self.held(), self.dig_context());
+        // Vanilla n'envoie que START : le serveur casse lui-même un bloc instantané.
         self.send(C2S::Dig { action: DigAction::Start, pos, face });
+        self.player.digging = None;
+        if registry().is_air(state) {
+            return;
+        }
         if delta >= 1.0 {
-            self.send(C2S::Dig { action: DigAction::Finish, pos, face });
             self.predict_break(pos);
-            self.player.digging = None;
         } else {
-            self.player.digging = Some(Digging { pos, face, progress: 0.0 });
+            self.player.digging = Some(Digging { pos, face, progress: 0.0, item, ticks: 0 });
         }
     }
 
+    /// `PlayerController.onPlayerDamageBlock` : casse continue (clic maintenu), délai de 5 ticks entre deux blocs.
     fn continue_digging(&mut self, pos: BlockPos, face: Direction) {
+        // `sendClickBlockToController` ignore un bloc d'air (déjà cassé localement).
+        if registry().is_air(self.world.get(pos)) {
+            return;
+        }
         if self.player.dig_cooldown > 0 {
             self.player.dig_cooldown -= 1;
             return;
@@ -569,8 +688,9 @@ impl Session {
             self.predict_break(pos);
             return;
         }
+        let item = self.held().item;
         match self.player.digging {
-            Some(d) if d.pos == pos => {
+            Some(d) if d.pos == pos && d.item == item => {
                 let state = self.world.get(pos);
                 if registry().is_air(state) {
                     self.player.digging = None;
@@ -580,7 +700,8 @@ impl Session {
                 let progress = d.progress + delta;
                 self.player.swing();
                 self.events.push(SessionEvent::BlockHit { pos, face, state });
-                if self.ticks & 3 == 0 {
+                // Son de frappe tous les 4 ticks de casse (`stepSoundTickCounter % 4`).
+                if d.ticks % 4 == 0 {
                     let g = voxel_game::block_info::info(state).sound;
                     self.events.push(SessionEvent::Sound {
                         name: g.hit.into(),
@@ -596,7 +717,7 @@ impl Session {
                     self.player.digging = None;
                     self.player.dig_cooldown = 5;
                 } else {
-                    self.player.digging = Some(Digging { pos, face, progress });
+                    self.player.digging = Some(Digging { progress, ticks: d.ticks + 1, ..d });
                 }
             }
             _ => self.start_digging(pos, face),
@@ -609,12 +730,37 @@ impl Session {
         }
     }
 
-    /// Prédiction locale de la casse (le serveur corrige par BlockUpdate si refusé).
+    /// Prédiction locale de la casse (`onPlayerDestroyBlock`) : le bloc devient son fluide (air ou eau) tout
+    /// de suite, avec son et particules (événement 2001 local) ; le serveur le rétablit s'il refuse.
     fn predict_break(&mut self, pos: BlockPos) {
         if self.is_creative() && self.held().name().ends_with("_sword") {
             return; // les épées ne cassent pas en créatif
         }
-        self.world.set_block(pos, voxel_core::registry::AIR);
+        let r = registry();
+        let state = self.world.get(pos);
+        if r.is_air(state) {
+            return;
+        }
+        let fire = voxel_game::block_info::info(state).kind == voxel_game::block_info::Kind::Fire;
+        if !fire {
+            let g = voxel_game::block_info::info(state).sound;
+            self.events.push(SessionEvent::Sound {
+                name: g.break_sound.into(),
+                pos: pos.center(),
+                volume: (g.volume + 1.0) / 2.0,
+                pitch: g.pitch * 0.8,
+                category: SoundCategory::Blocks,
+            });
+            self.events.push(SessionEvent::Particles {
+                kind: voxel_net::ParticleKind::Block(state),
+                pos: pos.center(),
+                spread: Vec3::splat(0.25),
+                speed: 0.0,
+                count: 32,
+            });
+        }
+        let after = if r.prop(state, "waterlogged") == Some("true") { r.default_state("water") } else { voxel_core::registry::AIR };
+        self.world.set_block(pos, after);
     }
 
     fn do_use(&mut self) {

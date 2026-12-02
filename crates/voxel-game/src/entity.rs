@@ -395,6 +395,11 @@ fn tick_falling(level: &mut Level, e: &mut Entity) {
         let below_falls = can_fall_through(level.get(bp.down()));
         if replaceable && !below_falls && crate::blocks::can_survive(level, state, bp) {
             level.set_block(bp, state, UPDATE_NEIGHBORS);
+            // `AnvilBlock.onEndFalling` : événement 1031.
+            if crate::anvil::is_anvil(registry().block_of(state).name.as_str()) {
+                let pitch = level.rng.next_f32() * 0.1 + 0.9;
+                level.play_sound(bp.center(), "block.anvil.land", voxel_net::SoundCategory::Blocks, 0.3, pitch, None);
+            }
         } else {
             drop_falling_item(level, e, state);
         }

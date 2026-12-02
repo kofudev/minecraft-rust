@@ -188,6 +188,7 @@ impl Level {
         crate::fluid::on_block_set(self, pos, old, state);
         crate::redstone::on_block_set(self, pos, old, state);
         crate::portal::on_block_set(self, pos, old, state);
+        crate::fire::on_block_set(self, pos, old, state);
         true
     }
 
@@ -226,7 +227,10 @@ impl Level {
         if registry().is_air(state) {
             return;
         }
-        self.break_effects(pos, state, None);
+        // `World.destroyBlock` : pas d'événement 2001 (son/particules de casse) pour le feu.
+        if info(state).kind != Kind::Fire {
+            self.break_effects(pos, state, None);
+        }
         if drops && self.rules.do_tile_drops {
             let empty = ItemStack::EMPTY;
             let t = tool.unwrap_or(&empty);

@@ -13,6 +13,7 @@ pub mod crafting;
 pub mod enchanting;
 pub mod entity;
 pub mod explosion;
+pub mod fire;
 pub mod fluid;
 pub mod growth;
 pub mod inventory;

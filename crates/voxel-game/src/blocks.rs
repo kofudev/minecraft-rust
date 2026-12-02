@@ -4,6 +4,8 @@
 //! Reproduit la logique vanilla 1.16.5 pour les cas courants ; voir les commentaires des écarts.
 use crate::block_info::{block_info, info, Kind};
 use crate::entity;
+use crate::fire::{can_burn, fire_shape, fire_tick, is_soul_fire_base};
+pub use crate::fire::{can_light_fire, fire_state_for};
 use crate::inventory::WindowType;
 use crate::level::{Level, UPDATE_NEIGHBORS};
 use crate::physics::{fluid_at, FluidKind};
@@ -171,15 +173,106 @@ pub fn can_survive<W: BlockGetter + ?Sized>(w: &W, state: BlockStateId, pos: Blo
             };
             face_center(w.get(pos.relative(attach)), attach.opposite())
         }
-        Kind::Fire => {
-            face_full(below, Direction::Up) || Direction::ALL.iter().any(|d| block_info_state(w.get(pos.relative(*d))).fire.1 > 0)
+        // `SoulFireBlock.isValidPosition` : sable/terre des âmes dessous.
+        Kind::Fire if n == "soul_fire" => is_soul_fire_base(below),
+        // `FireBlock.isValidPosition` : face supérieure pleine dessous, ou un voisin inflammable.
+        Kind::Fire => face_full(below, Direction::Up) || Direction::ALL.iter().any(|d| can_burn(w.get(pos.relative(*d)))),
+        _ => can_survive_named(w, state, pos, n, below),
+    }
+}
+
+/// `isValidPosition` des blocs repérés par leur nom (support vanilla 1.16.5 manquant jusqu'ici).
+fn can_survive_named<W: BlockGetter + ?Sized>(w: &W, state: BlockStateId, pos: BlockPos, n: &str, below: BlockStateId) -> bool {
+    let above = || w.get(pos.up());
+    match n {
+        // `RedstoneDiodeBlock.isValidPosition` : face supérieure pleine dessous.
+        "repeater" | "comparator" => face_full(below, Direction::Up),
+        // `LanternBlock` : accrochée (support central dessus) ou posée (dessous).
+        "lantern" | "soul_lantern" => {
+            if prop(state, "hanging") == "true" {
+                face_center(above(), Direction::Down)
+            } else {
+                face_center(below, Direction::Up)
+            }
         }
+        // `VineBlock` : au moins une face encore accrochée.
+        "vine" => vine_has_faces(vine_supported(w, state, pos)),
+        // `CocoaBlock` : bûche de jungle du côté `facing`.
+        "cocoa" => {
+            let att = name(w.get(pos.relative(dir_prop(state, "facing"))));
+            matches!(att, "jungle_log" | "stripped_jungle_log" | "jungle_wood" | "stripped_jungle_wood")
+        }
+        // `SweetBerryBushBlock` (BushBlock) : herbe, terres, ferme.
+        "sweet_berry_bush" => matches!(name(below), "grass_block" | "dirt" | "coarse_dirt" | "podzol" | "farmland"),
+        // Tag `bamboo_plantable_on`.
+        "bamboo" | "bamboo_sapling" => matches!(
+            name(below),
+            "sand" | "red_sand" | "dirt" | "grass_block" | "podzol" | "coarse_dirt" | "mycelium" | "gravel" | "bamboo" | "bamboo_sapling"
+        ),
+        // `AbstractTopPlantBlock` / `AbstractBodyPlantBlock` : tige ou face pleine du côté d'origine.
+        "kelp" | "kelp_plant" => {
+            let b = name(below);
+            matches!(b, "kelp" | "kelp_plant") || (b != "magma_block" && face_full(below, Direction::Up))
+        }
+        "twisting_vines" | "twisting_vines_plant" => {
+            matches!(name(below), "twisting_vines" | "twisting_vines_plant") || face_full(below, Direction::Up)
+        }
+        "weeping_vines" | "weeping_vines_plant" => {
+            let a = above();
+            matches!(name(a), "weeping_vines" | "weeping_vines_plant") || face_full(a, Direction::Down)
+        }
+        // `SeaGrassBlock.isValidGround` : face pleine dessous, pas de magma.
+        "seagrass" => name(below) != "magma_block" && face_full(below, Direction::Up),
+        "tall_seagrass" => {
+            if prop(state, "half") == "upper" {
+                name(below) == "tall_seagrass" && prop(below, "half") == "lower"
+            } else {
+                name(below) != "magma_block" && face_full(below, Direction::Up)
+            }
+        }
+        // `BannerBlock` / `WallBannerBlock` : matériau solide dessous / derrière.
+        _ if n.ends_with("_wall_banner") => is_solid(w.get(pos.relative(dir_prop(state, "facing").opposite()))),
+        _ if n.ends_with("_banner") => is_solid(below),
         _ => true,
     }
 }
 
-fn block_info_state(s: BlockStateId) -> &'static crate::block_info::BlockInfo {
-    info(s)
+/// `VineBlock.func_196541_a` : la liane peut-elle tenir sur la face `d` ?
+fn vine_attach<W: BlockGetter + ?Sized>(w: &W, pos: BlockPos, d: Direction) -> bool {
+    if d == Direction::Down {
+        return false;
+    }
+    if face_full(w.get(pos.relative(d)), d.opposite()) {
+        return true;
+    }
+    if d == Direction::Up {
+        return false;
+    }
+    let above = w.get(pos.up());
+    name(above) == "vine" && prop(above, d.name()) == "true"
+}
+
+/// `VineBlock.func_196545_h` : faces sans support retirées.
+fn vine_supported<W: BlockGetter + ?Sized>(w: &W, state: BlockStateId, pos: BlockPos) -> BlockStateId {
+    let mut s = state;
+    if prop(s, "up") == "true" {
+        s = with_bool(s, "up", face_full(w.get(pos.up()), Direction::Down));
+    }
+    for d in Direction::HORIZONTAL {
+        if prop(s, d.name()) == "true" {
+            s = with_bool(s, d.name(), vine_attach(w, pos, d));
+        }
+    }
+    s
+}
+
+fn vine_has_faces(s: BlockStateId) -> bool {
+    ["north", "east", "south", "west", "up"].iter().any(|k| prop(s, k) == "true")
+}
+
+/// Bloc soumis à la gravité (`FallingBlock` : sable, gravier, poudre de béton, enclumes, œuf de dragon).
+pub fn falls(state: BlockStateId) -> bool {
+    info(state).kind == Kind::Falling || matches!(name(state), "anvil" | "chipped_anvil" | "damaged_anvil" | "dragon_egg")
 }
 
 // ------------------------------------------------------------------ formes dépendantes des voisins
@@ -386,6 +479,21 @@ pub fn update_shape(
         return crate::portal::update_shape(level, state, pos, dir, nstate);
     }
     match k {
+        // `VineBlock.updatePostPlacement` (le dessous n'est pas un support).
+        _ if name(state) == "vine" => {
+            if dir == Direction::Down {
+                return state;
+            }
+            let s = vine_supported(level, state, pos);
+            return if vine_has_faces(s) { s } else { AIR };
+        }
+        // `FarmlandBlock` / `GrassPathBlock` : un bloc solide posé dessus les change en terre.
+        Kind::Farmland if dir == Direction::Up && is_solid(nstate) && info(nstate).kind != Kind::FenceGate => {
+            return registry().default_state("dirt");
+        }
+        _ if dir == Direction::Up && name(state) == "grass_path" && is_solid(nstate) && info(nstate).kind != Kind::FenceGate => {
+            return registry().default_state("dirt");
+        }
         Kind::Door { .. } => {
             let lower = prop(state, "half") == "lower";
             if dir.axis() == voxel_core::Axis::Y && lower == (dir == Direction::Up) {
@@ -451,6 +559,17 @@ pub fn update_shape(
             }
             return state;
         }
+        // `FireBlock.updatePostPlacement` : faces recalculées (âge conservé) ou extinction sans support.
+        Kind::Fire => {
+            if !can_survive(level, state, pos) {
+                return AIR;
+            }
+            if name(state) == "soul_fire" {
+                return state;
+            }
+            let age = prop(state, "age");
+            return with(fire_shape(level, pos), "age", age);
+        }
         Kind::FenceGate if dir.is_horizontal() => {
             let facing = dir_prop(state, "facing");
             if facing.rotate_y_cw().axis() == dir.axis() {
@@ -474,7 +593,7 @@ pub fn neighbor_changed(level: &mut Level, pos: BlockPos, state: BlockStateId, f
     crate::redstone::neighbor_changed(level, pos, state, from);
     crate::explosion::tnt_redstone_check(level, pos, state);
     match info(state).kind {
-        Kind::Falling => level.schedule_tick(pos, 2),
+        _ if falls(state) => level.schedule_tick(pos, 2),
         Kind::Leaves => level.schedule_tick(pos, 1),
         _ => {}
     }
@@ -627,6 +746,9 @@ pub fn placement_state(level: &Level, block: BlockId, ctx: &PlaceCtx) -> Option<
     let hf = ctx.horizontal_facing();
     let existing = level.get(pos);
     let n = def.name.as_str();
+    if let Some(special) = named_placement(level, n, base, ctx) {
+        return special;
+    }
     let s = match block_info(block).kind {
         Kind::Stairs => {
             let top = ctx.face == Direction::Down || (ctx.face != Direction::Up && ctx.hit_y_rel() > 0.5);
@@ -805,6 +927,41 @@ pub fn placement_state(level: &Level, block: BlockId, ctx: &PlaceCtx) -> Option<
     Some(s)
 }
 
+/// Placements vanilla repérés par nom : `LanternBlock` (accrochée si le plafond est visé) et `VineBlock`
+/// (première face visée qui tient, ajoutée à une liane existante).
+fn named_placement(level: &Level, n: &str, base: BlockStateId, ctx: &PlaceCtx) -> Option<Option<BlockStateId>> {
+    let pos = ctx.pos;
+    match n {
+        "lantern" | "soul_lantern" => {
+            for d in ctx.nearest_looking() {
+                if d.axis() == voxel_core::Axis::Y {
+                    let s = waterlog(level, pos, with_bool(base, "hanging", d == Direction::Up));
+                    if can_survive(level, s, pos) {
+                        return Some(Some(s));
+                    }
+                }
+            }
+            Some(None)
+        }
+        "vine" => {
+            let existing = level.get(pos);
+            let is_vine = name(existing) == "vine";
+            let cur = if is_vine { existing } else { base };
+            for d in ctx.nearest_looking() {
+                if d == Direction::Down {
+                    continue;
+                }
+                let has = is_vine && prop(existing, d.name()) == "true";
+                if !has && vine_attach(level, pos, d) {
+                    return Some(Some(with_bool(cur, d.name(), true)));
+                }
+            }
+            Some(if is_vine { Some(cur) } else { None })
+        }
+        _ => None,
+    }
+}
+
 /// `DoorBlock.getHingeSide`.
 fn door_hinge(level: &Level, ctx: &PlaceCtx, facing: Direction, block: BlockId) -> &'static str {
     let pos = ctx.pos;
@@ -882,11 +1039,7 @@ pub fn on_placed(level: &mut Level, pos: BlockPos, state: BlockStateId) {
             let f = dir_prop(state, "facing");
             level.set_block(pos.relative(f), with(state, "part", "head"), UPDATE_NEIGHBORS);
         }
-        Kind::Falling => level.schedule_tick(pos, 2),
-        Kind::Fire => {
-            let d = 30 + level.rng.next_int(10) as u32;
-            level.schedule_tick(pos, d);
-        }
+        _ if falls(state) => level.schedule_tick(pos, 2),
         _ => {}
     }
 }
@@ -1031,7 +1184,7 @@ pub fn scheduled_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) {
         return;
     }
     match info(state).kind {
-        Kind::Falling => {
+        _ if falls(state) => {
             if pos.y > 0 && ctx_free(level.get(pos.down())) {
                 entity::start_falling(level, pos, state);
             }
@@ -1050,7 +1203,7 @@ pub fn scheduled_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) {
                 level.set_block(pos, ns, UPDATE_NEIGHBORS);
             }
         }
-        Kind::Fire => fire_tick(level, pos, state),
+        Kind::Fire if name(state) == "fire" => fire_tick(level, pos, state),
         _ => {}
     }
 }
@@ -1254,7 +1407,7 @@ pub fn random_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) {
                 level.set_block(pos, r.default_state("dirt"), UPDATE_NEIGHBORS);
             }
         }
-        Kind::Fire => {
+        Kind::Fire if name(state) == "fire" => {
             // Les ticks programmés ne sont pas sauvegardés : un tick aléatoire relance le feu.
             let d = 30 + level.rng.next_int(10) as u32;
             level.schedule_tick(pos, d);
@@ -1290,95 +1443,6 @@ fn growth_chance(level: &Level, pos: BlockPos, block: BlockId) -> f32 {
         f /= 2.0;
     }
     f
-}
-
-/// `FireBlock.tick` (simplifié : pas d'humidité de biome, pas de TNT).
-fn fire_tick(level: &mut Level, pos: BlockPos, state: BlockStateId) {
-    let r = registry();
-    let d = 30 + level.rng.next_int(10) as u32;
-    level.schedule_tick(pos, d);
-    if !level.rules.do_fire_tick {
-        return;
-    }
-    if !can_survive(level, state, pos) {
-        level.set_block(pos, AIR, UPDATE_NEIGHBORS);
-        return;
-    }
-    let below = level.get(pos.down());
-    let infiniburn =
-        matches!(name(below), "netherrack" | "magma_block") || (name(below) == "bedrock" && level.dimension == voxel_core::Dimension::End);
-    let mut age = r.prop_int(state, "age").unwrap_or(0);
-    if level.raining && !infiniburn && level.height_at(pos.x, pos.z) <= pos.y && level.rng.next_f32() < 0.2 + age as f32 * 0.03 {
-        level.set_block(pos, AIR, UPDATE_NEIGHBORS);
-        return;
-    }
-    let new_age = (age + level.rng.next_int(3) / 2).min(15);
-    if new_age != age {
-        age = new_age;
-        level.set_block(pos, with(state, "age", &age.to_string()), 0);
-    }
-    if !infiniburn {
-        let neighbors_flammable = Direction::ALL.iter().any(|d| info(level.get(pos.relative(*d))).fire.1 > 0);
-        if !neighbors_flammable {
-            if !face_full(below, Direction::Up) || age > 3 {
-                level.set_block(pos, AIR, UPDATE_NEIGHBORS);
-            }
-            return;
-        }
-        if age == 15 && level.rng.next_int(4) == 0 && info(below).fire.1 == 0 {
-            level.set_block(pos, AIR, UPDATE_NEIGHBORS);
-            return;
-        }
-    }
-    for (d, chance) in [
-        (Direction::East, 300),
-        (Direction::West, 300),
-        (Direction::Down, 250),
-        (Direction::Up, 250),
-        (Direction::North, 300),
-        (Direction::South, 300),
-    ] {
-        let p = pos.relative(d);
-        let fl = info(level.get(p)).fire.1 as i32;
-        if level.rng.next_int(chance) < fl {
-            if level.rng.next_int(age + 10) < 5 && !level.raining {
-                let j = (age + level.rng.next_int(5) / 4).min(15);
-                let fire = with(r.default_state("fire"), "age", &j.to_string());
-                level.set_block(p, fire, UPDATE_NEIGHBORS);
-                level.schedule_tick(p, 30);
-            } else {
-                level.set_block(p, AIR, UPDATE_NEIGHBORS);
-            }
-        }
-    }
-    for dx in -1..=1 {
-        for dz in -1..=1 {
-            for dy in -1..=4 {
-                if dx == 0 && dy == 0 && dz == 0 {
-                    continue;
-                }
-                let p = pos.offset(dx, dy, dz);
-                if !r.is_air(level.get(p)) {
-                    continue;
-                }
-                let enc = Direction::ALL.iter().map(|d| info(level.get(p.relative(*d))).fire.0 as i32).max().unwrap_or(0);
-                if enc <= 0 {
-                    continue;
-                }
-                let k = 100 + if dy > 1 { (dy - 1) * 100 } else { 0 };
-                let diff = level.difficulty as i32;
-                let j1 = (enc + 40 + diff * 7) / (age + 30);
-                if j1 > 0 && level.rng.next_int(k) <= j1 && !level.raining {
-                    let k1 = (age + level.rng.next_int(5) / 4).min(15);
-                    let fire = with(r.default_state("fire"), "age", &k1.to_string());
-                    if can_survive(level, fire, p) {
-                        level.set_block(p, fire, UPDATE_NEIGHBORS);
-                        level.schedule_tick(p, 30);
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1565,5 +1629,55 @@ mod tests {
         }
         assert!(r.is_air(l.get(BlockPos::new(0, 70, 0))));
         assert_eq!(l.get(BlockPos::new(0, 64, 0)), sand);
+    }
+    #[test]
+    fn anvil_and_dragon_egg_fall() {
+        let mut l = test_level();
+        let r = registry();
+        let ticking: rustc_hash::FxHashSet<ChunkPos> = [ChunkPos::new(0, 0)].into_iter().collect();
+        for (x, n) in [(0, "anvil"), (2, "dragon_egg")] {
+            let s = r.default_state(n);
+            l.set_block(BlockPos::new(x, 70, 0), s, UPDATE_NEIGHBORS);
+            on_placed(&mut l, BlockPos::new(x, 70, 0), s);
+        }
+        for _ in 0..80 {
+            l.tick(&ticking);
+        }
+        assert_eq!(name(l.get(BlockPos::new(0, 64, 0))), "anvil");
+        assert_eq!(name(l.get(BlockPos::new(2, 64, 0))), "dragon_egg");
+        assert!(r.is_air(l.get(BlockPos::new(0, 70, 0))));
+    }
+
+    #[test]
+    fn unsupported_blocks_pop_off() {
+        let mut l = test_level();
+        let r = registry();
+        // Répéteur : retiré quand la pierre dessous disparaît.
+        let rep = BlockPos::new(0, 64, 0);
+        l.set_block(rep, r.default_state("repeater"), UPDATE_NEIGHBORS);
+        l.set_block(rep.down(), AIR, UPDATE_NEIGHBORS);
+        assert!(r.is_air(l.get(rep)));
+        // Liane accrochée au nord : retirée avec son support.
+        let v = BlockPos::new(4, 66, 4);
+        l.set_block(v.north(), r.default_state("oak_planks"), 0);
+        let c = PlaceCtx { pos: v, ..ctx(v.north(), Direction::South, DVec3::new(0.5, 0.5, 1.0), 180.0, "vine") };
+        let s = place(&mut l, &c, "vine").expect("liane posée contre les planches");
+        assert_eq!(r.prop(s, "north"), Some("true"));
+        l.set_block(v.north(), AIR, UPDATE_NEIGHBORS);
+        assert!(r.is_air(l.get(v)), "liane sans support");
+        // Lanterne visée par dessous : accrochée ; tombe si le plafond disparaît.
+        let ceil = BlockPos::new(6, 67, 6);
+        l.set_block(ceil, r.default_state("stone"), 0);
+        let mut c = ctx(ceil, Direction::Down, DVec3::new(0.5, 0.0, 0.5), 0.0, "lantern");
+        c.pitch = -60.0;
+        let s = place(&mut l, &c, "lantern").expect("lanterne accrochée");
+        assert_eq!(r.prop(s, "hanging"), Some("true"));
+        l.set_block(ceil, AIR, UPDATE_NEIGHBORS);
+        assert!(r.is_air(l.get(ceil.down())));
+        // Terre labourée : redevient terre sous un bloc solide.
+        let f = BlockPos::new(8, 63, 8);
+        l.set_block(f, r.default_state("farmland"), 0);
+        l.set_block(f.up(), r.default_state("stone"), UPDATE_NEIGHBORS);
+        assert_eq!(name(l.get(f)), "dirt");
     }
 }
