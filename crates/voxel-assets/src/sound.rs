@@ -9,6 +9,23 @@ pub struct SoundVariant {
     pub volume: f32,
     pub pitch: f32,
     pub weight: u32,
+    /// Son « stream » (musique, disques) : fichier lu à la demande au moment de jouer, `data` vide.
+    pub file: Option<Arc<std::path::PathBuf>>,
+}
+
+impl SoundVariant {
+    /// Données encodées : en mémoire, ou lues sur le disque pour un son en streaming (64 Mio au plus).
+    pub fn bytes(&self) -> Option<Arc<Vec<u8>>> {
+        if !self.data.is_empty() {
+            return Some(self.data.clone());
+        }
+        let path = self.file.as_deref()?;
+        let len = std::fs::metadata(path).ok()?.len();
+        if len > 64 << 20 {
+            return None;
+        }
+        std::fs::read(path).ok().map(Arc::new)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -33,7 +50,7 @@ pub fn fill_missing(lib: &mut SoundLibrary) {
         let n = crate::texgen::sfx::variant_count(&event);
         let variants: Vec<SoundVariant> = (0..n)
             .filter_map(|i| crate::texgen::sfx::synth(&event, i))
-            .map(|data| SoundVariant { data: Arc::new(data), volume: 1.0, pitch: 1.0, weight: 1 })
+            .map(|data| SoundVariant { data: Arc::new(data), volume: 1.0, pitch: 1.0, weight: 1, file: None })
             .collect();
         if !variants.is_empty() {
             lib.events.insert(event, variants);
@@ -55,7 +72,7 @@ mod tests {
         assert!(lib.events.len() > 300, "{}", lib.events.len());
         // Ne remplace pas un son existant (pack importé).
         let mut lib2 = SoundLibrary::default();
-        let mine = SoundVariant { data: Arc::new(vec![1, 2, 3]), volume: 0.5, pitch: 1.0, weight: 1 };
+        let mine = SoundVariant { data: Arc::new(vec![1, 2, 3]), volume: 0.5, pitch: 1.0, weight: 1, file: None };
         lib2.events.insert("ui.button.click".into(), vec![mine]);
         fill_missing(&mut lib2);
         assert_eq!(lib2.variants("ui.button.click").len(), 1);

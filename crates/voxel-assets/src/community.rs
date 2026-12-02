@@ -652,7 +652,7 @@ mod tests {
 
     #[test]
     fn superposition_des_couches() {
-        let snd = |b: u8| vec![SoundVariant { data: Arc::new(vec![b]), volume: 1.0, pitch: 1.0, weight: 1 }];
+        let snd = |b: u8| vec![SoundVariant { data: Arc::new(vec![b]), volume: 1.0, pitch: 1.0, weight: 1, file: None }];
         let mut user = RawPack::default();
         user.textures.insert("block/stone".into(), img(1));
         user.sounds.events.insert("block.stone.break".into(), snd(1));

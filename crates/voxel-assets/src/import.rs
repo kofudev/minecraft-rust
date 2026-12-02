@@ -405,10 +405,25 @@ fn load_sounds(base: &Path) -> SoundLibrary {
                 ),
                 _ => continue,
             };
-            if stream || is_event || name.is_empty() {
+            if is_event || name.is_empty() {
                 continue;
             }
             let name = name.strip_prefix("minecraft:").unwrap_or(name);
+            if stream {
+                // Musique / disques : référencés, lus à la demande (pas gardés en mémoire).
+                let Ok(rel) = safe_relative(&format!("sounds/{name}.ogg")) else { continue };
+                let path = base.join(rel);
+                if path.is_file() {
+                    variants.push(SoundVariant {
+                        data: Arc::new(Vec::new()),
+                        volume: volume.clamp(0.0, 4.0),
+                        pitch: pitch.clamp(0.1, 4.0),
+                        weight: weight.max(1),
+                        file: Some(Arc::new(path)),
+                    });
+                }
+                continue;
+            }
             let data = cache
                 .entry(name.to_string())
                 .or_insert_with(|| {
@@ -422,7 +437,13 @@ fn load_sounds(base: &Path) -> SoundLibrary {
                 })
                 .clone();
             if let Some(data) = data {
-                variants.push(SoundVariant { data, volume: volume.clamp(0.0, 4.0), pitch: pitch.clamp(0.1, 4.0), weight: weight.max(1) });
+                variants.push(SoundVariant {
+                    data,
+                    volume: volume.clamp(0.0, 4.0),
+                    pitch: pitch.clamp(0.1, 4.0),
+                    weight: weight.max(1),
+                    file: None,
+                });
             }
         }
         if !variants.is_empty() {
@@ -582,5 +603,27 @@ mod tests {
         for bad in ["", "a//b", "./a", "a/../b", "a\0b", "/abs"] {
             assert!(safe_relative(bad).is_err(), "{bad:?}");
         }
+    }
+    #[test]
+    fn musiques_en_streaming_lues_a_la_demande() {
+        let dir = std::env::temp_dir().join(format!("fc-stream-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let snd = dir.join("assets/minecraft/sounds/music/game");
+        std::fs::create_dir_all(&snd).unwrap();
+        std::fs::write(snd.join("calm1.ogg"), b"OggS-musique").unwrap();
+        std::fs::create_dir_all(dir.join("assets/minecraft/sounds/random")).unwrap();
+        std::fs::write(dir.join("assets/minecraft/sounds/random/click.ogg"), b"OggS-clic").unwrap();
+        std::fs::write(
+            dir.join("assets/minecraft/sounds.json"),
+            r#"{"music.game":{"sounds":[{"name":"music/game/calm1","stream":true}]},"ui.button.click":{"sounds":["random/click"]}}"#,
+        )
+        .unwrap();
+        let pack = load_pack(&dir).unwrap();
+        let music = &pack.sounds.events["music.game"][0];
+        assert!(music.data.is_empty() && music.file.is_some(), "musique non gardée en mémoire");
+        assert_eq!(music.bytes().unwrap().as_slice(), b"OggS-musique");
+        let click = &pack.sounds.events["ui.button.click"][0];
+        assert_eq!(click.data.as_slice(), b"OggS-clic");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

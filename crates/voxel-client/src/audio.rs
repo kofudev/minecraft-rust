@@ -158,7 +158,7 @@ impl Audio {
 
     fn play_variant(&mut self, v: &SoundVariant, gains: (f32, f32), pitch: f32) {
         let Some(out) = &self.out else { return };
-        let Ok(dec) = rodio::Decoder::new(Cursor::new(Bytes(v.data.clone()))) else {
+        let Some(Ok(dec)) = v.bytes().map(|b| rodio::Decoder::new(Cursor::new(Bytes(b)))) else {
             return;
         };
         let speed = (pitch * v.pitch).clamp(0.5, 2.0);
@@ -226,7 +226,9 @@ impl Audio {
         }
         let Some(v) = self.pick(kind) else { return };
         let Some(out) = &self.out else { return };
-        if let (Ok(sink), Ok(dec)) = (rodio::Sink::try_new(&out.handle), rodio::Decoder::new(Cursor::new(Bytes(v.data.clone())))) {
+        if let (Ok(sink), Some(Ok(dec))) =
+            (rodio::Sink::try_new(&out.handle), v.bytes().map(|b| rodio::Decoder::new(Cursor::new(Bytes(b)))))
+        {
             sink.set_volume(self.music_volume * v.volume);
             sink.append(dec);
             self.music = Some(sink);
