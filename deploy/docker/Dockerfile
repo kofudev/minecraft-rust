@@ -2,8 +2,10 @@
 # Construction depuis la racine du dépôt :  docker build -f deploy/docker/Dockerfile -t ferrocube-server .
 FROM rust:1-bookworm AS build
 WORKDIR /src
+# Nombre de compilations parallèles (réduire sur une machine à peu de mémoire : --build-arg JOBS=2).
+ARG JOBS=0
 COPY . .
-RUN cargo build --release --locked -p voxel-server
+RUN if [ "$JOBS" != 0 ]; then export CARGO_BUILD_JOBS=$JOBS; fi; cargo build --release --locked -p voxel-server
 
 FROM debian:bookworm-slim
 RUN useradd --create-home --uid 1000 ferrocube

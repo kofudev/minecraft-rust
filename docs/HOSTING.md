@@ -54,18 +54,41 @@ docker build -f deploy/docker/Dockerfile -t ferrocube-server .
 docker run -d --name ferrocube -p 25575:25575 -v ferrocube-data:/data ferrocube-server
 ```
 
-Le monde et `server.properties` sont dans le volume `ferrocube-data`. Arrêt propre : `docker stop ferrocube`.
+Le monde, `server.properties`, `ops.json` et les dossiers `plugins/` et `mods/` sont dans le volume `ferrocube-data`.
+Arrêt propre : `docker stop ferrocube` (le serveur intercepte SIGTERM : sauvegarde puis arrêt). Opérateurs au
+démarrage : ajouter `--ops Alice,Bob` à la fin de `docker run ... ferrocube-server`. Sur une machine à peu de mémoire,
+limiter la compilation : `docker build --build-arg JOBS=2 ...`.
 
 ## 3. Pterodactyl (« egg »)
 
 Il n'existe pas d'egg officiel (Ferrocube est un jeu indépendant) : le dépôt en fournit un,
 [`deploy/pterodactyl/egg-ferrocube.json`](../deploy/pterodactyl/egg-ferrocube.json).
 
-1. Panel admin → **Nests → Import Egg** → choisir `egg-ferrocube.json`.
+1. Panel admin → **Nests → Import Egg** → choisir `egg-ferrocube.json`. Image d'exécution :
+   `ghcr.io/parkervcp/yolks:debian` (Debian 13, glibc 2.41). L'image `ghcr.io/pterodactyl/yolks:debian` (Debian 10,
+   glibc 2.28) ne convient **pas** : un binaire compilé sous Debian 12 n'y démarre pas (vérifié). Un binaire fourni par
+   **URL du binaire** doit être compilé contre une glibc ≤ 2.41 (par exemple avec l'image Docker de ce dépôt).
 2. Créer un serveur avec cet egg, allouer un port (il est écrit automatiquement dans `server-port`, avec `bind=0.0.0.0`).
 3. Variables : soit **URL du binaire** (lien direct vers un `ferrocube-server` Linux x86_64 que vous avez compilé),
    soit compilation depuis **Dépôt Git** + **Branche** ; si le dépôt est privé, renseigner **Jeton GitHub** (jeton en
-   lecture seule ; il reste dans le panel). Mode, difficulté, graine, joueurs max, distance de vue et MOTD sont modifiables.
-4. Démarrer : le panel attend le message « Serveur prêt », la commande d'arrêt est `stop`.
+   lecture seule ; il reste dans le panel). Mode, difficulté, graine, nom du monde, joueurs max, distance de vue,
+   MOTD et **Opérateurs** (pseudos séparés par des virgules, ajoutés à `ops.json` à chaque démarrage, jamais retirés)
+   sont modifiables.
+4. Démarrer : le panel attend le message « Serveur prêt », la commande d'arrêt est `stop` (sauvegarde puis arrêt ;
+   le bouton « Kill » du panel, lui, coupe sans sauvegarder). Le monde est dans le dossier du serveur (`/home/container`),
+   conservé entre les redémarrages et les réinstallations.
+5. Plugins et mods : déposer les fichiers dans `plugins/` et `mods/` via le gestionnaire de fichiers du panel (voir
+   [PLUGINS.md](PLUGINS.md)), puis `plugins reload` dans la console.
 
 La compilation à l'installation prend quelques minutes (conteneur `rust:1-bookworm`) ; un binaire précompilé est plus rapide.
+
+
+### Vérifié le 02/12/2026 (Docker Desktop sous Windows)
+
+- Image construite (`docker build --build-arg JOBS=2`), serveur démarré depuis un volume neuf, client Ferrocube connecté
+  (`--connect 127.0.0.1:25575`), blocs posés, `docker stop` (sauvegarde en 1 s, code 0), redémarrage : blocs retrouvés.
+- Commande de démarrage de l'egg dans `ghcr.io/parkervcp/yolks:debian` avec un `server.properties` tel que Wings
+  l'écrit : port, graine, nom du monde et opérateurs appliqués ; « Serveur prêt » affiché ; `stop` sur l'entrée standard
+  sauvegarde puis arrête.
+- **Non testé** : import dans un vrai panel Pterodactyl / Wings, et le script d'installation (compilation depuis Git :
+  il compile la branche `main` publiée, qui doit contenir l'option `--ops` ; téléchargement d'un binaire).

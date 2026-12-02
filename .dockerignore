@@ -1,0 +1,9 @@
+# Contexte Docker minimal : sources seulement (pas de binaires, sauvegardes ni ressources locales).
+target/
+.git/
+.local-assets/
+run/
+saves/
+docs/visuel/
+*.png
+!crates/**/*.png

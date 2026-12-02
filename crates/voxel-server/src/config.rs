@@ -150,9 +150,37 @@ pub fn write_ops(path: &Path, ops: &[String]) {
     }
 }
 
+/// Ajoute des opérateurs (liste « a,b c ») à `ops.json` sans retirer les existants.
+/// Les noms invalides sont ignorés et renvoyés pour être signalés.
+pub fn add_ops(path: &Path, list: &str) -> Vec<String> {
+    let mut ops = read_ops(path);
+    let mut invalid = Vec::new();
+    for n in list.split([',', ' ', ';']).map(str::trim).filter(|n| !n.is_empty()) {
+        if !crate::storage::valid_username(n) {
+            invalid.push(n.to_string());
+        } else if !ops.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            ops.push(n.to_string());
+        }
+    }
+    write_ops(path, &ops);
+    invalid
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn add_ops_merges_and_rejects_invalid() {
+        let dir = std::env::temp_dir().join(format!("fc-ops-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let p = dir.join("ops.json");
+        write_ops(&p, &["Alice".into()]);
+        let bad = add_ops(&p, "Bob, alice ../x;Carol");
+        assert_eq!(bad, vec!["../x".to_string()]);
+        assert_eq!(read_ops(&p), vec!["Alice", "Bob", "Carol"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
     #[test]
     fn properties_roundtrip_and_defaults() {
         let c = DedicatedConfig::default();
