@@ -776,11 +776,12 @@ impl PlayerState {
                 self.handle_use_item(level, hand);
                 true
             }
-            "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl" | "splash_potion" => {
+            "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl" | "splash_potion" | "experience_bottle" => {
                 self.handle_use_item(level, hand);
                 true
             }
             "bone_meal" => self.use_bone_meal(level, pos, hand),
+            n if n.ends_with("_spawn_egg") => self.use_spawn_egg(level, pos, face, hand, n),
             "flint_and_steel" => self.ignite(level, pos, face),
             "ender_eye" => self.use_ender_eye(level, pos, hand),
             n if n.ends_with("_hoe") => self.till(level, pos, face),
@@ -867,6 +868,25 @@ impl PlayerState {
             Hand::Off => (45, self.inv.offhand.clone()),
         };
         self.out.push(S2C::SetSlot { window: 0, slot, stack: st });
+    }
+
+    /// `SpawnEggItem.onItemUse` : fait apparaître la créature sur la face visée (orientation aléatoire),
+    /// consomme l'œuf hors créatif. Faux si le type n'existe pas dans ce jeu ou si la place est occupée.
+    fn use_spawn_egg(&mut self, level: &mut Level, pos: BlockPos, face: Direction, hand: Hand, name: &str) -> bool {
+        let Some(kind) = name.strip_suffix("_spawn_egg").and_then(crate::mob::MobKind::from_name) else { return false };
+        let clicked = level.get(pos);
+        let target = if info(clicked).replaceable { pos } else { pos.relative(face) };
+        let ts = level.get(target);
+        if !level.is_loaded(target) || !(info(ts).replaceable || registry().is_air(ts)) {
+            return false;
+        }
+        let yaw = level.rng.next_f32() * 360.0;
+        crate::mob::spawn_mob(level, kind, DVec3::new(target.x as f64 + 0.5, target.y as f64, target.z as f64 + 0.5), yaw);
+        if self.mode != GameMode::Creative {
+            self.inv.hand_mut(hand).shrink(1);
+            self.send_hand_pub(hand);
+        }
+        true
     }
 
     fn place_fluid(&mut self, level: &mut Level, pos: BlockPos, face: Direction, hand: Hand, stack: &ItemStack) -> bool {

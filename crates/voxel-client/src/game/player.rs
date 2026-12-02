@@ -620,8 +620,10 @@ impl Session {
     fn do_use(&mut self) {
         self.player.use_cooldown = 4;
         // Arc, arbalète, bouclier, projectiles : l'objet prime sur l'interaction avec une entité visée.
-        let ranged = matches!(self.held().name(), "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl")
-            || (self.held().is_empty() && self.offhand().name() == "shield");
+        let ranged = matches!(
+            self.held().name(),
+            "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl" | "splash_potion" | "experience_bottle"
+        ) || (self.held().is_empty() && self.offhand().name() == "shield");
         if ranged && matches!(self.player.target, Some(Target::Entity(..)) | None) {
             self.send(C2S::UseItem { hand: Hand::Main });
             return;

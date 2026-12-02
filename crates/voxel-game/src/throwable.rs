@@ -17,6 +17,8 @@ pub enum ThrownKind {
     EnderPearl,
     /// `PotionEntity` (potion jetable) : gravité 0.05, éclaboussure de rayon 4 à l'impact.
     SplashPotion,
+    /// `ExperienceBottleEntity` (fiole d'expérience) : gravité 0.07, 3 à 11 points d'XP à l'impact.
+    ExpBottle,
 }
 
 impl ThrownKind {
@@ -26,6 +28,7 @@ impl ThrownKind {
             ThrownKind::Egg => "egg",
             ThrownKind::EnderPearl => "ender_pearl",
             ThrownKind::SplashPotion => "potion",
+            ThrownKind::ExpBottle => "experience_bottle",
         }
     }
     pub fn from_item(name: &str) -> Option<ThrownKind> {
@@ -34,6 +37,7 @@ impl ThrownKind {
             "egg" => Some(ThrownKind::Egg),
             "ender_pearl" => Some(ThrownKind::EnderPearl),
             "splash_potion" => Some(ThrownKind::SplashPotion),
+            "experience_bottle" => Some(ThrownKind::ExpBottle),
             _ => None,
         }
     }
@@ -70,10 +74,14 @@ pub fn throw_item(p: &mut PlayerState, level: &mut Level, hand: voxel_core::Hand
         ThrownKind::Egg => "entity.egg.throw",
         ThrownKind::EnderPearl => "entity.ender_pearl.throw",
         ThrownKind::SplashPotion => "entity.splash_potion.throw",
+        ThrownKind::ExpBottle => "entity.experience_bottle.throw",
     };
     level.play_sound(p.body.pos, snd, SoundCategory::Neutral, 0.5, pitch, None);
     let eye = p.eye() - DVec3::new(0.0, 0.1f32 as f64, 0.0);
-    let mut vel = if kind == ThrownKind::SplashPotion {
+    let mut vel = if kind == ThrownKind::ExpBottle {
+        // `ExperienceBottleItem` : visée relevée de 20°, vitesse 0.7.
+        shoot_vel(level, crate::physics::look_vector(p.body.yaw, p.body.pitch - 20.0), 0.7, 1.0)
+    } else if kind == ThrownKind::SplashPotion {
         // `SplashPotionItem` : visée relevée de 20°, vitesse 0.5.
         let dir = crate::physics::look_vector(p.body.yaw, p.body.pitch - 20.0);
         shoot_vel(level, dir, 0.5, 1.0)
@@ -129,7 +137,7 @@ fn tick_inner(level: &mut Level, e: &mut Entity, t: &mut Thrown, others: &mut Fx
         }
     }
     if let Some((_, id)) = best {
-        if t.kind != ThrownKind::SplashPotion {
+        if !matches!(t.kind, ThrownKind::SplashPotion | ThrownKind::ExpBottle) {
             on_entity_hit(level, e, t, others, id);
         }
         impact(level, e, t);
@@ -145,7 +153,11 @@ fn tick_inner(level: &mut Level, e: &mut Entity, t: &mut Thrown, others: &mut Fx
         crate::physics::fluid_at(level, BlockPos::from_vec(e.pos)).map(|f| f.kind == crate::physics::FluidKind::Water).unwrap_or(false);
     e.pos = to;
     e.vel = v * if in_water { 0.8 } else { 0.99 };
-    e.vel.y -= if t.kind == ThrownKind::SplashPotion { 0.05 } else { 0.03 };
+    e.vel.y -= match t.kind {
+        ThrownKind::SplashPotion => 0.05,
+        ThrownKind::ExpBottle => 0.07,
+        _ => 0.03,
+    };
     if e.pos.y < -64.0 {
         e.removed = true;
     }
@@ -178,6 +190,12 @@ fn impact(level: &mut Level, e: &Entity, t: &Thrown) {
     match t.kind {
         ThrownKind::Snowball => {}
         ThrownKind::SplashPotion => splash(level, e.pos, t.potion.as_deref()),
+        ThrownKind::ExpBottle => {
+            // `ExperienceBottleEntity.onImpact` : bris de verre + 3 + rand(5) + rand(5) points d'XP.
+            splash(level, e.pos, None);
+            let xp = 3 + level.rng.next_int(5) + level.rng.next_int(5);
+            level.entities.spawn_xp(e.pos, xp as u32);
+        }
         ThrownKind::Egg => {
             // `EggEntity.onImpact` : 1/8 de chance d'un poussin, 1/32 de 4 poussins.
             if level.rng.next_int(8) == 0 {

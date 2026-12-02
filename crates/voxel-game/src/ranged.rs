@@ -86,7 +86,7 @@ pub fn is_blocking(p: &PlayerState) -> bool {
 // ------------------------------------------------------------------ utilisation
 
 fn is_ranged_item(n: &str) -> bool {
-    matches!(n, "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl" | "splash_potion")
+    matches!(n, "bow" | "crossbow" | "shield" | "snowball" | "egg" | "ender_pearl" | "splash_potion" | "experience_bottle")
 }
 
 /// Objets de la main principale qui ont déjà un usage prioritaire sur le bouclier de la main secondaire.
@@ -732,6 +732,38 @@ mod tests {
             mob::apply_player_effects(&mut l, &mut far);
         }
         assert_eq!(far.health, 10.0, "hors de portée");
+    }
+
+    #[test]
+    fn experience_bottle_is_thrown_and_drops_orbs() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        p.body.pitch = 90.0;
+        p.body.yaw = 0.0;
+        hold(&mut p, ItemStack::of("experience_bottle", 2));
+        p.handle_use_item(&mut l, Hand::Main);
+        assert_eq!(p.inv.main[0].count, 1, "fiole consommée");
+        let mut xp = 0;
+        for _ in 0..60 {
+            tick_entities(&mut l);
+            xp =
+                l.entities.map.values().filter_map(|e| if let EntityData::XpOrb { value, .. } = e.data { Some(value) } else { None }).sum();
+            if xp > 0 {
+                break;
+            }
+        }
+        assert!((3..=11).contains(&xp), "3 à 11 points d'XP : {xp}");
+    }
+
+    #[test]
+    fn spawn_egg_spawns_its_mob_on_the_clicked_face() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        hold(&mut p, ItemStack::of("zombie_spawn_egg", 1));
+        let below = voxel_core::BlockPos::from_vec(p.body.pos).down();
+        p.handle_use_item_on(&mut l, below, voxel_core::Direction::Up, glam::Vec3::new(0.5, 1.0, 0.5), Hand::Main, &[]);
+        assert!(l.entities.map.values().any(|e| matches!(&e.data, EntityData::Mob(m) if m.kind == mob::MobKind::Zombie)), "zombie apparu");
+        assert!(p.inv.main[0].is_empty(), "œuf consommé hors créatif");
     }
 
     #[test]

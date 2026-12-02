@@ -83,6 +83,10 @@ fn locate_effect_and_completion_on_a_real_server() {
     c.say("/effect give @s nimporte");
     assert!(c.chat.last().unwrap().contains("Effet inconnu"));
 
+    // /tp avec des virgules collées aux coordonnées (écriture courante).
+    c.say("/tp @p -1080, ~, -1512");
+    assert!(c.chat.last().unwrap().contains("téléporté en -1080.0,"), "{}", c.chat.last().unwrap());
+
     // Commande inconnue : message vanilla rouge.
     c.say("/bidule 1 2");
     let n = c.chat.len();

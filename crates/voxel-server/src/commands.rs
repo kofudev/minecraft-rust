@@ -47,6 +47,8 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
         }
     };
     let coord = |base: f64, a: &str| -> Option<f64> {
+        // Tolère une virgule collée (« /tp -1080, ~, -1512 », écriture courante des coordonnées).
+        let a = a.trim_end_matches(',');
         if let Some(rest) = a.strip_prefix('~') {
             Some(base + if rest.is_empty() { 0.0 } else { rest.parse::<f64>().ok()? })
         } else {
