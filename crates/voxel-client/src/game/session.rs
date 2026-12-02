@@ -107,6 +107,8 @@ pub struct Session {
     pub action_bar: Option<(String, i32)>,
     pub title: Option<TitleState>,
     pub players: BTreeMap<EntityId, (String, GameMode)>,
+    /// Latence des joueurs (ms) pour la liste Tab.
+    pub pings: BTreeMap<EntityId, u32>,
     /// Effets actifs : id -> (amplificateur, durée restante en ticks).
     pub effects: BTreeMap<u16, (u8, i32)>,
     pub dead: Option<String>,
@@ -152,6 +154,7 @@ impl Session {
             action_bar: None,
             title: None,
             players: BTreeMap::new(),
+            pings: BTreeMap::new(),
             effects: BTreeMap::new(),
             dead: None,
             disconnected: None,
@@ -462,6 +465,10 @@ impl Session {
             }
             S2C::PlayerListRemove { id } => {
                 self.players.remove(&id);
+                self.pings.remove(&id);
+            }
+            S2C::PlayerListPing { id, ms } => {
+                self.pings.insert(id, ms);
             }
             S2C::Respawn { dimension, mode } => {
                 self.world.clear();

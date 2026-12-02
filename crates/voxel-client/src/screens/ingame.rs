@@ -344,6 +344,15 @@ impl Screen for ChatScreen {
             }
         }
     }
+    fn mouse_down(&mut self, _cx: &mut Cx, x: i32, y: i32, button: u8) -> Action {
+        // Clic sur des coordonnées du tchat : la commande de téléportation est proposée dans le champ.
+        if button == 0 {
+            if let Some(cmd) = crate::gui::hud::chat_link_at(x, y) {
+                self.field.set(&cmd);
+            }
+        }
+        Action::None
+    }
     fn char_typed(&mut self, _cx: &mut Cx, c: char) -> Action {
         self.field.insert(c);
         Action::None
@@ -353,9 +362,6 @@ impl Screen for ChatScreen {
             let max = s.chat.len() as i32;
             s.chat_scroll = (s.chat_scroll + delta.signum() as i32 * if delta.abs() >= 1.0 { delta.abs() as i32 } else { 1 }).clamp(0, max);
         }
-        Action::None
-    }
-    fn mouse_down(&mut self, _cx: &mut Cx, _x: i32, _y: i32, _b: u8) -> Action {
         Action::None
     }
 }

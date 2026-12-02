@@ -90,6 +90,9 @@ pub(crate) struct Session {
     pub ka_id: u64,
     pub ka_sent: Instant,
     pub ka_pending: bool,
+    /// Latence mesurée au dernier keepalive (ms) et à diffuser dans la liste Tab.
+    pub ping_ms: u32,
+    pub ping_dirty: bool,
     pub kick: Option<String>,
     pub op: bool,
     /// Tick de la dernière complétion traitée (cadence limitée).
@@ -538,6 +541,8 @@ impl Server {
             ka_id: 0,
             ka_sent: Instant::now(),
             ka_pending: false,
+            ping_ms: 0,
+            ping_dirty: false,
             kick: None,
             op,
             last_tab: 0,
@@ -627,8 +632,10 @@ impl Server {
                 match msg {
                     C2S::Hello { .. } => {}
                     C2S::KeepAlive { id } => {
-                        if id == s.ka_id {
+                        if id == s.ka_id && s.ka_pending {
                             s.ka_pending = false;
+                            s.ping_ms = s.ka_sent.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                            s.ping_dirty = true;
                         }
                     }
                     C2S::Move { pos, yaw, pitch, on_ground } => s.p.handle_move(level, pos, yaw, pitch, on_ground),
@@ -1120,6 +1127,14 @@ impl Server {
     }
 
     fn keepalive(&mut self) {
+        // Latences mises à jour : diffusées à tous (`PlayerListItem UPDATE_LATENCY`).
+        let pings: Vec<(EntityId, u32)> =
+            self.sessions.iter_mut().filter_map(|s| std::mem::take(&mut s.ping_dirty).then_some((s.p.id, s.ping_ms))).collect();
+        for (id, ms) in pings {
+            for s in &self.sessions {
+                let _ = s.conn.send(S2C::PlayerListPing { id, ms });
+            }
+        }
         let now = Instant::now();
         for s in &mut self.sessions {
             if s.conn.is_local() {

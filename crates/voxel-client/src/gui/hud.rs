@@ -429,11 +429,20 @@ impl Hud {
         let h = ui.h();
         let width = 320.min(ui.w() - 6);
         let max_lines = if open { 20 } else { 10 };
-        let mut visual: Vec<(String, u64)> = Vec::new();
+        // Coordonnées `[x, y, z]` : vertes et cliquables sur tout le message (`/locate` vanilla :
+        // SUGGEST_COMMAND `/tp @s ...`), repérées avant le découpage en lignes.
+        let mut visual: Vec<(String, u64, Option<String>)> = Vec::new();
         for line in &s.chat {
-            let wrapped = super::text::wrap(&ui.assets.font, &line.text, width);
+            let spans = coord_spans(&line.text);
+            let mut colored = line.text.clone();
+            for (a, b, _) in spans.iter().rev() {
+                colored.insert_str(*b, "§r");
+                colored.insert_str(*a, "§a");
+            }
+            let cmd = spans.first().map(|s| s.2.clone());
+            let wrapped = super::text::wrap(&ui.assets.font, &colored, width);
             for l in wrapped.into_iter().rev() {
-                visual.push((l, line.tick));
+                visual.push((l, line.tick, cmd.clone()));
             }
             if visual.len() > 200 {
                 break;
@@ -442,7 +451,8 @@ impl Hud {
         let scroll = if open { s.chat_scroll.clamp(0, (visual.len() as i32 - max_lines).max(0)) } else { 0 } as usize;
         let base = h - 48 + 8;
         let mut shown = 0;
-        for (idx, (text, tick)) in visual.iter().enumerate().skip(scroll) {
+        CHAT_LINKS.with(|l| l.borrow_mut().clear());
+        for (idx, (text, tick, cmd)) in visual.iter().enumerate().skip(scroll) {
             if shown >= max_lines {
                 break;
             }
@@ -462,6 +472,9 @@ impl Hud {
             if pa > 3 {
                 let y = base - (idx - scroll) as i32 * 9;
                 ui.fill(0, y - 9, 2 + width + 4, y, qa << 24);
+                if let (true, Some(c)) = (open, cmd) {
+                    CHAT_LINKS.with(|l| l.borrow_mut().push((0, y - 9, 2 + ui.width(text) + 2, y, c.clone())));
+                }
                 ui.text(text, 2, y - 8, 0xFFFFFF | (pa << 24));
             }
             shown += 1;
@@ -469,17 +482,50 @@ impl Hud {
     }
 }
 
+/// Zone cliquable du tchat : (x0, y0, x1, y1) en pixels GUI et commande proposée.
+pub type ChatLink = (i32, i32, i32, i32, String);
+
 thread_local! {
     /// Le tchat est ouvert (affichage complet, défilement).
     pub static CHAT_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Zones cliquables du tchat ouvert (x0, y0, x1, y1 en pixels GUI, commande proposée).
+    pub static CHAT_LINKS: std::cell::RefCell<Vec<ChatLink>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Commande proposée par un clic sur le tchat ouvert en (x, y), s'il y a des coordonnées à cet endroit.
+pub fn chat_link_at(x: i32, y: i32) -> Option<String> {
+    CHAT_LINKS.with(|l| l.borrow().iter().find(|(x0, y0, x1, y1, _)| x >= *x0 && x < *x1 && y >= *y0 && y < *y1).map(|l| l.4.clone()))
+}
+
+/// Repère les coordonnées `[x, y, z]` (nombres ou `~`) d'une ligne : (début, fin en octets, `/tp @s x y z`).
+pub fn coord_spans(text: &str) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(rel) = text[from..].find('[') {
+        let a = from + rel;
+        let Some(rel_end) = text[a..].find(']') else { break };
+        let b = a + rel_end + 1;
+        let inner = &text[a + 1..b - 1];
+        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+        let ok = parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| *p == "~" || (!p.is_empty() && p.trim_start_matches('-').chars().all(|c| c.is_ascii_digit() || c == '.')));
+        if ok {
+            out.push((a, b, format!("/tp @s {} {} {}", parts[0], parts[1], parts[2])));
+        }
+        from = a + 1;
+    }
+    out
 }
 
 /// Liste des joueurs (`PlayerListHud`, touche Tab).
 pub fn render_player_list(ui: &mut Ui, s: &Session) {
     let w = ui.w();
-    let mut names: Vec<(String, GameMode)> = s.players.values().cloned().collect();
+    let mut names: Vec<(String, GameMode, Option<u32>)> =
+        s.players.iter().map(|(id, (nm, mode))| (nm.clone(), *mode, s.pings.get(id).copied())).collect();
     if names.is_empty() {
-        names.push((s.username.clone(), s.game_mode));
+        names.push((s.username.clone(), s.game_mode, None));
     }
     names.sort_by(|a, b| (a.1 == GameMode::Spectator).cmp(&(b.1 == GameMode::Spectator)).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
     names.truncate(80);
@@ -490,13 +536,14 @@ pub fn render_player_list(ui: &mut Ui, s: &Session) {
         cols += 1;
         rows = (n + cols - 1) / cols;
     }
-    let name_w = names.iter().map(|(nm, _)| ui.width(nm)).max().unwrap_or(0);
-    let col_w = (name_w + 13).min(150);
+    let name_w = names.iter().map(|(nm, _, _)| ui.width(nm)).max().unwrap_or(0);
+    // Nom + indicateur de latence (10 px) comme `PlayerTabOverlayGui`.
+    let col_w = (name_w + 13 + 10).min(160);
     let total = col_w * cols + (cols - 1) * 5;
     let x0 = w / 2 - total / 2;
     let y0 = 10;
     ui.fill(x0 - 1, y0 - 1, x0 + total + 1, y0 + rows * 9, 0x8000_0000);
-    for (k, (nm, mode)) in names.iter().enumerate() {
+    for (k, (nm, mode, ping)) in names.iter().enumerate() {
         let (c, r) = (k as i32 / rows, k as i32 % rows);
         let x = x0 + c * col_w + c * 5;
         let y = y0 + r * 9;
@@ -504,6 +551,26 @@ pub fn render_player_list(ui: &mut Ui, s: &Session) {
         let col = if *mode == GameMode::Spectator { 0x90FF_FFFF } else { 0xFFFF_FFFF };
         let label = if *mode == GameMode::Spectator { format!("§o{nm}") } else { nm.clone() };
         ui.text(&label, x, y, col);
+        draw_ping(ui, x + col_w - 11, y, *ping);
+    }
+}
+
+/// Barres de latence (`drawPing` : 5 barres ; <150 ms : 5, <300 : 4, <600 : 3, <1000 : 2, sinon 1 ;
+/// latence inconnue (solo, joueur local) : 5 barres).
+fn draw_ping(ui: &mut Ui, x: i32, y: i32, ping: Option<u32>) {
+    let bars = match ping {
+        None => 5,
+        Some(ms) if ms < 150 => 5,
+        Some(ms) if ms < 300 => 4,
+        Some(ms) if ms < 600 => 3,
+        Some(ms) if ms < 1000 => 2,
+        Some(_) => 1,
+    };
+    for b in 0..5 {
+        let h = 2 + b;
+        let bx = x + b * 2;
+        let col = if b < bars { 0xFF20_E020 } else { 0xFF30_3030 };
+        ui.fill(bx, y + 7 - h, bx + 1, y + 7, col);
     }
 }
 
@@ -624,6 +691,18 @@ pub fn render_debug(ui: &mut Ui, s: &Session, d: &DebugInfo, settings: &Settings
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_coordinates_become_teleport_commands() {
+        let line = "La structure Stronghold la plus proche est en [-1080, ~, -1512] (1200 blocs)";
+        let spans = coord_spans(line);
+        assert_eq!(spans.len(), 1);
+        let (a, b, cmd) = &spans[0];
+        assert_eq!(&line[*a..*b], "[-1080, ~, -1512]");
+        assert_eq!(cmd, "/tp @s -1080 ~ -1512");
+        assert!(coord_spans("[a, b, c] et [1, 2] et [rien]").is_empty());
+        assert_eq!(coord_spans("[1.5, 64, -3.25]")[0].2, "/tp @s 1.5 64 -3.25");
+    }
 
     #[test]
     fn java_random_matches_reference() {

@@ -1239,7 +1239,8 @@ impl Client {
             let hud_visible = self.screens.iter().all(|s| s.over_world());
             if let Some(s) = self.session.as_ref() {
                 if !self.hide_gui && hud_visible && s.has_position {
-                    let multi = !s.singleplayer || s.players.len() > 1;
+                    // Écart voulu (demande de Tomy) : la liste Tab s'affiche aussi en solo, où vanilla la masque.
+                    let multi = true;
                     self.hud.render(
                         &mut ui,
                         s,

@@ -31,11 +31,32 @@ pub struct TextField {
     pub hint: String,
     /// Champ de mot de passe : chaque caractère est affiché comme « * ».
     pub masked: bool,
+    /// Tout le texte est sélectionné (Ctrl+A) : la prochaine saisie le remplace.
+    pub select_all: bool,
+}
+
+/// Presse-papiers du système (vide ou indisponible : `None`).
+pub fn clipboard_get() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get_text().ok()
+}
+
+pub fn clipboard_set(text: &str) {
+    if let Ok(mut c) = arboard::Clipboard::new() {
+        let _ = c.set_text(text.to_string());
+    }
 }
 
 impl TextField {
     pub fn new(text: &str, max_len: usize) -> Self {
-        TextField { text: text.to_string(), cursor: text.chars().count(), max_len, bordered: true, hint: String::new(), masked: false }
+        TextField {
+            text: text.to_string(),
+            cursor: text.chars().count(),
+            max_len,
+            bordered: true,
+            hint: String::new(),
+            masked: false,
+            select_all: false,
+        }
     }
     pub fn set(&mut self, s: &str) {
         self.text = s.chars().take(self.max_len).collect();
@@ -46,7 +67,14 @@ impl TextField {
     }
     /// Insère un caractère (filtre `SharedConstants.isValidChar` : pas de § ni de contrôle).
     pub fn insert(&mut self, c: char) -> bool {
-        if c == '§' || c.is_control() || self.text.chars().count() >= self.max_len {
+        if c == '§' || c.is_control() {
+            return false;
+        }
+        if self.select_all {
+            self.set("");
+            self.select_all = false;
+        }
+        if self.text.chars().count() >= self.max_len {
             return false;
         }
         let b = self.byte_at(self.cursor);
@@ -56,6 +84,44 @@ impl TextField {
     }
     /// Gère une touche d'édition ; renvoie vrai si le texte a changé.
     pub fn key(&mut self, k: &KeyInput) -> bool {
+        // Copier-coller (`TextFieldWidget.keyPressed` : Ctrl+A / C / X / V). Un champ masqué ne se copie pas.
+        if k.ctrl {
+            match k.code {
+                KeyCode::KeyA => {
+                    self.select_all = !self.text.is_empty();
+                    return false;
+                }
+                KeyCode::KeyC => {
+                    if !self.masked {
+                        clipboard_set(&self.text);
+                    }
+                    return false;
+                }
+                KeyCode::KeyX if self.select_all || !self.text.is_empty() => {
+                    if !self.masked {
+                        clipboard_set(&self.text);
+                    }
+                    self.set("");
+                    self.select_all = false;
+                    return true;
+                }
+                KeyCode::KeyV => {
+                    let Some(clip) = clipboard_get() else { return false };
+                    let mut changed = false;
+                    for c in clip.chars().map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }) {
+                        changed |= self.insert(c);
+                    }
+                    return changed;
+                }
+                _ => {}
+            }
+        }
+        if self.select_all && matches!(k.code, KeyCode::Backspace | KeyCode::Delete) {
+            self.set("");
+            self.select_all = false;
+            return true;
+        }
+        self.select_all = false;
         let n = self.text.chars().count();
         match k.code {
             KeyCode::Backspace if self.cursor > 0 => {
@@ -124,6 +190,10 @@ impl TextField {
         let visible = super::text::trim_to_width(&ui.assets.font, &visible, inner);
         if self.text.is_empty() && !focused && !self.hint.is_empty() {
             ui.text(&self.hint, tx, ty, 0xFF70_7070);
+        }
+        if self.select_all && focused && !visible.is_empty() {
+            // Sélection : fond bleu derrière le texte visible.
+            ui.fill(tx - 1, ty - 1, tx + ui.width(&visible) + 1, ty + 9, 0xFF00_00FF);
         }
         ui.text(&visible, tx, ty, color);
         if focused && (blink / 6) & 1 == 0 {

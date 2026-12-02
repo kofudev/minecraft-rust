@@ -357,6 +357,11 @@ pub enum S2C {
     PlayerListRemove {
         id: EntityId,
     },
+    /// Latence d'un joueur en millisecondes (mesurée par le keepalive), pour la liste Tab.
+    PlayerListPing {
+        id: EntityId,
+        ms: u32,
+    },
     /// Changement de dimension / réapparition : le client vide son monde.
     Respawn {
         dimension: Dimension,
