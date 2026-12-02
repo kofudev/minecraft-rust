@@ -3,7 +3,7 @@
 //! Le renommage n'est pas implémenté (aucun message `C2S` ne transporte le texte) : le coût de
 //! renommage est donc toujours nul.
 
-use voxel_core::item::{Enchantment, ItemTag};
+use voxel_core::item::Enchantment;
 use voxel_core::registry::registry;
 use voxel_core::{BlockPos, BlockStateId, ItemStack};
 
@@ -63,7 +63,7 @@ pub fn get_enchantments(s: &ItemStack) -> Vec<Enchantment> {
 
 pub fn set_enchantments(s: &mut ItemStack, list: Vec<Enchantment>) {
     let book = s.name() == "enchanted_book";
-    let mut tag = s.tag.take().map(|b| *b).unwrap_or_else(ItemTag::default);
+    let mut tag = s.tag.take().map(|b| *b).unwrap_or_default();
     if book {
         tag.stored_enchantments = list;
     } else {

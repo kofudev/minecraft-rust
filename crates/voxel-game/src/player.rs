@@ -760,6 +760,11 @@ impl PlayerState {
         let c = DVec3::new(cursor.x.clamp(0.0, 1.0) as f64, cursor.y.clamp(0.0, 1.0) as f64, cursor.z.clamp(0.0, 1.0) as f64);
         let ok = match stack.name() {
             "water_bucket" | "lava_bucket" => self.place_fluid(level, pos, face, hand, &stack),
+            // Objets « à utiliser » visant un bloc : comme le client vanilla, on enchaîne avec `UseItem`.
+            "glass_bottle" | "potion" | "milk_bucket" => {
+                self.handle_use_item(level, hand);
+                true
+            }
             "bone_meal" => self.use_bone_meal(level, pos, hand),
             "flint_and_steel" => self.ignite(level, pos, face),
             "ender_eye" => self.use_ender_eye(level, pos, hand),

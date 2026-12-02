@@ -477,8 +477,8 @@ fn enchanting_table() -> RgbaImage {
             img.rect(x + 1, y + 1, 14, 14, shade(col, 0.35));
             img.frame(x + 1, y + 1, 14, 14, col);
             for k in 0..=n {
-                let cx = x + 8 - n + 2 * k - (n == 0) as i32 * 0;
-                img.rect(cx - (n == 2) as i32 * 0, y + 5, 2, 6, col);
+                let cx = x + 8 - n + 2 * k;
+                img.rect(cx, y + 5, 2, 6, col);
             }
         }
     }

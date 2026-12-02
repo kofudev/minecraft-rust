@@ -122,9 +122,9 @@ pub fn tick_brewing(be: &mut BlockEntity) -> BrewTick {
         *brew_time -= 1;
         if *brew_time == 0 && can {
             let ing = items[3].clone();
-            for i in 0..3 {
-                if let Some(p) = react(&ing, &items[i]) {
-                    items[i] = p;
+            for b in items[..3].iter_mut() {
+                if let Some(p) = react(&ing, b) {
+                    *b = p;
                 }
             }
             items[3].shrink(1);

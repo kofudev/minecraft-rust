@@ -118,13 +118,14 @@ fn draw_glyph(ui: &mut Ui, code: u32, x: i32, y: i32, color: u32) {
             continue;
         }
         used |= 1 << k;
+        // Grille 3x4 étirée à 5x7 pixels ; segment tracé pixel par pixel.
         let ((x0, y0), (x1, y1)) = STROKES[k];
+        let (x0, y0, x1, y1) = (x0 * 2, y0 * 2, x1 * 2, y1 * 2);
         let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
         for i in 0..=steps {
             let px = x0 + (x1 - x0) * i / steps;
             let py = y0 + (y1 - y0) * i / steps;
-            // La grille 3x4 est étirée à 5x7 pixels (1 px sur 2).
-            ui.fill(x + px * 2, y + py * 2, x + px * 2 + 1, y + py * 2 + 1, color);
+            ui.fill(x + px, y + py, x + px + 1, y + py + 1, color);
         }
     }
 }
@@ -372,7 +373,7 @@ pub fn render_effects(ui: &mut Ui, s: &Session, ox: i32, oy: i32) {
         ui.fill(x, y + 31, x + 120, y + 32, 0xFF5A_5856);
         let lvl = if amp > 0 { format!(" {}", roman(amp as u32 + 1)) } else { String::new() };
         ui.text(&format!("{}{lvl}", effect_label(id)), x + 6, y + 7, 0xFFFF_FFFF);
-        let secs = (dur.max(0) / 20) as i32;
+        let secs = dur.max(0) / 20;
         let t = if dur > 1 { format!("{}:{:02}", secs / 60, secs % 60) } else { "**:**".to_string() };
         ui.text(&t, x + 6, y + 18, 0xFF7F_7F7F);
         y += step;

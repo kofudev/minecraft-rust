@@ -114,9 +114,7 @@ pub fn potion_of(s: &ItemStack) -> Option<&str> {
 
 pub fn make_potion(item: &str, potion: &str) -> ItemStack {
     let mut s = ItemStack::of(item, 1);
-    let mut tag = ItemTag::default();
-    tag.potion = Some(format!("minecraft:{potion}"));
-    s.tag = Some(Box::new(tag));
+    s.tag = Some(Box::new(ItemTag { potion: Some(format!("minecraft:{potion}")), ..Default::default() }));
     s
 }
 

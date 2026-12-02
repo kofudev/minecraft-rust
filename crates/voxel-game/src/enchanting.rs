@@ -181,7 +181,7 @@ fn can_apply_table(e: &EnchantmentDef, stack: &ItemStack) -> bool {
 
 /// `Enchantment.isCompatibleWith` (symétrique, d'après `exclude`).
 pub fn compatible(a: &EnchantmentDef, b: &EnchantmentDef) -> bool {
-    a.id != b.id && !a.exclude.iter().any(|x| *x == b.name) && !b.exclude.iter().any(|x| *x == a.name)
+    a.id != b.id && !a.exclude.contains(&b.name) && !b.exclude.contains(&a.name)
 }
 
 /// `ItemStack.isEnchantable` : pile unique, non enchantée, objet durable ou livre.
@@ -366,9 +366,7 @@ pub fn apply(stack: &ItemStack, list: &[Enchantment]) -> ItemStack {
     let mut out = stack.clone();
     if stack.name() == "book" {
         out = ItemStack::of("enchanted_book", 1);
-        let mut tag = ItemTag::default();
-        tag.stored_enchantments = list.to_vec();
-        out.tag = Some(Box::new(tag));
+        out.tag = Some(Box::new(ItemTag { stored_enchantments: list.to_vec(), ..Default::default() }));
     } else {
         let mut tag = out.tag.take().map(|b| *b).unwrap_or_default();
         tag.enchantments.extend_from_slice(list);
