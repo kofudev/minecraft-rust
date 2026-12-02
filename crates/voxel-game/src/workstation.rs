@@ -126,9 +126,9 @@ impl PlayerState {
             }
             _ => return,
         };
-        for i in 0..n {
-            if props[i] != w.last_props[i] {
-                self.out.push(S2C::WindowProperty { window: w.id, property: i as u16, value: props[i] });
+        for (i, (&v, &last)) in props.iter().zip(w.last_props.iter()).enumerate().take(n) {
+            if v != last {
+                self.out.push(S2C::WindowProperty { window: w.id, property: i as u16, value: v });
             }
         }
         if let Some(ww) = self.window.as_mut() {

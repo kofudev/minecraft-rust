@@ -119,7 +119,9 @@ pub enum C2S {
     /// Le client quitte proprement.
     Disconnect,
     /// Molette sur un bloc (survie : sélectionne l'objet s'il est dans l'inventaire ; créatif : le fournit).
-    PickBlock { pos: BlockPos },
+    PickBlock {
+        pos: BlockPos,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

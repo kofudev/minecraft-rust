@@ -8,7 +8,8 @@ pub mod frame;
 pub mod messages;
 
 pub use frame::{
-    decode_frame, decode_frame_limited, encode_frame, read_frame, read_frame_limited, write_frame, FrameError, MAX_C2S_FRAME_SIZE, MAX_FRAME_SIZE,
+    decode_frame, decode_frame_limited, encode_frame, read_frame, read_frame_limited, write_frame, FrameError, MAX_C2S_FRAME_SIZE,
+    MAX_FRAME_SIZE,
 };
 pub use messages::*;
 

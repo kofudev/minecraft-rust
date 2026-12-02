@@ -299,10 +299,10 @@ pub fn mouse_down(kind: WindowKind, s: &mut Session, window: u8, ox: i32, oy: i3
         return false;
     }
     let p = props(s, window);
-    for l in 0..3usize {
+    for (l, &c) in p.iter().enumerate().take(3) {
         let (bx, by) = (ox + 60, oy + 14 + 19 * l as i32);
         if x >= bx && x < bx + 108 && y >= by && y < by + 19 {
-            let cost = p[l] as i32;
+            let cost = c as i32;
             if cost > 0 && offer_enabled(s, window, l, cost) {
                 s.send(C2S::WindowButton { window, button: l as u8 });
             }

@@ -735,11 +735,9 @@ pub fn tick_player(p: &mut PlayerState, level: &Level) {
                 st.last_axis = Some(axis);
             }
         }
-        Some((PortalKind::End, _)) => {
-            if st.request.is_none() && st.cooldown <= 0 {
-                st.request = Some(PortalRequest { dest: destination(p.dimension, PortalKind::End), kind: PortalKind::End, axis: Axis::X });
-                st.cooldown = PLAYER_COOLDOWN;
-            }
+        Some((PortalKind::End, _)) if st.request.is_none() && st.cooldown <= 0 => {
+            st.request = Some(PortalRequest { dest: destination(p.dimension, PortalKind::End), kind: PortalKind::End, axis: Axis::X });
+            st.cooldown = PLAYER_COOLDOWN;
         }
         _ => {}
     }

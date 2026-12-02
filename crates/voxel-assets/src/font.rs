@@ -114,7 +114,7 @@ mod tests {
         let mut img = RgbaImage::new(256, 256);
         for y in 0..14 {
             for x in 0..10 {
-                img.put_pixel(65 % 16 * 16 + x, 65 / 16 * 16 + y, image::Rgba([255, 255, 255, 255]));
+                img.put_pixel(16 + x, 65 / 16 * 16 + y, image::Rgba([255, 255, 255, 255]));
             }
         }
         let m = FontMetrics::from_image(Some(&img));

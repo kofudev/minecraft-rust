@@ -356,8 +356,8 @@ fn flow_around(level: &mut Level, pos: BlockPos, f: Fluid) {
     let bs = level.get(below);
     let correct = calculate_correct(level, below, f.kind);
     let down_fluid = fluid_at(level, below);
-    if level.is_loaded(below) && correct.is_some() && can_flow_down(level, state, below, bs, down_fluid, f.kind) {
-        flow_into(level, below, bs, Direction::Down, correct.unwrap());
+    if let Some(correct) = correct.filter(|_| level.is_loaded(below) && can_flow_down(level, state, below, bs, down_fluid, f.kind)) {
+        flow_into(level, below, bs, Direction::Down, correct);
         if source_neighbors(level, pos, f.kind) >= 3 {
             flow_sides(level, pos, state, f);
         }
@@ -777,7 +777,7 @@ pub(crate) mod tests {
         level.set_block(BlockPos::new(0, 60, 0), r.default_state("water"), UPDATE_NEIGHBORS);
         run(&mut level, 20);
         assert!(fluid_at(&level, BlockPos::new(1, 60, 0)).is_some(), "la fleur est remplacée");
-        assert!(level.entities.len() >= 1, "la fleur lâche un objet");
+        assert!(!level.entities.is_empty(), "la fleur lâche un objet");
         // Dalle immergée par l'eau qui coule.
         let slab = r.state_with("stone_slab", &[("type", "bottom"), ("waterlogged", "false")]).unwrap();
         level.set_block(BlockPos::new(2, 60, 0), slab, 0);

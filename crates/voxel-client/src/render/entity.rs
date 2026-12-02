@@ -433,7 +433,7 @@ impl EntityRenderer {
             let h = (e.id.wrapping_mul(2654435761) ^ (e.age.wrapping_mul(40503))) as f32;
             root = Mat4::from_translation(Vec3::new((h * 0.37).sin() * 0.02, 0.0, (h * 0.91).cos() * 0.02)) * root;
         }
-        root = root * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
+        root *= Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
         let mut swell = 0.0f32;
         if t == "creeper" {
             // CreeperRenderer.preRenderCallback : gonflement (mèche de 30 ticks).
@@ -1197,6 +1197,7 @@ pub fn render_player_preview(assets: &Assets, equipment: &[ItemStack; 6], mx: f3
                     }
                 }
             }
+            #[allow(clippy::manual_checked_ops)] // moyenne de sur-échantillonnage, n > 0 testé juste avant
             if n > 0 {
                 out.put_pixel(x, y, image::Rgba([(acc[0] / n) as u8, (acc[1] / n) as u8, (acc[2] / n) as u8, (255 * n / (SS * SS)) as u8]));
             }

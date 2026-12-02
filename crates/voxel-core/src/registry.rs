@@ -394,10 +394,10 @@ impl Registry {
                     .collect(),
                 _ => vec![if b.solid_bounding_box { full_shape } else { empty_shape }; n],
             };
-            for i in 0..n {
+            for (i, &shape) in per_state.iter().enumerate().take(n) {
                 let sid = b.min_state as usize + i;
                 states[sid].block = b.id;
-                states[sid].shape = per_state[i];
+                states[sid].shape = shape;
             }
         }
 
@@ -476,15 +476,14 @@ impl Registry {
         // Les items placés via logique spéciale ne doivent pas pointer vers des variantes murales.
         for (bn, it) in BLOCK_ITEM_OVERRIDES {
             if let (Some(&iid), Some(&bid)) = (item_names.get(*it), block_names.get(*bn)) {
-                if bn.contains("wall")
+                if (bn.contains("wall")
                     || *bn == "frosted_ice"
                     || bn.starts_with("attached_")
                     || bn.ends_with("_plant")
-                    || *bn == "tall_seagrass"
+                    || *bn == "tall_seagrass")
+                    && item_block[iid as usize] == Some(bid)
                 {
-                    if item_block[iid as usize] == Some(bid) {
-                        item_block[iid as usize] = None;
-                    }
+                    item_block[iid as usize] = None;
                 }
             }
         }
