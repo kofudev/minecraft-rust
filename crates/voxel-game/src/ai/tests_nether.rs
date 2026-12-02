@@ -119,8 +119,8 @@ fn piglin_barters_thrown_gold_ingot() {
         if admired_at.is_none() && m.off_hand.name() == "gold_ingot" {
             admired_at = Some(i);
         }
-        if admired_at.is_some() && m.off_hand.is_empty() {
-            let d = i - admired_at.unwrap();
+        if let (Some(at), true) = (admired_at, m.off_hand.is_empty()) {
+            let d = i - at;
             assert!((115..=125).contains(&d), "admiration ~6 s : {d}");
             break;
         }

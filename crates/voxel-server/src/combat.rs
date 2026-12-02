@@ -2,7 +2,7 @@
 use voxel_core::GameMode;
 use voxel_game::entity::EntityData;
 use voxel_game::items;
-use voxel_game::mob::{self, MobKind};
+use voxel_game::mob;
 use voxel_game::player::PlayerState;
 use voxel_game::Level;
 use voxel_net::{EntityEvent, EntityId, SoundCategory, S2C};
@@ -37,7 +37,7 @@ pub fn attack(level: &mut Level, p: &mut PlayerState, id: EntityId) {
     }
     // Enchantements (`EnchantmentHelper.getModifierForCreature`), aura de feu, butin.
     let (undead, arthropod) = match &e.data {
-        EntityData::Mob(m) => (m.kind.undead(), m.kind == MobKind::Spider),
+        EntityData::Mob(m) => (m.kind.undead(), m.kind.arthropod()),
         _ => (false, false),
     };
     let mut bonus = 0.0;

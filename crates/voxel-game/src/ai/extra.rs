@@ -298,7 +298,7 @@ fn tick_drowned(c: &mut Ctx) {
     }
     let d = t.pos - c.e.pos;
     let len = d.length().max(1e-6);
-    let f2 = c.m.speed() as f64;
+    let f2 = c.m.speed();
     c.e.vel += DVec3::new(f2 * d.x * 0.005, f2 * (d.y / len) * 0.1, f2 * d.z * 0.005);
 }
 

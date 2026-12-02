@@ -364,6 +364,8 @@ impl Server {
             w.level.players =
                 self.sessions.iter().filter(|s| s.p.dimension == dim).map(|s| voxel_game::mob::PlayerInfo::of(&s.p)).collect();
             w.level.mobs.world_spawn = self.meta.spawn_pos();
+            // Graine du monde pour les chunks à slime (`seedSlimeChunk`).
+            w.level.mobs.world_seed = self.meta.seed;
             w.level.tick(&ticking);
         }
         // Joueurs.

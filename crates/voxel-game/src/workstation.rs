@@ -231,6 +231,14 @@ impl PlayerState {
                     "poison" if ready(25 >> e.amp.min(10)) && self.health > 1.0 => {
                         self.damage(level, 1.0, DamageCause::Magic);
                     }
+                    // `Effect.performEffect` 1.16.5 : wither 1 dégât toutes les 40 >> amp ticks (peut tuer).
+                    "wither" if ready(40 >> e.amp.min(10)) => {
+                        self.damage(level, 1.0, DamageCause::Magic);
+                    }
+                    // Faim : épuisement 0,005 × (amp + 1) par tick.
+                    "hunger" => {
+                        self.exhaustion += 0.005 * (e.amp as f32 + 1.0);
+                    }
                     _ => {}
                 }
                 e.duration -= 1;

@@ -115,7 +115,12 @@ pub fn populate(world: &mut ClientWorld, view: &mut RenderView) {
 fn extra_set(world: &mut ClientWorld, view: &RenderView, set: &str) {
     let d = look_dir(view.yaw, 0.0).as_dvec3();
     let side = DVec3::new(-d.z, 0.0, d.x);
-    let kinds: &[&str] = if set == "nether" {
+    // `FERROCUBE_RENDER_DEMO_ONLY=a,b` : liste explicite de types (captures ciblées).
+    let only = std::env::var("FERROCUBE_RENDER_DEMO_ONLY").unwrap_or_default();
+    let only: Vec<&str> = only.split(',').filter(|s| !s.is_empty()).collect();
+    let kinds: &[&str] = if !only.is_empty() {
+        &only
+    } else if set == "nether" {
         &["piglin", "zombified_piglin", "hoglin", "zoglin", "strider", "blaze", "magma_cube", "wither_skeleton", "piglin"]
     } else {
         &["slime", "drowned", "husk", "stray", "witch", "wolf", "wolf", "cave_spider", "silverfish", "squid", "bat"]

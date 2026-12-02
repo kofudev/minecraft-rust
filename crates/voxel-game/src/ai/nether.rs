@@ -134,7 +134,7 @@ fn tick_piglin(c: &mut Ctx) {
         }
         return;
     }
-    if c.m.is_baby() || c.m.target.is_some() || c.e.ticks % 4 != 0 {
+    if c.m.is_baby() || c.m.target.is_some() || !c.e.ticks.is_multiple_of(4) {
         return;
     }
     // Lingot d'or au sol à moins de 9 blocs : y aller et le ramasser (bb agrandie de 1, 0, 1).
@@ -262,7 +262,7 @@ fn tick_hoglin(c: &mut Ctx) {
         return;
     }
     // Capteur toutes les 20 ticks : répulsif le plus proche (8 horizontal, 4 vertical).
-    if (c.e.ticks + c.e.id) % 20 == 0 {
+    if (c.e.ticks + c.e.id).is_multiple_of(20) {
         let bp = BlockPos::from_vec(c.e.pos);
         let mut best: Option<(i32, BlockPos)> = None;
         for dy in -4..=4 {

@@ -40,7 +40,7 @@ T038,P1,G4,gameplay-survival,T028,"Torches, portes, slabs, escaliers",États et 
 T039,P1,G4,network-server,T023,Chat et drops synchronisés,Deux clients,implemented-unverified
 T040,P1,G4,performance-engineer,T008 T021,Profilage CPU GPU et tick,Bench documenté,implemented-unverified
 T041,P1,G5,dimensions,T030 T021,Nether et portail,Transfert et terrain distinct,verified
-T042,P1,G5,dimensions,T041 T036,Biomes/mobs Nether,Tests dimension,in-progress
+T042,P1,G5,dimensions,T041 T036,Biomes/mobs Nether,Tests dimension,verified
 T043,P2,G5,dimensions,T041,End et dragon,Démo réelle,partial
 T044,P2,G5,gameplay-survival,T038,Redstone et pistons,Propagation et état,verified
 T045,P2,G5,gameplay-survival,T044,Rails et minecart,Déplacement validé,not-started

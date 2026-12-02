@@ -857,18 +857,18 @@ pub fn animate(m: &mut EntityModel, type_name: &str, a: &Anim) {
         "blaze" => {
             // BlazeModel.setRotationAngles : trois couronnes de 4 bâtons qui tournent.
             let mut f = a.age * PI * -0.1;
-            for i in 0..4 {
-                set(m, ROD_NAMES[i], |p| p.pivot = Vec3::new(f.cos() * 9.0, -2.0 + (((i * 2) as f32 + a.age) * 0.25).cos(), f.sin() * 9.0));
+            for (i, name) in ROD_NAMES.iter().enumerate().take(4) {
+                set(m, name, |p| p.pivot = Vec3::new(f.cos() * 9.0, -2.0 + (((i * 2) as f32 + a.age) * 0.25).cos(), f.sin() * 9.0));
                 f += 1.0;
             }
             f = PI / 4.0 + a.age * PI * 0.03;
-            for i in 4..8 {
-                set(m, ROD_NAMES[i], |p| p.pivot = Vec3::new(f.cos() * 7.0, 2.0 + (((i * 2) as f32 + a.age) * 0.25).cos(), f.sin() * 7.0));
+            for (i, name) in ROD_NAMES.iter().enumerate().skip(4).take(4) {
+                set(m, name, |p| p.pivot = Vec3::new(f.cos() * 7.0, 2.0 + (((i * 2) as f32 + a.age) * 0.25).cos(), f.sin() * 7.0));
                 f += 1.0;
             }
             f = 0.47123894 + a.age * PI * -0.05;
-            for i in 8..12 {
-                set(m, ROD_NAMES[i], |p| p.pivot = Vec3::new(f.cos() * 5.0, 11.0 + ((i as f32 * 1.5 + a.age) * 0.5).cos(), f.sin() * 5.0));
+            for (i, name) in ROD_NAMES.iter().enumerate().skip(8) {
+                set(m, name, |p| p.pivot = Vec3::new(f.cos() * 5.0, 11.0 + ((i as f32 * 1.5 + a.age) * 0.5).cos(), f.sin() * 5.0));
                 f += 1.0;
             }
             set(m, "head", |p| {
