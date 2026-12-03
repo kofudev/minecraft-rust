@@ -60,3 +60,6 @@
   téléchargement en arrière-plan de Ferrocube-Setup.exe vérifié par SHA256SUMS.txt, carte « Installer » (installateur
   silencieux /MAJ=1 qui rouvre le launcher) ; ZIP portable : lien vers la page de la version. Dépendances ajoutées : ureq 3
   (rustls/ring, webpki-roots) et sha2 0.10, MIT/Apache.
+- 2026-12-03 (soir, fin) : version **v0.1.1** publiée (tag sur 5460937) : installateur, ZIP, serveur Linux, SHA256SUMS. Les
+  mises à jour automatiques marchent à partir de la 0.1.1 (Tomy doit installer la 0.1.1 à la main une fois). Site : texte du
+  bouton « Jouer » à jour dans le dépôt, pas redéployé sur le VPS (accord de Tomy requis). Serveur du VPS inchangé (protocole 6).
