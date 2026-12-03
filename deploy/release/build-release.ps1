@@ -11,6 +11,8 @@ param(
     [switch]$SkipLinux
 )
 $ErrorActionPreference = 'Stop'
+# tar de Windows (bsdtar) : celui de Git Bash, s'il passe avant dans le PATH, lit « C: » comme un hôte distant.
+$tarExe = Join-Path $env:SystemRoot 'System32	ar.exe'
 $root = (git rev-parse --show-toplevel)
 Set-Location $root
 if (git status --porcelain) { throw "Le dépôt a des modifications non commitées : la version doit venir d'un commit." }
@@ -50,7 +52,7 @@ if (-not $SkipLinux) {
     $ctx = Join-Path $dist 'contexte'
     New-Item -ItemType Directory -Force $ctx | Out-Null
     git archive --format=tar -o (Join-Path $dist 'sources.tar') HEAD
-    tar -xf (Join-Path $dist 'sources.tar') -C $ctx
+    & $tarExe -xf (Join-Path $dist 'sources.tar') -C $ctx
     if ($LASTEXITCODE -ne 0) { throw 'extraction des sources impossible' }
     docker build -f (Join-Path $ctx 'deploy/docker/Dockerfile') --build-arg JOBS=$Jobs -t $tag $ctx
     if ($LASTEXITCODE -ne 0) { throw 'docker build a échoué' }
@@ -63,7 +65,7 @@ if (-not $SkipLinux) {
     docker rm fc-release-extract | Out-Null
     Copy-Item LICENSE-MIT $lin
     Copy-Item (Join-Path $stage 'BIBLIOTHEQUES-TIERCES.txt') $lin
-    tar -czf (Join-Path $dist 'ferrocube-server-linux-x64.tar.gz') -C $lin ferrocube-server LICENSE-MIT BIBLIOTHEQUES-TIERCES.txt
+    & $tarExe -czf (Join-Path $dist 'ferrocube-server-linux-x64.tar.gz') -C $lin ferrocube-server LICENSE-MIT BIBLIOTHEQUES-TIERCES.txt
     if ($LASTEXITCODE -ne 0) { throw 'tar a échoué' }
 }
 
