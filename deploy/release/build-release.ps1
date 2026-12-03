@@ -12,7 +12,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 # tar de Windows (bsdtar) : celui de Git Bash, s'il passe avant dans le PATH, lit « C: » comme un hôte distant.
-$tarExe = Join-Path $env:SystemRoot 'System32	ar.exe'
+$tarExe = Join-Path $env:SystemRoot 'System32/tar.exe'
 $root = (git rev-parse --show-toplevel)
 Set-Location $root
 if (git status --porcelain) { throw "Le dépôt a des modifications non commitées : la version doit venir d'un commit." }
