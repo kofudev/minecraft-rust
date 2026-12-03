@@ -28,6 +28,12 @@ static TINTS_JSON: &str = include_str!("../data/mc1165/tints.json");
 static BLOCK_LOOT_JSON: &str = include_str!("../data/mc1165/blockLoot.json");
 static ENTITY_LOOT_JSON: &str = include_str!("../data/mc1165/entityLoot.json");
 static SHAPES_JSON: &str = include_str!("../data/mc1165/blockCollisionShapes.json");
+/// Noms français originaux (`identifiant<TAB>nom`), affichés à la place des noms anglais des données 1.16.5.
+static NOMS_FR: &str = include_str!("../data/noms_fr.tsv");
+
+fn french_names() -> FxHashMap<&'static str, &'static str> {
+    NOMS_FR.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).collect()
+}
 static FOODS_JSON: &str = include_str!("../data/mc1165/foods.json");
 static EFFECTS_JSON: &str = include_str!("../data/mc1165/effects.json");
 static ENCHANTMENTS_JSON: &str = include_str!("../data/mc1165/enchantments.json");
@@ -317,6 +323,7 @@ fn tint_map(v: &Value) -> (FxHashMap<String, u32>, u32) {
 impl Registry {
     fn load() -> Result<Registry, serde_json::Error> {
         // --- Blocs ---
+        let fr = french_names();
         let raw_blocks: Vec<RawBlock> = serde_json::from_str(BLOCKS_JSON)?;
         let mut blocks = Vec::with_capacity(raw_blocks.len());
         for rb in raw_blocks {
@@ -334,8 +341,8 @@ impl Registry {
                 .collect();
             blocks.push(BlockDef {
                 id: rb.id,
+                display_name: fr.get(rb.name.as_str()).map(|s| s.to_string()).unwrap_or(rb.display_name),
                 name: rb.name,
-                display_name: rb.display_name,
                 hardness: rb.hardness.unwrap_or(-1.0),
                 resistance: rb.resistance,
                 diggable: rb.diggable,
@@ -409,8 +416,8 @@ impl Registry {
             let id = ri.id as usize;
             items[id] = Some(ItemDef {
                 id: ri.id,
+                display_name: fr.get(ri.name.as_str()).map(|s| s.to_string()).unwrap_or(ri.display_name),
                 name: ri.name,
-                display_name: ri.display_name,
                 stack_size: ri.stack_size,
                 max_durability: ri.max_durability,
                 enchant_categories: ri.enchant_categories,
@@ -1062,6 +1069,19 @@ mod tests {
         let txt = r.state_to_string(e);
         assert_eq!(r.parse_state(&txt), Some(e));
         assert_eq!(r.parse_state("minecraft:oak_log[axis=x]").map(|s| r.prop(s, "axis")), Some(Some("x")));
+    }
+
+    #[test]
+    fn french_display_names() {
+        let r = registry();
+        let item = |n: &str| r.item(r.item_id(n)).unwrap().display_name.clone();
+        assert_eq!(item("shield"), "Bouclier");
+        assert_eq!(item("oak_stairs"), "Escalier en chêne");
+        assert_eq!(r.block_by_name("chest").unwrap().display_name, "Coffre");
+        // Chaque objet a un nom français (table complète, aucun repli anglais).
+        let fr = french_names();
+        let manquants: Vec<_> = r.items.iter().flatten().filter(|d| !fr.contains_key(d.name.as_str())).map(|d| d.name.clone()).collect();
+        assert!(manquants.is_empty(), "objets sans nom français : {manquants:?}");
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub const NAMES: &[&str] = &[
     "chest/normal_right",
     "chest/trapped",
     "chest/ender",
+    "shield_base_nopattern",
     "experience_orb",
     "minecart",
     "projectiles/arrow",
@@ -336,6 +337,26 @@ fn chest(r: &mut Rng, wood: C, trim: C, lock: C, width: i32) -> RgbaImage {
     img
 }
 
+/// Bouclier 64x64 (`ShieldModel` 1.16.5) : planche (0,0) 12x22x1, poignée (26,0) 2x6x6.
+/// Planches verticales cerclées de fer sur la face avant, revers plus sombre.
+fn shield(r: &mut Rng) -> RgbaImage {
+    let mut img = new_img(64, 64);
+    let wood = rgb(0x8A6238);
+    let iron = rgb(0x9A9AA2);
+    paint_box(&mut img, 0, 0, 12, 22, 1, |f, x, _| match f {
+        Face::Front => shade(wood, 0.9 + (x % 4 == 3) as i32 as f32 * -0.2 + r.f() * 0.12),
+        Face::Back => shade(wood, 0.7 + r.f() * 0.08),
+        _ => shade(iron, 0.85 + r.f() * 0.1),
+    });
+    // Face avant (1,1) et revers (14,1), celui que voit le joueur qui tient le bouclier : cerclage de fer.
+    for bx in [1, 14] {
+        img.frame(bx, 1, 12, 22, iron);
+        img.hline(bx + 1, 11, 10, shade(iron, 0.8));
+    }
+    paint_box(&mut img, 26, 0, 2, 6, 6, |_, _, _| shade(rgb(0x5A3E22), 0.9 + r.f() * 0.1));
+    img
+}
+
 /// Humanoïdes 64x64 : husk, noyé (+ calque extérieur), piglins.
 fn humanoid_variant(r: &mut Rng, name: &str) -> RgbaImage {
     match name {
@@ -604,6 +625,7 @@ pub fn generate(name: &str) -> RgbaImage {
         "chest/normal_left" | "chest/normal_right" => chest(r, rgb(0xA07840), rgb(0x4A3418), rgb(0xA8A8B0), 15),
         "chest/trapped" => chest(r, rgb(0xA07840), rgb(0x8A2A20), rgb(0xA8A8B0), 14),
         "chest/ender" => chest(r, rgb(0x1A2A28), rgb(0x0A1210), rgb(0x40C8A0), 14),
+        "shield_base_nopattern" => shield(r),
         n if n.starts_with("armor/") => armor(r, n),
         "experience_orb" => {
             // 4x4 cellules de 16x16, orbes de tailles croissantes (gris-vert teinté par le client).

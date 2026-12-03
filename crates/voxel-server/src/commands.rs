@@ -218,7 +218,7 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
                         }
                         let s = &mut server.sessions[i];
                         s.p.send_inventory();
-                        format!("{count} × {} donné(s) à {}", def.name, s.p.name)
+                        format!("Donné {count} [{}] à {}", def.display_name, s.p.name)
                     })
                     .collect(),
                 Err(e) => vec![e],

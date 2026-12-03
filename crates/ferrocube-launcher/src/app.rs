@@ -1,7 +1,7 @@
 //! Interface du launcher (egui) : pages Jouer, Compte, Serveurs, Skin, Options et Journal.
 use crate::config::{self, Config, ServerEntry};
 use crate::game::{self, GameEvent, LaunchSpec, LogLine, Reach, Running};
-use crate::theme::{self, hex, ACCENT, ACCENT_HI, BORDER, CARD, CARD_HI, ERR, FAINT, FIELD, MUTED, OK, SIDEBAR, TEXT, WARN};
+use crate::theme::{self, hex, ACCENT, ACCENT_HI, BORDER, CARD, ERR, FAINT, FIELD, MUTED, OK, SIDEBAR, TEXT, WARN};
 use crate::update::{self, InstallKind, Release};
 use crate::{logo, skin, Cli};
 use eframe::egui::{
@@ -20,8 +20,8 @@ pub fn run(cli: Cli) -> Result<(), String> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("Ferrocube Launcher")
         .with_app_id("ferrocube-launcher")
-        .with_inner_size([1040.0, 680.0])
-        .with_min_inner_size([880.0, 580.0])
+        .with_inner_size([1120.0, 720.0])
+        .with_min_inner_size([960.0, 640.0])
         .with_icon(egui::IconData { rgba: icon.rgba, width: icon.w, height: icon.h });
     let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
     eframe::run_native(
@@ -583,7 +583,7 @@ impl Launcher {
         if self.running.is_some() {
             Some("Une partie est déjà en cours.")
         } else if self.exe.is_none() {
-            Some("Le jeu est introuvable : voir l'encadré ci-dessous.")
+            Some("Le jeu est introuvable : indiquez-le dans Options.")
         } else if !self.username_ok() {
             Some("Choisissez d'abord un pseudo valide.")
         } else {
@@ -858,73 +858,80 @@ impl Launcher {
 
     // ----- Interface -----
 
-    /// Barre du haut : marque, onglets, carte du joueur. Transparente au-dessus de l'image sur l'accueil.
-    fn topbar(&mut self, ui: &mut Ui) {
+    /// Barre latérale : marque, navigation à icônes pixel, carte du joueur en bas.
+    fn sidebar(&mut self, ui: &mut Ui) {
         let running = self.running.is_some();
-        ui.horizontal_centered(|ui| {
-            let k = pixel_scale(ui, 0.5);
+        ui.add_space(20.0);
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            let k = pixel_scale(ui, 0.625);
             ui.add(egui::Image::new((self.tex.cube.id(), Vec2::splat(64.0 * k))));
-            ui.add_space(4.0);
-            ui.label(RichText::new("FERROCUBE").font(theme::heading(17.0)).color(TEXT));
-            ui.add_space(34.0);
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for (label, page, badge) in [
-                ("Jouer", Page::Play, None),
-                ("Compte", Page::Account, None),
-                ("Serveurs", Page::Servers, None),
-                ("Skin", Page::Skin, None),
-                ("Options", Page::Options, self.exe.is_none().then_some(ERR)),
-                ("Journal", Page::Log, running.then_some(OK)),
-            ] {
-                if nav_tab(ui, label, self.page == page, badge).clicked() && self.page != page {
-                    self.page = page;
-                    if page == Page::Servers {
-                        self.reload_servers(ui.ctx());
-                    }
+            ui.add_space(2.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(4.0);
+                ui.label(RichText::new("FERROCUBE").font(theme::heading(18.0)).color(TEXT));
+                ui.label(RichText::new(format!("Launcher {}", env!("CARGO_PKG_VERSION"))).size(12.5).color(FAINT));
+            });
+        });
+        ui.add_space(28.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for (label, page, icon, badge) in [
+            ("Jouer", Page::Play, icons::PLAY, None),
+            ("Compte", Page::Account, icons::KEY, None),
+            ("Serveurs", Page::Servers, icons::SERVERS, None),
+            ("Skin", Page::Skin, icons::PLAYER, None),
+            ("Options", Page::Options, icons::GEAR, self.exe.is_none().then_some(ERR)),
+            ("Journal", Page::Log, icons::TERMINAL, running.then_some(OK)),
+        ] {
+            if nav_item(ui, label, icon, self.page == page, badge).clicked() && self.page != page {
+                self.page = page;
+                if page == Page::Servers {
+                    self.reload_servers(ui.ctx());
                 }
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // Carte du joueur (taille fixe, dessinée à la main) : tête, pseudo, état ; clic = page Skin.
-                let (name, name_color) =
-                    if self.username_ok() { (self.cfg.username.clone(), TEXT) } else { ("Pseudo à choisir".to_string(), WARN) };
-                let (c, status) = if running {
-                    (OK, "En jeu")
-                } else if self.exe.is_none() {
-                    (ERR, "Jeu introuvable")
-                } else {
-                    (OK, "Prêt à jouer")
-                };
-                let name_font = theme::heading(14.0);
-                let small = FontId::new(11.5, FontFamily::Proportional);
-                let wn = ui.painter().layout_no_wrap(name.clone(), name_font.clone(), name_color).size().x;
-                let ws = ui.painter().layout_no_wrap(status.to_string(), small.clone(), MUTED).size().x + 12.0;
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(48.0 + wn.max(ws) + 16.0, 42.0), Sense::click());
-                let hot = ui.ctx().animate_bool_with_time(resp.id.with("survol"), resp.hovered(), 0.12);
-                let p = ui.painter();
-                p.rect(
-                    rect,
-                    CornerRadius::same(21),
-                    Color32::from_rgba_unmultiplied(0x0B, 0x0D, 0x10, (150.0 + 60.0 * hot) as u8),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, (22.0 + 30.0 * hot) as u8)),
-                    egui::StrokeKind::Inside,
-                );
-                let head = Rect::from_min_size(rect.min + Vec2::new(7.0, 7.0), Vec2::splat(28.0));
-                p.image(self.tex.head.id(), head, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                let x = head.right() + 10.0;
-                p.text(pos2(x, rect.top() + 6.0), Align2::LEFT_TOP, name, name_font, name_color);
-                p.circle_filled(pos2(x + 3.5, rect.bottom() - 11.0), 3.5, c);
-                p.text(pos2(x + 12.0, rect.bottom() - 11.0), Align2::LEFT_CENTER, status, small, MUTED);
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Changer de skin").clicked() {
-                    self.page = Page::Skin;
-                }
-            });
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            ui.add_space(16.0);
+            // Carte du joueur : tête, pseudo, état ; clic = page Skin.
+            let (name, name_color) =
+                if self.username_ok() { (self.cfg.username.clone(), TEXT) } else { ("Pseudo à choisir".to_string(), WARN) };
+            let (c, status) = if running {
+                (OK, "En jeu")
+            } else if self.exe.is_none() {
+                (ERR, "Jeu introuvable")
+            } else {
+                (OK, "Prêt à jouer")
+            };
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
+            let hot = ui.ctx().animate_bool_with_time(resp.id.with("survol"), resp.hovered(), 0.12);
+            let p = ui.painter();
+            p.rect(
+                rect,
+                CornerRadius::same(10),
+                lerp_color(hex(0x14171C), hex(0x1C2027), hot),
+                Stroke::new(1.0_f32, BORDER),
+                egui::StrokeKind::Inside,
+            );
+            let head = Rect::from_min_size(rect.min + Vec2::new(10.0, 11.0), Vec2::splat(36.0));
+            p.image(self.tex.head.id(), head, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            let x = head.right() + 11.0;
+            let w = rect.right() - x - 8.0;
+            p.galley(
+                pos2(x, rect.top() + 10.0),
+                ui.fonts(|f| f.layout_job(one_line(&name, theme::heading(15.0), name_color, w))),
+                name_color,
+            );
+            p.circle_filled(pos2(x + 4.0, rect.bottom() - 16.0), 3.5, c);
+            p.text(pos2(x + 13.0, rect.bottom() - 16.0), Align2::LEFT_CENTER, status, FontId::new(12.5, FontFamily::Proportional), MUTED);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Changer de skin").clicked() {
+                self.page = Page::Skin;
+            }
         });
     }
 
-    /// Fond de l'accueil sur toute la fenêtre (sous la barre du haut) : image qui dérive lentement, voiles, braises.
-    fn paint_home_background(&self, ctx: &egui::Context, t: f32, intro: f32) {
-        let full = ctx.screen_rect();
-        let painter = ctx.layer_painter(egui::LayerId::background());
+    /// Fond de l'accueil : image qui dérive lentement, voiles, braises.
+    fn paint_home_background(&self, painter: &egui::Painter, full: Rect, t: f32, intro: f32) {
         let ts = self.tex.background.size_vec2();
         let k = (full.width() / ts.x).max(full.height() / ts.y);
         let zoom = 1.08 + 0.03 * (t * 0.07).sin();
@@ -932,20 +939,10 @@ impl Launcher {
         let (cx, cy) = (0.5 + (1.0 - uw) / 2.0 * 0.8 * (t * 0.045).sin(), 0.5 + (1.0 - uh) / 2.0 * 0.5 * (t * 0.06).cos());
         painter.image(self.tex.background.id(), full, Rect::from_center_size(pos2(cx, cy), Vec2::new(uw, uh)), Color32::WHITE);
         let ink = |a: u8| Color32::from_rgba_unmultiplied(0x0A, 0x0B, 0x0E, a);
-        // Gauche sombre (texte lisible), droite libre pour l'image ; bas et barre du haut assombris.
-        horizontal_gradient(
-            &painter,
-            Rect::from_min_max(full.min, pos2(full.left() + full.width() * 0.62, full.bottom())),
-            ink(215),
-            ink(0),
-        );
-        vertical_gradient(&painter, Rect::from_min_max(full.min, pos2(full.right(), full.top() + 150.0)), ink(190), ink(0));
-        vertical_gradient(
-            &painter,
-            Rect::from_min_max(pos2(full.left(), full.bottom() - full.height() * 0.42), full.max),
-            ink(0),
-            ink(230),
-        );
+        // Gauche sombre (texte lisible), droite libre pour l'image ; haut et bas assombris.
+        horizontal_gradient(painter, Rect::from_min_max(full.min, pos2(full.left() + full.width() * 0.6, full.bottom())), ink(200), ink(0));
+        vertical_gradient(painter, Rect::from_min_max(full.min, pos2(full.right(), full.top() + 120.0)), ink(120), ink(0));
+        vertical_gradient(painter, Rect::from_min_max(pos2(full.left(), full.bottom() - full.height() * 0.45), full.max), ink(0), ink(235));
         // Braises : peu nombreuses, lentes, positions déterministes.
         for i in 0..26u32 {
             let h = |n: u32| ((i.wrapping_mul(2_654_435_761).wrapping_add(n.wrapping_mul(40_503))) % 10_000) as f32 / 10_000.0;
@@ -961,26 +958,28 @@ impl Launcher {
         }
     }
 
-    /// Accueil : logo, accroche, bouton « Jouer » (écran titre du jeu) et pseudo, alignés en bas à gauche.
+    /// Accueil : image plein cadre, logo et accroche, bandeau du bas (pseudo, état, bouton « Jouer »).
     /// Aucun choix de serveur ici : le multijoueur se fait depuis le jeu ou la page Serveurs.
     fn page_play(&mut self, ui: &mut Ui, t: f32) {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
         let painter = ui.painter_at(full);
+        self.paint_home_background(&painter, full, t, ease_out((t / 0.9).min(1.0)));
         let appear = |delay: f32| ease_out(((t - delay) / 0.8).clamp(0.0, 1.0));
-        let left = full.left() + 56.0;
-        let width = (full.width() - 112.0).min(640.0);
         let blocker = self.blocker();
+        let left = full.left() + 48.0;
 
-        // Bloc du bas : mesuré de bas en haut pour rester collé au bas de la fenêtre.
-        let base = full.bottom() - 52.0;
-        let row_h = 64.0;
-        let row_top = base - row_h - 26.0;
-        // Logo (pixel art, échelle entière) et accroche au-dessus du bouton.
-        let lk = pixel_scale(ui, if full.height() > 760.0 { 2.0 } else { 1.5 });
+        // Bandeau du bas.
+        let dock = Rect::from_min_max(pos2(full.left(), full.bottom() - 96.0), full.max);
+        painter.rect_filled(dock, 0, Color32::from_rgba_unmultiplied(0x0A, 0x0B, 0x0E, 225));
+        painter.hline(dock.x_range(), dock.top(), Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 20)));
+
+        // Logo (pixel art, échelle entière) et accroche au-dessus du bandeau.
+        let lk = pixel_scale(ui, if full.height() > 840.0 { 2.0 } else { 1.5 });
         let logo = self.tex.logo.size_vec2() * lk;
         let a_logo = appear(0.0);
-        let logo_pos = pos2(left - 6.0 + (1.0 - a_logo) * -24.0, row_top - 86.0 - logo.y);
+        let tag_y = dock.top() - 96.0;
+        let logo_pos = pos2(left - 6.0 + (1.0 - a_logo) * -24.0, tag_y - 22.0 - logo.y);
         painter.image(
             self.tex.logo.id(),
             Rect::from_min_size(logo_pos, logo),
@@ -988,115 +987,141 @@ impl Launcher {
             Color32::from_white_alpha((a_logo * 255.0) as u8),
         );
         let a_tag = appear(0.15);
-        let tag_pos = pos2(left + (1.0 - a_tag) * -18.0, row_top - 70.0);
+        let tag_pos = pos2(left + (1.0 - a_tag) * -18.0, tag_y);
+        painter.text(tag_pos, Align2::LEFT_TOP, "Construire, miner, survivre.", theme::heading(26.0), with_alpha(hex(0xF4F0E8), a_tag));
         painter.text(
-            tag_pos,
-            Align2::LEFT_TOP,
-            "Construire, miner, survivre.",
-            FontId::new(24.0, theme::bold()),
-            with_alpha(hex(0xF4F0E8), a_tag),
-        );
-        painter.text(
-            tag_pos + Vec2::new(0.0, 32.0),
+            tag_pos + Vec2::new(0.0, 36.0),
             Align2::LEFT_TOP,
             "Un monde de blocs natif, écrit en Rust, fidèle à la 1.16.5.",
-            FontId::new(15.5, FontFamily::Proportional),
+            FontId::new(16.0, FontFamily::Proportional),
             with_alpha(hex(0xB9B4AB), a_tag),
         );
 
         let a_row = appear(0.3);
-        let row = Rect::from_min_size(pos2(left + (1.0 - a_row) * -18.0, row_top), Vec2::new(width, full.bottom() - row_top - 8.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(row).layout(Layout::top_down(Align::Min)), |ui| {
+        let shift = (1.0 - a_row) * 14.0;
+        // Pseudo : carte avec la tête de la skin et le champ.
+        let pill = Rect::from_min_size(pos2(left - 10.0, dock.center().y - 28.0 + shift), Vec2::new(262.0, 56.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(pill), |ui| {
             ui.multiply_opacity(a_row);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                // Bouton Jouer : halo qui respire, plus vif au survol.
-                let enabled = blocker.is_none();
-                let glow_slot = ui.painter().add(egui::Shape::Noop);
-                let hot = ui.ctx().animate_bool_with_time(ui.id().with("jouer-survol"), self.play_hovered && enabled, 0.18);
-                let label = if self.running.is_some() { "EN JEU" } else { "JOUER" };
-                let b = egui::Button::new(RichText::new(label).font(theme::heading(22.0)).color(Color32::WHITE))
-                    .fill(if enabled { lerp_color(ACCENT, ACCENT_HI, hot) } else { Color32::from_rgba_unmultiplied(0x3A, 0x3F, 0x47, 220) })
-                    .stroke(Stroke::NONE)
-                    .min_size(Vec2::new(236.0, row_h))
-                    .corner_radius(8);
-                let r = ui.add_enabled(enabled, b).on_hover_cursor(egui::CursorIcon::PointingHand);
-                self.play_hovered = r.hovered();
-                if enabled {
-                    // Reflet en haut du bouton (relief discret).
-                    ui.painter().rect_filled(
-                        Rect::from_min_size(r.rect.min + Vec2::new(8.0, 1.0), Vec2::new(r.rect.width() - 16.0, 1.0)),
-                        0,
-                        Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 60),
-                    );
-                    let strength = 0.45 + 0.2 * (t * 2.0).sin() + 0.45 * hot;
-                    let glow: Vec<egui::Shape> = (1..=12)
-                        .map(|n| {
-                            let grow = n as f32 * 2.0;
-                            egui::Shape::rect_filled(
-                                r.rect.expand(grow).translate(Vec2::new(0.0, 3.0)),
-                                CornerRadius::same((8.0 + grow) as u8),
-                                Color32::from_rgba_unmultiplied(0xE0, 0x72, 0x30, (strength * 13.0 * (1.0 - n as f32 / 13.0)) as u8),
-                            )
-                        })
-                        .collect();
-                    ui.painter().set(glow_slot, egui::Shape::Vec(glow));
-                }
-                if r.clicked() {
-                    self.launch(&ctx, None);
-                }
-                // Pseudo : champ en pilule avec la tête de la skin.
-                Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(0x0B, 0x0D, 0x10, 170))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 28)))
-                    .corner_radius(8)
-                    .inner_margin(Margin { left: 10, right: 12, top: 8, bottom: 8 })
-                    .show(ui, |ui| {
-                        ui.set_min_height(row_h - 16.0);
-                        ui.horizontal_centered(|ui| {
-                            ui.add(egui::Image::new((self.tex.head.id(), Vec2::splat(40.0))).corner_radius(4));
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.label(RichText::new("PSEUDO").size(11.0).color(FAINT));
-                                let r = ui.add(
-                                    egui::TextEdit::singleline(&mut self.name_edit)
-                                        .char_limit(16)
-                                        .hint_text("3 à 16 caractères")
-                                        .desired_width(170.0)
-                                        .frame(false)
-                                        .font(FontId::new(19.0, theme::bold()))
-                                        .text_color(TEXT)
-                                        .margin(Margin::ZERO),
-                                );
-                                let trimmed = self.name_edit.trim().to_string();
-                                if config::validate_username(&trimmed).is_ok() && (r.changed() || self.cfg.username != trimmed) {
-                                    if self.cfg.username != trimmed {
-                                        self.cfg.username = trimmed.clone();
-                                        self.save_cfg();
-                                    }
-                                    self.name_edit = trimmed;
+            Frame::new()
+                .fill(hex(0x15181E))
+                .stroke(Stroke::new(1.0_f32, BORDER))
+                .corner_radius(10)
+                .inner_margin(Margin { left: 8, right: 12, top: 7, bottom: 7 })
+                .show(ui, |ui| {
+                    ui.set_width(pill.width() - 22.0);
+                    ui.horizontal_centered(|ui| {
+                        ui.add(egui::Image::new((self.tex.head.id(), Vec2::splat(40.0))).corner_radius(5));
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.label(RichText::new("Pseudo").size(12.0).color(FAINT));
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut self.name_edit)
+                                    .char_limit(16)
+                                    .hint_text("3 à 16 caractères")
+                                    .desired_width(180.0)
+                                    .frame(false)
+                                    .font(FontId::new(19.0, theme::bold()))
+                                    .text_color(TEXT)
+                                    .margin(Margin::ZERO),
+                            );
+                            let trimmed = self.name_edit.trim().to_string();
+                            if config::validate_username(&trimmed).is_ok() && (r.changed() || self.cfg.username != trimmed) {
+                                if self.cfg.username != trimmed {
+                                    self.cfg.username = trimmed.clone();
+                                    self.save_cfg();
                                 }
-                            });
+                                self.name_edit = trimmed;
+                            }
                         });
                     });
-            });
-            ui.add_space(10.0);
-            match config::validate_username(self.name_edit.trim()) {
-                Err(e) => {
-                    ui.label(RichText::new(e).size(13.0).color(ERR));
-                }
-                Ok(()) => match blocker.filter(|_| self.running.is_none()) {
-                    Some(why) => {
-                        ui.label(RichText::new(why).size(13.0).color(WARN));
-                    }
-                    None => {
-                        ui.label(RichText::new("Ouvre le jeu sur l'écran titre : solo, multijoueur, options.").size(13.0).color(FAINT));
-                    }
-                },
+                });
+        });
+
+        // Bouton Jouer à droite : relief, halo qui respire, plus vif au survol.
+        let enabled = blocker.is_none();
+        let bsize = Vec2::new(250.0, 60.0);
+        let brect = Rect::from_min_size(pos2(full.right() - 44.0 - bsize.x, dock.center().y - bsize.y / 2.0 + shift), bsize);
+        let hot = ctx.animate_bool_with_time(ui.id().with("jouer-survol"), self.play_hovered && enabled, 0.18);
+        if enabled && a_row > 0.0 {
+            let strength = (0.45 + 0.2 * (t * 2.0).sin() + 0.45 * hot) * a_row;
+            for n in 1..=12 {
+                let grow = n as f32 * 2.0;
+                painter.rect_filled(
+                    brect.expand(grow).translate(Vec2::new(0.0, 3.0)),
+                    CornerRadius::same((8.0 + grow) as u8),
+                    Color32::from_rgba_unmultiplied(0xE0, 0x72, 0x30, (strength * 12.0 * (1.0 - n as f32 / 13.0)) as u8),
+                );
             }
-            ui.add_space(6.0);
+        }
+        let label = if self.running.is_some() { "EN JEU" } else { "JOUER" };
+        let resp = ui.allocate_rect(brect, if enabled { Sense::click() } else { Sense::hover() });
+        self.play_hovered = resp.hovered();
+        let resp = chunky(ui, resp, label, theme::heading(24.0), enabled);
+        if resp.clicked() {
+            self.launch(&ctx, None);
+        }
+
+        // État entre le pseudo et le bouton (tronqué si la fenêtre est étroite).
+        let sx = pill.right() + 26.0;
+        let room = brect.left() - 24.0 - sx;
+        if room > 90.0 {
+            let (c, title, detail) = if let Some(r) = &self.running {
+                (OK, "Partie en cours".to_string(), format!("{} · depuis {}", r.label, fmt_dur(r.started.elapsed())))
+            } else if self.exe.is_none() {
+                (ERR, "Jeu introuvable".to_string(), "Indiquez l'exécutable dans Options.".to_string())
+            } else if let Some(why) = blocker {
+                (WARN, "Pas encore prêt".to_string(), why.to_string())
+            } else {
+                (OK, "Prêt à jouer".to_string(), "Solo et multijoueur depuis l'écran titre.".to_string())
+            };
+            let a = a_row;
+            let y = dock.center().y + shift;
+            painter.circle_filled(pos2(sx + 4.0, y - 10.0), 4.0, with_alpha(c, a));
+            let g1 = ctx.fonts(|f| f.layout_job(one_line(&title, theme::heading(15.5), with_alpha(TEXT, a), room - 14.0)));
+            painter.galley(pos2(sx + 14.0, y - 21.0), g1, TEXT);
+            let g2 =
+                ctx.fonts(|f| f.layout_job(one_line(&detail, FontId::new(13.0, FontFamily::Proportional), with_alpha(MUTED, a), room)));
+            painter.galley(pos2(sx, y + 3.0), g2, MUTED);
+        }
+
+        // Avis en haut à droite : partie en cours, erreurs, pseudo refusé, jeu introuvable.
+        let notes = Rect::from_min_max(
+            pos2((full.right() - 40.0 - 430.0).max(full.left() + 24.0), full.top() + 26.0),
+            pos2(full.right() - 40.0, logo_pos.y - 12.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(notes).layout(Layout::top_down(Align::Min)), |ui| {
+            ui.multiply_opacity(a_row);
+            if let Err(e) = config::validate_username(self.name_edit.trim()) {
+                banner(ui, WARN, |ui| {
+                    ui.label(RichText::new(format!("Pseudo : {e}")).color(WARN));
+                });
+            }
             self.game_status(ui);
         });
+    }
+
+    /// Bandeau d'en-tête des pages intérieures : bande de l'image d'accueil fondue dans le fond, titre, sous-titre.
+    fn page_header(&self, ui: &mut Ui, title: &str, subtitle: &str, band: f32) {
+        let full = ui.max_rect();
+        let rect = Rect::from_min_size(full.min, Vec2::new(full.width(), 150.0));
+        let p = ui.painter_at(rect);
+        let ts = self.tex.background.size_vec2();
+        let uh = (rect.height() / rect.width() * ts.x / ts.y).min(1.0);
+        let v0 = (band - uh / 2.0).clamp(0.0, 1.0 - uh);
+        p.image(self.tex.background.id(), rect, Rect::from_min_max(pos2(0.0, v0), pos2(1.0, v0 + uh)), Color32::from_gray(190));
+        let ink = |a: u8| Color32::from_rgba_unmultiplied(0x0A, 0x0B, 0x0E, a);
+        horizontal_gradient(&p, Rect::from_min_max(rect.min, pos2(rect.left() + rect.width() * 0.7, rect.bottom())), ink(170), ink(30));
+        vertical_gradient(&p, Rect::from_min_max(pos2(rect.left(), rect.top() + 40.0), rect.max), Color32::TRANSPARENT, theme::BG);
+        p.text(pos2(rect.left() + 40.0, rect.bottom() - 58.0), Align2::LEFT_BOTTOM, title, theme::heading(32.0), Color32::WHITE);
+        p.text(
+            pos2(rect.left() + 41.0, rect.bottom() - 30.0),
+            Align2::LEFT_BOTTOM,
+            subtitle,
+            FontId::new(15.5, FontFamily::Proportional),
+            hex(0xC4C8CE),
+        );
+        ui.allocate_rect(rect, Sense::hover());
     }
 
     /// Encadré d'état du jeu (en cours, dernière sortie, erreurs, exécutable).
@@ -1107,29 +1132,23 @@ impl Launcher {
                 ui.horizontal(|ui| {
                     dot(ui, OK);
                     ui.label(RichText::new(format!("En cours : {label} — processus {pid}, depuis {}", fmt_dur(dur))).color(TEXT));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(danger_button("Forcer l'arrêt")).clicked() {
-                            self.kill();
-                        }
-                        if ui.button("Voir le journal").clicked() {
-                            self.page = Page::Log;
-                        }
-                    });
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Voir le journal").clicked() {
+                        self.page = Page::Log;
+                    }
+                    if ui.add(danger_button("Forcer l'arrêt")).clicked() {
+                        self.kill();
+                    }
                 });
             });
         } else if let Some(m) = &self.last_exit {
             let (ok, text) = (m.ok, m.text.clone());
-            banner(ui, if ok { BORDER } else { ERR }, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(text).color(if ok { MUTED } else { ERR }));
-                    if !ok {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Voir le journal").clicked() {
-                                self.page = Page::Log;
-                            }
-                        });
-                    }
-                });
+            banner(ui, if ok { MUTED } else { ERR }, |ui| {
+                ui.label(RichText::new(text).color(if ok { MUTED } else { ERR }));
+                if !ok && ui.button("Voir le journal").clicked() {
+                    self.page = Page::Log;
+                }
             });
         }
         if let Some(e) = &self.launch_error {
@@ -1138,28 +1157,25 @@ impl Launcher {
                 ui.label(RichText::new(e).color(ERR));
             });
         }
-        match &self.exe {
-            Some(_) => {}
-            None => {
-                banner(ui, ERR, |ui| {
-                    ui.label(RichText::new("Jeu introuvable").font(theme::heading(16.0)).color(ERR));
-                    ui.label(
-                        RichText::new(format!(
-                            "{} n'est ni à côté du launcher ni dans target/release ou target/debug. Compilez-le avec « cargo build --release -p voxel-client » ou indiquez son emplacement.",
-                            game::EXE_NAME
-                        ))
-                        .color(MUTED),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.button("Choisir l'exécutable…").clicked() {
-                            self.pick_exe();
-                        }
-                        if ui.button("Rechercher à nouveau").clicked() {
-                            self.exe = game::detect(self.cfg.game_exe.as_deref());
-                        }
-                    });
+        if self.exe.is_none() {
+            banner(ui, ERR, |ui| {
+                ui.label(RichText::new("Jeu introuvable").font(theme::heading(16.0)).color(ERR));
+                ui.label(
+                    RichText::new(format!(
+                        "{} n'est ni à côté du launcher ni dans target/release ou target/debug. Compilez-le avec « cargo build --release -p voxel-client » ou indiquez son emplacement.",
+                        game::EXE_NAME
+                    ))
+                    .color(MUTED),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Choisir l'exécutable…").clicked() {
+                        self.pick_exe();
+                    }
+                    if ui.button("Rechercher à nouveau").clicked() {
+                        self.exe = game::detect(self.cfg.game_exe.as_deref());
+                    }
                 });
-            }
+            });
         }
     }
 
@@ -1181,116 +1197,120 @@ impl Launcher {
     }
 
     fn page_servers(&mut self, ui: &mut Ui) {
-        let mut action = None;
-        ui.horizontal(|ui| {
-            ui.heading("Serveurs");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Actualiser").on_hover_text("Relire servers.json et tester les serveurs").clicked() {
-                    action = Some(SrvAction::Refresh);
-                }
-            });
-        });
-        ui.label(
-            RichText::new(format!(
-                "Liste partagée avec le menu Multijoueur du jeu ({}). L'état indique si le port du serveur répond.",
-                self.servers_path().display()
-            ))
-            .color(MUTED),
-        );
-        ui.add_space(4.0);
-        if self.servers.is_empty() {
-            card(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Aucun serveur enregistré").font(theme::heading(18.0)));
-                    ui.label(
-                        RichText::new(format!(
-                            "Ajoutez l'adresse d'un serveur Ferrocube avec le formulaire ci-dessous, ou hébergez le vôtre avec ferrocube-server (port {} par défaut).",
-                            config::DEFAULT_PORT
-                        ))
-                        .color(MUTED),
-                    );
-                    ui.add_space(8.0);
-                });
-            });
-        }
+        let action = std::cell::Cell::new(None);
         let blocked = self.blocker().is_some();
-        for (i, s) in self.servers.iter().enumerate() {
-            Frame::new()
-                .fill(if self.form.editing.as_ref() == Some(s) { CARD_HI } else { CARD })
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(10)
-                .inner_margin(Margin::symmetric(16, 12))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+        columns2(
+            ui,
+            0.6,
+            self,
+            |ui, s| {
+                card(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.label(RichText::new(&s.name).font(theme::heading(16.0)).color(TEXT));
-                            ui.label(RichText::new(&s.address).monospace().color(MUTED));
-                        });
-                        ui.add_space(12.0);
-                        reach_badge(ui, self.reach.get(i));
+                        ui.label(RichText::new("Serveurs enregistrés").font(theme::heading(18.0)).color(TEXT));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let confirm = self.confirm_delete == Some(i);
-                            let del = if confirm { danger_button("Confirmer la suppression") } else { egui::Button::new("Supprimer") };
-                            if ui.add(del).clicked() {
-                                action = Some(SrvAction::Delete(i));
-                            }
-                            if ui.button("Modifier").clicked() {
-                                action = Some(SrvAction::Edit(i));
-                            }
-                            if primary_button(ui, "Jouer", !blocked, Vec2::new(90.0, 32.0)).clicked() {
-                                action = Some(SrvAction::Join(i));
+                            if ui.button("Actualiser").on_hover_text("Relire servers.json et tester les serveurs").clicked() {
+                                action.set(Some(SrvAction::Refresh));
                             }
                         });
                     });
+                    ui.add_space(4.0);
+                    if s.servers.is_empty() {
+                        empty_state(
+                        ui,
+                        icons::SERVERS,
+                        "Aucun serveur pour l'instant",
+                        &format!(
+                            "Ajoutez l'adresse d'un serveur Ferrocube avec le formulaire, ou hébergez le vôtre avec ferrocube-server (port {} par défaut).",
+                            config::DEFAULT_PORT
+                        ),
+                    );
+                    }
+                    for (i, srv) in s.servers.iter().enumerate() {
+                        let editing = s.form.editing.as_ref() == Some(srv);
+                        Frame::new()
+                            .fill(if editing { hex(0x262B33) } else { hex(0x1E2228) })
+                            .stroke(Stroke::new(1.0_f32, if editing { ACCENT } else { hex(0x2A2F37) }))
+                            .corner_radius(10)
+                            .inner_margin(Margin::symmetric(12, 10))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    icon_tile(ui, icons::SERVERS, 40.0);
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.label(RichText::new(&srv.name).font(theme::heading(16.0)).color(TEXT));
+                                        ui.label(RichText::new(&srv.address).monospace().color(MUTED));
+                                        reach_badge(ui, s.reach.get(i));
+                                    });
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        let confirm = s.confirm_delete == Some(i);
+                                        let del = if confirm {
+                                            danger_button("Confirmer la suppression")
+                                        } else {
+                                            egui::Button::new("Supprimer")
+                                        };
+                                        if ui.add(del).clicked() {
+                                            action.set(Some(SrvAction::Delete(i)));
+                                        }
+                                        if ui.button("Modifier").clicked() {
+                                            action.set(Some(SrvAction::Edit(i)));
+                                        }
+                                        if primary_button(ui, "Rejoindre", !blocked, Vec2::new(116.0, 34.0)).clicked() {
+                                            action.set(Some(SrvAction::Join(i)));
+                                        }
+                                    });
+                                });
+                            });
+                    }
                 });
-        }
-        ui.add_space(6.0);
-        card(ui, |ui| {
-            let title = match &self.form.editing {
-                Some(e) => format!("Modifier « {} »", e.name),
-                None => "Ajouter un serveur".into(),
-            };
-            ui.label(RichText::new(title).font(theme::heading(17.0)));
-            egui::Grid::new("server-form").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
-                ui.label(RichText::new("Nom").color(MUTED));
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.form.name)
-                        .hint_text("Serveur Ferrocube")
-                        .desired_width(320.0)
-                        .margin(Margin::symmetric(8, 6)),
-                );
-                ui.end_row();
-                ui.label(RichText::new("Adresse").color(MUTED));
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.form.address)
-                        .hint_text(format!("hôte ou hôte:port (défaut {})", config::DEFAULT_PORT))
-                        .desired_width(320.0)
-                        .margin(Margin::symmetric(8, 6)),
-                );
-                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    action = Some(SrvAction::Save);
-                }
-                ui.end_row();
-            });
-            ui.horizontal(|ui| {
-                let label = if self.form.editing.is_some() { "Enregistrer" } else { "Ajouter" };
-                if ui.add(egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(ACCENT)).clicked() {
-                    action = Some(SrvAction::Save);
-                }
-                if (self.form.editing.is_some() || !self.form.name.is_empty() || !self.form.address.is_empty())
-                    && ui.button("Annuler").clicked()
-                {
-                    action = Some(SrvAction::Cancel);
-                }
-            });
-            show_msg(ui, &self.srv_msg);
-        });
+            },
+            |ui, s| {
+                card(ui, |ui| {
+                    let title = match &s.form.editing {
+                        Some(e) => format!("Modifier « {} »", e.name),
+                        None => "Ajouter un serveur".into(),
+                    };
+                    ui.label(RichText::new(title).font(theme::heading(18.0)).color(TEXT));
+                    ui.add_space(4.0);
+                    field_label(ui, "Nom");
+                    ui.add(text_field(&mut s.form.name).hint_text("Serveur Ferrocube"));
+                    field_label(ui, "Adresse");
+                    let r =
+                        ui.add(text_field(&mut s.form.address).hint_text(format!("hôte ou hôte:port (défaut {})", config::DEFAULT_PORT)));
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        action.set(Some(SrvAction::Save));
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let label = if s.form.editing.is_some() { "Enregistrer" } else { "Ajouter" };
+                        if primary_button(ui, label, true, Vec2::new(130.0, 38.0)).clicked() {
+                            action.set(Some(SrvAction::Save));
+                        }
+                        if (s.form.editing.is_some() || !s.form.name.is_empty() || !s.form.address.is_empty())
+                            && ui.button("Annuler").clicked()
+                        {
+                            action.set(Some(SrvAction::Cancel));
+                        }
+                    });
+                    show_msg(ui, &s.srv_msg);
+                });
+                ui.add_space(2.0);
+                let path = s.servers_path();
+                ui.label(
+                    RichText::new(
+                        "Liste partagée avec le menu Multijoueur du jeu (servers.json). L'état indique si le port du serveur répond.",
+                    )
+                    .size(13.0)
+                    .color(FAINT),
+                )
+                .on_hover_text(path.display().to_string());
+            },
+        );
 
         let ctx = ui.ctx().clone();
-        match action {
+        match action.into_inner() {
             Some(SrvAction::Join(i)) => {
                 if let Some(s) = self.servers.get(i) {
                     let a = s.address.clone();
@@ -1375,228 +1395,269 @@ impl Launcher {
     fn page_account(&mut self, ui: &mut Ui) {
         use voxel_net::account::{MAX_PASSWORD, MIN_PASSWORD};
         let ctx = ui.ctx().clone();
-        ui.heading("Compte");
-        ui.label(
-            RichText::new(
-                "Chaque serveur garde ses propres comptes (il n'y a pas de compte central). Créez votre compte ici avant de rejoindre, ou vérifiez votre mot de passe : le launcher le transmet ensuite au jeu.",
-            )
-            .color(MUTED),
-        );
-        ui.add_space(4.0);
         if !self.username_ok() {
-            banner(ui, WARN, |ui| {
-                ui.label(RichText::new("Choisissez d'abord votre pseudo dans la page Jouer.").color(WARN));
+            card(ui, |ui| {
+                empty_state(
+                    ui,
+                    icons::PLAYER,
+                    "Choisissez d'abord un pseudo",
+                    "Le compte d'un serveur est lié à votre pseudo. Saisissez-le sur l'accueil.",
+                );
+                ui.vertical_centered(|ui| {
+                    if primary_button(ui, "Aller à l'accueil", true, Vec2::new(190.0, 38.0)).clicked() {
+                        self.page = Page::Play;
+                    }
+                });
+                ui.add_space(8.0);
             });
             return;
         }
         if self.servers.is_empty() {
-            banner(ui, WARN, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Aucun serveur enregistré.").color(WARN));
-                    if ui.button("Ajouter un serveur").clicked() {
+            card(ui, |ui| {
+                empty_state(
+                    ui,
+                    icons::SERVERS,
+                    "Aucun serveur enregistré",
+                    "Chaque serveur garde ses propres comptes : ajoutez d'abord celui que vous voulez rejoindre.",
+                );
+                ui.vertical_centered(|ui| {
+                    if primary_button(ui, "Ajouter un serveur", true, Vec2::new(200.0, 38.0)).clicked() {
                         self.page = Page::Servers;
                     }
                 });
+                ui.add_space(8.0);
             });
             return;
         }
         let i = self.home_server.min(self.servers.len() - 1);
         let address = self.servers[i].address.clone();
-        card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Image::new((self.tex.head.id(), Vec2::splat(40.0))));
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(&self.cfg.username).font(theme::heading(19.0)));
-                    ui.label(RichText::new("Pseudo du compte").small().color(FAINT));
-                });
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Serveur").small().color(MUTED));
-                    egui::ComboBox::from_id_salt("account-server").width(320.0).selected_text(self.servers[i].name.clone()).show_ui(
-                        ui,
-                        |ui| {
-                            for (j, s) in self.servers.iter().enumerate() {
-                                ui.selectable_value(&mut self.home_server, j, format!("{} — {}", s.name, s.address));
-                            }
-                        },
-                    );
+        let key = config::password_key(&self.cfg.username, &address);
+        let mut send = false;
+        columns2(
+            ui,
+            0.4,
+            self,
+            |ui, s| {
+                card(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(address.clone()).small().monospace().color(FAINT));
-                        reach_badge(ui, self.reach.get(i));
+                        let k = pixel_scale(ui, 7.0);
+                        ui.add(egui::Image::new((s.tex.head.id(), Vec2::splat(8.0 * k))).corner_radius(6));
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(&s.cfg.username).font(theme::heading(22.0)).color(TEXT));
+                            ui.label(RichText::new("Pseudo du compte").size(13.0).color(FAINT));
+                        });
                     });
+                    ui.add_space(8.0);
+                    field_label(ui, "Serveur");
+                    egui::ComboBox::from_id_salt("account-server")
+                        .width(ui.available_width())
+                        .selected_text(s.servers[i].name.clone())
+                        .show_ui(ui, |ui| {
+                            for (j, srv) in s.servers.iter().enumerate() {
+                                ui.selectable_value(&mut s.home_server, j, format!("{} — {}", srv.name, srv.address));
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(address.clone()).monospace().color(MUTED));
+                    });
+                    reach_badge(ui, s.reach.get(i));
+                    if s.cfg.saved_passwords.contains_key(&key) {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Mot de passe retenu pour ce serveur.").size(13.0).color(MUTED));
+                            if ui.button("L'oublier").clicked() {
+                                s.cfg.saved_passwords.remove(&key);
+                                s.session_passwords.remove(&key);
+                                s.save_cfg();
+                            }
+                        });
+                    }
                 });
-            });
-        });
-        let f = &mut self.account;
-        let send = card(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (label, tab) in [
-                    ("Créer un compte", AccountTab::Create),
-                    ("Se connecter", AccountTab::Login),
-                    ("Changer le mot de passe", AccountTab::Change),
-                ] {
-                    if ui.selectable_label(f.tab == tab, RichText::new(label).font(theme::heading(15.0))).clicked() && f.tab != tab {
-                        f.tab = tab;
+                banner(ui, WARN, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Le mot de passe circule sans chiffrement entre le jeu et le serveur : n'utilisez pas celui d'un autre compte.",
+                        )
+                        .size(13.0)
+                        .color(hex(0xD9C38F)),
+                    );
+                });
+            },
+            |ui, s| {
+                let f = &mut s.account;
+                card(ui, |ui| {
+                    let before = f.tab;
+                    segmented(
+                        ui,
+                        &mut f.tab,
+                        &[("Créer un compte", AccountTab::Create), ("Se connecter", AccountTab::Login), ("Changer", AccountTab::Change)],
+                    );
+                    if f.tab != before {
                         f.msg = None;
                     }
-                }
-            });
-            ui.add_space(8.0);
-            let field = |ui: &mut Ui, label: &str, value: &mut String| {
-                ui.label(RichText::new(label).color(MUTED));
-                ui.add(
-                    egui::TextEdit::singleline(value)
-                        .password(true)
-                        .char_limit(MAX_PASSWORD)
-                        .desired_width(320.0)
-                        .margin(Margin::symmetric(10, 7)),
-                );
-            };
-            let pw_len = f.password.chars().count();
-            let problem = match f.tab {
-                AccountTab::Create => {
-                    field(ui, "Mot de passe", &mut f.password);
-                    field(ui, "Confirmer le mot de passe", &mut f.confirm);
-                    if pw_len < MIN_PASSWORD {
-                        Some(format!("Au moins {MIN_PASSWORD} caractères."))
-                    } else if f.password != f.confirm {
-                        Some("Les deux mots de passe sont différents.".into())
-                    } else {
-                        None
-                    }
-                }
-                AccountTab::Login => {
-                    field(ui, "Mot de passe", &mut f.password);
-                    (pw_len < MIN_PASSWORD).then(|| format!("Au moins {MIN_PASSWORD} caractères."))
-                }
-                AccountTab::Change => {
-                    field(ui, "Mot de passe actuel", &mut f.password);
-                    field(ui, "Nouveau mot de passe", &mut f.new_password);
-                    field(ui, "Confirmer le nouveau mot de passe", &mut f.confirm);
-                    if pw_len < MIN_PASSWORD || f.new_password.chars().count() < MIN_PASSWORD {
-                        Some(format!("Au moins {MIN_PASSWORD} caractères."))
-                    } else if f.new_password != f.confirm {
-                        Some("Les deux nouveaux mots de passe sont différents.".into())
-                    } else {
-                        None
-                    }
-                }
-            };
-            ui.add_space(4.0);
-            ui.checkbox(&mut f.remember, "Retenir le mot de passe sur cet ordinateur");
-            ui.label(
-                RichText::new("Il est alors enregistré en clair dans launcher.json. Sinon, il est oublié à la fermeture du launcher.")
-                    .small()
-                    .color(FAINT),
-            );
-            ui.add_space(6.0);
-            let label = match f.tab {
-                AccountTab::Create => "Créer le compte",
-                AccountTab::Login => "Se connecter",
-                AccountTab::Change => "Changer le mot de passe",
-            };
-            let can = problem.is_none() && !f.busy;
-            let mut send = false;
-            ui.horizontal(|ui| {
-                if primary_button(ui, label, can, Vec2::new(240.0, 40.0)).clicked() {
-                    send = true;
-                }
-                if f.busy {
-                    ui.spinner();
-                    ui.label(RichText::new("Réponse du serveur…").color(MUTED));
-                } else if let Some(p) = &problem {
-                    if pw_len > 0 {
-                        ui.label(RichText::new(p).color(WARN));
-                    }
-                }
-            });
-            show_msg(ui, &f.msg);
-            send
-        });
-        if send {
-            self.send_account_request(&ctx, address.clone());
-        }
-        let key = config::password_key(&self.cfg.username, &address);
-        if self.cfg.saved_passwords.contains_key(&key) {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Un mot de passe est retenu pour ce serveur.").small().color(MUTED));
-                if ui.button("L'oublier").clicked() {
-                    self.cfg.saved_passwords.remove(&key);
-                    self.session_passwords.remove(&key);
-                    self.save_cfg();
-                }
-            });
-        }
-        ui.label(
-            RichText::new("Le mot de passe circule sans chiffrement entre le jeu et le serveur : n'utilisez pas celui d'un autre compte.")
-                .small()
-                .color(FAINT),
+                    ui.add_space(6.0);
+                    let pw_len = f.password.chars().count();
+                    let pw = |ui: &mut Ui, label: &str, value: &mut String| {
+                        field_label(ui, label);
+                        ui.add(text_field(value).password(true).char_limit(MAX_PASSWORD));
+                    };
+                    let problem = match f.tab {
+                        AccountTab::Create => {
+                            pw(ui, "Mot de passe", &mut f.password);
+                            pw(ui, "Confirmer le mot de passe", &mut f.confirm);
+                            if pw_len < MIN_PASSWORD {
+                                Some(format!("Au moins {MIN_PASSWORD} caractères."))
+                            } else if f.password != f.confirm {
+                                Some("Les deux mots de passe sont différents.".into())
+                            } else {
+                                None
+                            }
+                        }
+                        AccountTab::Login => {
+                            pw(ui, "Mot de passe", &mut f.password);
+                            (pw_len < MIN_PASSWORD).then(|| format!("Au moins {MIN_PASSWORD} caractères."))
+                        }
+                        AccountTab::Change => {
+                            pw(ui, "Mot de passe actuel", &mut f.password);
+                            pw(ui, "Nouveau mot de passe", &mut f.new_password);
+                            pw(ui, "Confirmer le nouveau mot de passe", &mut f.confirm);
+                            if pw_len < MIN_PASSWORD || f.new_password.chars().count() < MIN_PASSWORD {
+                                Some(format!("Au moins {MIN_PASSWORD} caractères."))
+                            } else if f.new_password != f.confirm {
+                                Some("Les deux nouveaux mots de passe sont différents.".into())
+                            } else {
+                                None
+                            }
+                        }
+                    };
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut f.remember, "Retenir le mot de passe sur cet ordinateur");
+                    ui.label(
+                        RichText::new(
+                            "Il est alors enregistré en clair dans launcher.json. Sinon, il est oublié à la fermeture du launcher.",
+                        )
+                        .size(12.5)
+                        .color(FAINT),
+                    );
+                    ui.add_space(8.0);
+                    let label = match f.tab {
+                        AccountTab::Create => "Créer le compte",
+                        AccountTab::Login => "Se connecter",
+                        AccountTab::Change => "Changer le mot de passe",
+                    };
+                    let can = problem.is_none() && !f.busy;
+                    ui.horizontal(|ui| {
+                        if primary_button(ui, label, can, Vec2::new(250.0, 44.0)).clicked() {
+                            send = true;
+                        }
+                        if f.busy {
+                            ui.spinner();
+                            ui.label(RichText::new("Réponse du serveur…").color(MUTED));
+                        } else if let Some(p) = &problem {
+                            if pw_len > 0 {
+                                ui.label(RichText::new(p).color(WARN));
+                            }
+                        }
+                    });
+                    show_msg(ui, &f.msg);
+                });
+            },
         );
+        if send {
+            self.send_account_request(&ctx, address);
+        }
     }
 
     fn page_skin(&mut self, ui: &mut Ui) {
-        ui.heading("Skin");
-        ui.label(RichText::new("Votre apparence en jeu. Elle est envoyée aux serveurs quand vous vous connectez.").color(MUTED));
-        ui.add_space(4.0);
         let ctx = ui.ctx().clone();
-        card(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                let k = pixel_scale(ui, 9.0);
-                Frame::new()
-                    .fill(FIELD)
-                    .stroke(Stroke::new(1.0_f32, BORDER))
-                    .corner_radius(8)
-                    .inner_margin(Margin::symmetric(36, 20))
-                    .show(ui, |ui| {
-                        ui.add(egui::Image::new((self.tex.front.id(), Vec2::new(16.0 * k, 32.0 * k))));
-                    });
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    let skin_path = self.game_dir().join("skin.png");
-                    if self.skin_custom {
-                        ui.label(RichText::new("Skin personnalisée").font(theme::heading(19.0)));
-                        ui.label(RichText::new(skin_path.display().to_string()).small().color(FAINT));
+        columns2(
+            ui,
+            0.38,
+            self,
+            |ui, s| {
+                // Présentoir : dégradé, ombre au sol, personnage en pixels nets.
+                let k = pixel_scale(ui, if ui.available_width() > 300.0 { 9.0 } else { 7.0 });
+                let fig = Vec2::new(16.0 * k, 32.0 * k);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), fig.y + 80.0), Sense::hover());
+                let p = ui.painter();
+                p.rect(rect, CornerRadius::same(12), hex(0x14171C), Stroke::new(1.0_f32, BORDER), egui::StrokeKind::Inside);
+                // Halo doux derrière le personnage.
+                let glow = pos2(rect.center().x, rect.top() + rect.height() * 0.42);
+                for n in 0..16 {
+                    let r = rect.width().min(rect.height()) * (0.48 - n as f32 * 0.025);
+                    p.circle_filled(glow, r, Color32::from_rgba_unmultiplied(0x40, 0x3A, 0x36, 6));
+                }
+                let feet = pos2(rect.center().x, rect.bottom() - 34.0);
+                for n in 0..6 {
+                    let w = 70.0 + n as f32 * 10.0;
+                    p.add(egui::Shape::ellipse_filled(feet, Vec2::new(w, 9.0 + n as f32 * 1.5), Color32::from_black_alpha(36)));
+                }
+                let fr = Rect::from_min_size(pos2((feet.x - fig.x / 2.0).round(), feet.y - fig.y), fig);
+                p.image(s.tex.front.id(), fr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let label = if s.skin_custom { "Skin personnalisée" } else { "Skin par défaut du jeu" };
+                p.text(pos2(rect.left() + 16.0, rect.top() + 14.0), Align2::LEFT_TOP, label, theme::heading(15.0), TEXT);
+            },
+            |ui, s| {
+                card(ui, |ui| {
+                    ui.label(RichText::new("Changer de skin").font(theme::heading(18.0)).color(TEXT));
+                    let skin_path = s.game_dir().join("skin.png");
+                    if s.skin_custom {
+                        ui.label(RichText::new(short_path(&skin_path)).monospace().color(MUTED))
+                            .on_hover_text(skin_path.display().to_string());
                     } else {
-                        ui.label(RichText::new("Skin par défaut du jeu").font(theme::heading(19.0)));
-                        ui.label(RichText::new("Aucune skin.png dans le dossier du jeu.").small().color(FAINT));
+                        ui.label(RichText::new("Aucune skin.png dans le dossier du jeu : la skin par défaut est utilisée.").color(MUTED));
                     }
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        let k2 = pixel_scale(ui, 2.0);
-                        Frame::new().fill(FIELD).corner_radius(4).inner_margin(Margin::same(6)).show(ui, |ui| {
-                            ui.add(egui::Image::new((self.tex.raw.id(), Vec2::splat(64.0 * k2))));
-                        });
-                        ui.label(RichText::new("Texture 64x64").small().color(FAINT));
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(RichText::new("Choisir une image PNG…").color(Color32::WHITE)).fill(ACCENT)).clicked()
-                        {
-                            self.pick_skin(&ctx);
+                        if primary_button(ui, "Choisir une image PNG…", true, Vec2::new(220.0, 40.0)).clicked() {
+                            s.pick_skin(&ctx);
                         }
-                        if ui.add_enabled(self.skin_custom, egui::Button::new("Revenir à la skin par défaut")).clicked() {
-                            let dir = self.game_dir();
-                            self.skin_msg = match config::backup_skin(&dir).and_then(|_| std::fs::remove_file(dir.join("skin.png"))) {
+                        if ui.add_enabled(s.skin_custom, egui::Button::new("Revenir à la skin par défaut")).clicked() {
+                            let dir = s.game_dir();
+                            s.skin_msg = match config::backup_skin(&dir).and_then(|_| std::fs::remove_file(dir.join("skin.png"))) {
                                 Ok(()) => Msg::ok("Skin par défaut rétablie (l'ancienne est gardée dans skin-precedente.png)."),
                                 Err(e) => Msg::err(format!("Impossible de retirer skin.png : {e}")),
                             };
-                            self.reload_skin(&ctx);
+                            s.reload_skin(&ctx);
                         }
                     });
-                    show_msg(ui, &self.skin_msg);
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Format accepté").font(theme::heading(15.0)).color(MUTED));
-                    for line in [
-                        "Image PNG de 64x64 pixels exactement (format à deux calques).",
-                        "32 Kio au plus : c'est la limite acceptée par les serveurs.",
-                        "Copiée en skin.png dans le dossier du jeu ; l'ancienne est conservée.",
-                        "Prise en compte au prochain lancement du jeu.",
-                    ] {
-                        ui.label(RichText::new(format!("·  {line}")).color(MUTED));
-                    }
+                    show_msg(ui, &s.skin_msg);
                 });
-            });
-        });
+                card(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        let k2 = pixel_scale(ui, 2.0);
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(64.0 * k2 + 12.0), Sense::hover());
+                        checker(ui.painter(), r);
+                        ui.painter().image(
+                            s.tex.raw.id(),
+                            r.shrink(6.0),
+                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Format accepté").font(theme::heading(16.0)).color(TEXT));
+                            for line in [
+                                "PNG de 64x64 pixels exactement (deux calques)",
+                                "32 Kio au plus : la limite des serveurs",
+                                "Copiée en skin.png ; l'ancienne est gardée",
+                                "Prise en compte au prochain lancement",
+                            ] {
+                                ui.horizontal_top(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                                    paint_icon(ui.painter(), icons::CHECK, r.min + Vec2::new(0.0, 2.0), 2.0, OK);
+                                    ui.add(egui::Label::new(RichText::new(line).color(MUTED)).wrap());
+                                });
+                            }
+                        });
+                    });
+                });
+            },
+        );
     }
 
     fn pick_skin(&mut self, ctx: &egui::Context) {
@@ -1620,12 +1681,14 @@ impl Launcher {
     }
 
     fn page_options(&mut self, ui: &mut Ui) {
-        ui.heading("Options");
-        ui.add_space(4.0);
         let ctx = ui.ctx().clone();
-        card(ui, |ui| {
-            ui.label(RichText::new("Mises à jour").font(theme::heading(17.0)));
-            let (c, status) = match &self.update {
+        let how = match self.update_kind {
+            InstallKind::Installed => "Recherche sur GitHub au démarrage, téléchargement en arrière-plan ; « Installer » lance l'installateur (empreinte SHA-256 vérifiée) puis rouvre le launcher.",
+            InstallKind::Portable => "Version portable (ZIP) : une nouvelle version est signalée, « Télécharger » ouvre sa page.",
+            InstallKind::Dev => "Compilé depuis les sources : pas de mise à jour automatique (git pull puis cargo build).",
+        };
+        setting(ui, self, icons::DOWNLOAD, "Mises à jour", how, |ui, s| {
+            let (c, status) = match &s.update {
                 UpdateState::Idle => (FAINT, format!("Version installée : {}.", env!("CARGO_PKG_VERSION"))),
                 UpdateState::Checking => (MUTED, "Recherche d'une nouvelle version…".to_string()),
                 UpdateState::UpToDate => (OK, format!("À jour (version {}).", env!("CARGO_PKG_VERSION"))),
@@ -1642,87 +1705,65 @@ impl Launcher {
                 dot(ui, c);
                 ui.label(RichText::new(status).color(TEXT));
             });
-            let how = match self.update_kind {
-                InstallKind::Installed => {
-                    "Le launcher cherche les nouvelles versions sur GitHub au démarrage et télécharge l'installateur en arrière-plan ; « Installer » le lance (empreinte vérifiée) puis rouvre le launcher."
-                }
-                InstallKind::Portable => "Version portable (ZIP) : une nouvelle version est signalée, « Télécharger » ouvre sa page.",
-                InstallKind::Dev => "Compilé depuis les sources : pas de mise à jour automatique (git pull puis cargo build).",
-            };
-            ui.label(RichText::new(how).small().color(MUTED));
-            ui.horizontal(|ui| {
-                let mut check = !self.cfg.skip_update_check;
-                if ui.checkbox(&mut check, "Rechercher les mises à jour au démarrage").changed() {
-                    self.cfg.skip_update_check = !check;
-                    self.save_cfg();
-                }
-                let busy = matches!(self.update, UpdateState::Checking | UpdateState::Downloading { .. });
-                if ui.add_enabled(!busy, egui::Button::new("Rechercher maintenant")).clicked() {
-                    self.check_updates(&ctx);
-                }
-            });
-        });
-        card(ui, |ui| {
-            ui.label(RichText::new("Dossier du jeu").font(theme::heading(17.0)));
-            ui.label(RichText::new(self.game_dir().display().to_string()).monospace().color(TEXT));
-            ui.label(
-                RichText::new(format!(
-                    "Mondes, options.json, servers.json et skin.png. Par défaut : {}",
-                    config::default_game_dir().display()
-                ))
-                .small()
-                .color(MUTED),
-            );
-            if self.cli_game_dir.is_some() {
-                ui.label(RichText::new("Imposé par --game-dir pour cette session.").small().color(WARN));
+            let mut check = !s.cfg.skip_update_check;
+            if ui.checkbox(&mut check, "Rechercher les mises à jour au démarrage").changed() {
+                s.cfg.skip_update_check = !check;
+                s.save_cfg();
             }
-            ui.horizontal(|ui| {
+            let busy = matches!(s.update, UpdateState::Checking | UpdateState::Downloading { .. });
+            if ui.add_enabled(!busy, egui::Button::new("Rechercher maintenant")).clicked() {
+                s.check_updates(&ctx);
+            }
+        });
+        setting(ui, self, icons::FOLDER, "Dossier du jeu", "Mondes, options.json, servers.json et skin.png.", |ui, s| {
+            path_box(ui, &s.game_dir());
+            if s.cli_game_dir.is_some() {
+                ui.label(RichText::new("Imposé par --game-dir pour cette session.").size(13.0).color(WARN));
+            } else if s.cfg.game_dir.is_none() {
+                ui.label(RichText::new("Emplacement par défaut.").size(13.0).color(FAINT));
+            }
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Parcourir…").clicked() {
-                    if let Some(d) =
-                        rfd::FileDialog::new().set_title("Dossier du jeu Ferrocube").set_directory(self.game_dir()).pick_folder()
+                    if let Some(d) = rfd::FileDialog::new().set_title("Dossier du jeu Ferrocube").set_directory(s.game_dir()).pick_folder()
                     {
-                        self.set_game_dir(&ctx, Some(d));
+                        s.set_game_dir(&ctx, Some(d));
                     }
                 }
                 if ui.button("Ouvrir le dossier").clicked() {
-                    let dir = self.game_dir();
+                    let dir = s.game_dir();
                     let _ = std::fs::create_dir_all(&dir);
                     if let Err(e) = open_folder(&dir) {
-                        self.options_msg = Msg::err(format!("Ouverture du dossier impossible : {e}"));
+                        s.options_msg = Msg::err(format!("Ouverture du dossier impossible : {e}"));
                     }
                 }
-                if ui.add_enabled(self.cfg.game_dir.is_some(), egui::Button::new("Par défaut")).clicked() {
-                    self.set_game_dir(&ctx, None);
+                if ui.add_enabled(s.cfg.game_dir.is_some(), egui::Button::new("Par défaut")).clicked() {
+                    s.set_game_dir(&ctx, None);
                 }
             });
         });
-        card(ui, |ui| {
-            ui.label(RichText::new("Exécutable du jeu").font(theme::heading(17.0)));
-            match &self.exe {
-                Some(p) => {
-                    ui.label(RichText::new(p.display().to_string()).monospace().color(TEXT));
-                }
+        let mode = if self.cfg.game_exe.is_some() {
+            "Choisi manuellement."
+        } else {
+            "Détection automatique : à côté du launcher, puis target/release et target/debug."
+        };
+        setting(ui, self, icons::CUBE, "Exécutable du jeu", mode, |ui, s| {
+            match &s.exe {
+                Some(p) => path_box(ui, p),
                 None => {
                     ui.label(RichText::new(format!("{} introuvable.", game::EXE_NAME)).color(ERR));
                 }
             }
-            let mode = if self.cfg.game_exe.is_some() {
-                "Choisi manuellement."
-            } else {
-                "Détection automatique : à côté du launcher, puis target/release et target/debug."
-            };
-            ui.label(RichText::new(mode).small().color(MUTED));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Parcourir…").clicked() {
-                    self.pick_exe();
+                    s.pick_exe();
                 }
-                if ui.add_enabled(self.cfg.game_exe.is_some(), egui::Button::new("Détection automatique")).clicked() {
-                    self.cfg.game_exe = None;
-                    self.save_cfg();
-                    self.exe = game::detect(None);
+                if ui.add_enabled(s.cfg.game_exe.is_some(), egui::Button::new("Détection automatique")).clicked() {
+                    s.cfg.game_exe = None;
+                    s.save_cfg();
+                    s.exe = game::detect(None);
                 }
                 if ui.button("Rechercher à nouveau").clicked() {
-                    self.exe = game::detect(self.cfg.game_exe.as_deref());
+                    s.exe = game::detect(s.cfg.game_exe.as_deref());
                 }
             });
             egui::CollapsingHeader::new(RichText::new("Emplacements examinés").color(MUTED)).show(ui, |ui| {
@@ -1730,57 +1771,62 @@ impl Launcher {
                     let found = p.is_file();
                     ui.horizontal(|ui| {
                         dot(ui, if found { OK } else { FAINT });
-                        ui.label(RichText::new(p.display().to_string()).small().monospace().color(if found { TEXT } else { FAINT }));
+                        ui.label(RichText::new(short_path(&p)).size(12.5).monospace().color(if found { TEXT } else { FAINT }))
+                            .on_hover_text(p.display().to_string());
                     });
                 }
             });
         });
-        card(ui, |ui| {
-            ui.label(RichText::new("Lancement").font(theme::heading(17.0)));
-            ui.label(RichText::new("Arguments supplémentaires").color(MUTED));
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut self.cfg.extra_args)
-                    .hint_text("ex. --width 1280 --height 720")
-                    .desired_width(f32::INFINITY)
-                    .font(egui::TextStyle::Monospace)
-                    .margin(Margin::symmetric(8, 6)),
-            );
-            if r.lost_focus() || (r.changed() && !r.has_focus()) {
-                self.save_cfg();
-            }
-            if let Some(exe) = &self.exe {
-                let spec = LaunchSpec {
-                    exe: exe.clone(),
-                    game_dir: self.game_dir(),
-                    username: self.cfg.username.clone(),
-                    connect: None,
-                    extra: game::split_args(&self.cfg.extra_args),
-                    password: None,
-                };
-                ui.label(RichText::new("Commande lancée en solo :").small().color(MUTED));
-                Frame::new().fill(FIELD).corner_radius(6).inner_margin(Margin::same(8)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(spec.display()).small().monospace().color(TEXT));
-                });
-            }
-            if ui.checkbox(&mut self.cfg.minimize_on_launch, "Réduire le launcher pendant la partie").changed() {
-                self.save_cfg();
-            }
-            ui.label(RichText::new("Le jeu est natif (Rust) : aucun réglage de mémoire Java n'est nécessaire.").small().color(FAINT));
-        });
+        setting(
+            ui,
+            self,
+            icons::PLAY,
+            "Lancement",
+            "Le jeu est natif (Rust) : aucun réglage de mémoire Java n'est nécessaire.",
+            |ui, s| {
+                field_label(ui, "Arguments supplémentaires");
+                let r =
+                    ui.add(text_field(&mut s.cfg.extra_args).hint_text("ex. --width 1280 --height 720").font(egui::TextStyle::Monospace));
+                if r.lost_focus() || (r.changed() && !r.has_focus()) {
+                    s.save_cfg();
+                }
+                if ui.checkbox(&mut s.cfg.minimize_on_launch, "Réduire le launcher pendant la partie").changed() {
+                    s.save_cfg();
+                }
+                if let Some(exe) = &s.exe {
+                    let spec = LaunchSpec {
+                        exe: exe.clone(),
+                        game_dir: s.game_dir(),
+                        username: s.cfg.username.clone(),
+                        connect: None,
+                        extra: game::split_args(&s.cfg.extra_args),
+                        password: None,
+                    };
+                    egui::CollapsingHeader::new(RichText::new("Commande lancée en solo").color(MUTED)).show(ui, |ui| {
+                        Frame::new().fill(FIELD).corner_radius(6).inner_margin(Margin::same(8)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new(spec.display()).size(12.5).monospace().color(TEXT));
+                        });
+                    });
+                }
+            },
+        );
         show_msg(ui, &self.options_msg);
-        ui.label(RichText::new(format!("Réglages du launcher : {}", self.cfg_path.display())).small().color(FAINT));
+        ui.label(RichText::new(format!("Réglages du launcher : {}", short_path(&self.cfg_path))).size(12.5).color(FAINT))
+            .on_hover_text(self.cfg_path.display().to_string());
     }
 
     fn page_log(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Journal");
-            ui.add_space(8.0);
             if let Some(r) = &self.running {
                 dot(ui, OK);
-                ui.label(RichText::new(format!("{} — en cours depuis {}", r.label, fmt_dur(r.started.elapsed()))).color(MUTED));
+                ui.label(RichText::new(format!("{} — en cours depuis {}", r.label, fmt_dur(r.started.elapsed()))).color(TEXT));
             } else if let Some(m) = &self.last_exit {
+                dot(ui, if m.ok { FAINT } else { ERR });
                 ui.label(RichText::new(&m.text).color(if m.ok { MUTED } else { ERR }));
+            } else {
+                dot(ui, FAINT);
+                ui.label(RichText::new("Aucune partie lancée depuis l'ouverture du launcher.").color(MUTED));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.running.is_some() && ui.add(danger_button("Forcer l'arrêt")).clicked() {
@@ -1795,38 +1841,43 @@ impl Launcher {
                 }
             });
         });
-        ui.label(RichText::new("Sortie standard et erreurs du jeu lancé depuis le launcher.").color(MUTED));
-        Frame::new().fill(FIELD).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(8).inner_margin(Margin::same(12)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_height(ui.available_height());
-            if self.log.is_empty() {
-                ui.centered_and_justified(|ui| {
-                    ui.label(
-                        RichText::new("Aucune sortie pour l'instant.\nLancez une partie : ce que le jeu écrit s'affichera ici.")
-                            .color(FAINT),
-                    );
-                });
-                return;
-            }
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let row = ui.text_style_height(&egui::TextStyle::Monospace);
-            egui::ScrollArea::both().stick_to_bottom(true).auto_shrink(false).show_rows(ui, row, self.log.len(), |ui, range| {
-                for l in self.log.range(range) {
-                    let c = if l.text.starts_with('»') {
-                        theme::ACCENT_HI
-                    } else if l.text.contains("ERROR") || l.text.contains("panicked") {
-                        ERR
-                    } else if l.text.contains("WARN") {
-                        WARN
-                    } else if l.stderr {
-                        MUTED
-                    } else {
-                        TEXT
-                    };
-                    ui.add(egui::Label::new(RichText::new(&l.text).monospace().color(c)).extend());
+        ui.add_space(4.0);
+        Frame::new().fill(hex(0x0A0B0E)).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(10).inner_margin(Margin::same(14)).show(
+            ui,
+            |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_height(ui.available_height());
+                if self.log.is_empty() {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space((ui.available_height() / 2.0 - 70.0).max(0.0));
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
+                        paint_icon(ui.painter(), icons::TERMINAL, r.min, 4.0, hex(0x3A404A));
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Rien pour l'instant").font(theme::heading(17.0)).color(MUTED));
+                        ui.label(RichText::new("Lancez une partie : ce que le jeu écrit s'affichera ici.").color(FAINT));
+                    });
+                    return;
                 }
-            });
-        });
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let row = ui.text_style_height(&egui::TextStyle::Monospace);
+                egui::ScrollArea::both().stick_to_bottom(true).auto_shrink(false).show_rows(ui, row, self.log.len(), |ui, range| {
+                    for l in self.log.range(range) {
+                        let c = if l.text.starts_with('»') {
+                            theme::ACCENT_HI
+                        } else if l.text.contains("ERROR") || l.text.contains("panicked") {
+                            ERR
+                        } else if l.text.contains("WARN") {
+                            WARN
+                        } else if l.stderr {
+                            MUTED
+                        } else {
+                            TEXT
+                        };
+                        ui.add(egui::Label::new(RichText::new(&l.text).monospace().color(c)).extend());
+                    }
+                });
+            },
+        );
     }
 }
 
@@ -1835,43 +1886,55 @@ impl eframe::App for Launcher {
         self.poll(ctx);
         self.automation(ctx);
         self.close_guard(ctx);
-        // Accueil : image sur toute la fenêtre, panneaux transparents par-dessus. Animations seulement sans
-        // partie en cours (le launcher ne doit pas prendre le GPU au jeu), à 30 images/s au plus.
+        // Animations de l'accueil seulement sans partie en cours (le launcher ne doit pas prendre le GPU au jeu),
+        // à 30 images/s au plus.
         let home = self.page == Page::Play;
         let t = if self.running.is_none() { self.started.elapsed().as_secs_f32() } else { 60.0 };
-        if home {
-            if self.running.is_none() {
-                ctx.request_repaint_after(Duration::from_millis(33));
-            }
-            self.paint_home_background(ctx, t, ease_out((t / 0.9).min(1.0)));
+        if home && self.running.is_none() {
+            ctx.request_repaint_after(Duration::from_millis(33));
         }
-        let bar = if home {
-            Frame::new().inner_margin(Margin::symmetric(28, 0))
-        } else {
-            Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(28, 0)).stroke(Stroke::new(1.0_f32, BORDER))
-        };
         self.update_toast(ctx);
-        egui::TopBottomPanel::top("nav").exact_height(64.0).show_separator_line(false).frame(bar).show(ctx, |ui| self.topbar(ui));
-        let page_frame = if home { Frame::new() } else { Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(56, 26)) };
-        egui::CentralPanel::default().frame(page_frame).show(ctx, |ui| {
-            if home {
-                self.page_play(ui, t);
-                return;
-            }
-            if self.page == Page::Log {
-                self.page_log(ui);
-                return;
-            }
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                ui.set_max_width(ui.available_width().min(860.0));
-                match self.page {
-                    Page::Play => {}
-                    Page::Account => self.page_account(ui),
-                    Page::Servers => self.page_servers(ui),
-                    Page::Skin => self.page_skin(ui),
-                    Page::Options => self.page_options(ui),
-                    Page::Log => {}
+        egui::SidePanel::left("nav")
+            .exact_width(236.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(14, 0)))
+            .show(ctx, |ui| {
+                let r = ui.max_rect();
+                ui.painter().vline(r.right() + 13.5, r.y_range(), Stroke::new(1.0_f32, BORDER));
+                self.sidebar(ui)
+            });
+        egui::CentralPanel::default().frame(Frame::new().fill(theme::BG)).show(ctx, |ui| {
+            let (title, sub, band) = match self.page {
+                Page::Play => {
+                    self.page_play(ui, t);
+                    return;
                 }
+                Page::Account => {
+                    ("Compte", "Chaque serveur garde ses propres comptes : créez le vôtre ou vérifiez votre mot de passe.", 0.32)
+                }
+                Page::Servers => ("Serveurs", "Les serveurs Ferrocube que vous rejoignez, partagés avec le menu Multijoueur du jeu.", 0.45),
+                Page::Skin => ("Skin", "Votre apparence en jeu, envoyée aux serveurs à la connexion.", 0.55),
+                Page::Options => ("Options", "Mises à jour, dossier du jeu, exécutable et lancement.", 0.62),
+                Page::Log => ("Journal", "Ce que le jeu lancé depuis le launcher écrit, en direct.", 0.7),
+            };
+            self.page_header(ui, title, sub, band);
+            let m = Margin { left: 40, right: 40, top: 0, bottom: 24 };
+            Frame::new().inner_margin(m).show(ui, |ui| {
+                if self.page == Page::Log {
+                    self.page_log(ui);
+                    return;
+                }
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    ui.set_max_width((ui.available_width() - 14.0).min(1040.0));
+                    match self.page {
+                        Page::Account => self.page_account(ui),
+                        Page::Servers => self.page_servers(ui),
+                        Page::Skin => self.page_skin(ui),
+                        Page::Options => self.page_options(ui),
+                        Page::Play | Page::Log => {}
+                    }
+                });
             });
         });
     }
@@ -1889,12 +1952,220 @@ fn pixel_scale(ui: &Ui, want: f32) -> f32 {
     (want * ppp).round().max(1.0) / ppp
 }
 
+/// Icônes originales en pixel art (10x10 au plus) : `#` plein, `+` atténué.
+mod icons {
+    pub type Icon = &'static [&'static str];
+    pub const PLAY: Icon = &[
+        "..........",
+        ".##.......",
+        ".####.....",
+        ".######...",
+        ".########.",
+        ".########.",
+        ".######...",
+        ".####.....",
+        ".##.......",
+        "..........",
+    ];
+    pub const KEY: Icon = &[
+        "...####...",
+        "..##++##..",
+        "..#+..+#..",
+        "..##++##..",
+        "...####...",
+        "....##....",
+        "....####..",
+        "....##....",
+        "....###...",
+        "....##....",
+    ];
+    pub const SERVERS: Icon = &[
+        "..........",
+        "##########",
+        "#++++++++#",
+        "#+##+++#+#",
+        "##########",
+        "..........",
+        "##########",
+        "#++++++++#",
+        "#+##+++#+#",
+        "##########",
+    ];
+    pub const PLAYER: Icon = &[
+        "...####...",
+        "...####...",
+        "...####...",
+        "..........",
+        ".########.",
+        "#.######.#",
+        "#.######.#",
+        "..######..",
+        "..##..##..",
+        "..##..##..",
+    ];
+    pub const GEAR: Icon = &[
+        "....##....",
+        ".#.####.#.",
+        "..######..",
+        ".###..###.",
+        "####..####",
+        "####..####",
+        ".###..###.",
+        "..######..",
+        ".#.####.#.",
+        "....##....",
+    ];
+    pub const TERMINAL: Icon = &[
+        "##########",
+        "#++++++++#",
+        "#+#++++++#",
+        "#++#+++++#",
+        "#+#++++++#",
+        "#+++++###+",
+        "#++++++++#",
+        "##########",
+        "..........",
+        "..........",
+    ];
+    pub const FOLDER: Icon = &[
+        "..........",
+        "####......",
+        "#++#####..",
+        "#+++++++#.",
+        "##########",
+        "#++++++++#",
+        "#++++++++#",
+        "#++++++++#",
+        "##########",
+        "..........",
+    ];
+    pub const DOWNLOAD: Icon = &[
+        "....##....",
+        "....##....",
+        "....##....",
+        "..######..",
+        "...####...",
+        "....##....",
+        "..........",
+        "#........#",
+        "#........#",
+        "##########",
+    ];
+    pub const CUBE: Icon = &[
+        "....##....",
+        "..##++##..",
+        "##++++++##",
+        "#+##++##+#",
+        "#+++##+++#",
+        "#+++#++++#",
+        "#+++#++++#",
+        "##++#++###",
+        "..###+##..",
+        "....##....",
+    ];
+    pub const CHECK: Icon = &["........", ".......#", "......##", "#....##.", "##..##..", ".####...", "..##....", "........"];
+}
+
+/// Dessine une icône pixel ; `px` = taille d'un pixel en points, alignée sur la grille de l'écran.
+fn paint_icon(p: &egui::Painter, icon: icons::Icon, at: egui::Pos2, px: f32, c: Color32) {
+    let ppp = p.ctx().pixels_per_point();
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let at = pos2(snap(at.x), snap(at.y));
+    let px = snap(px).max(1.0 / ppp);
+    let faded = c.gamma_multiply(0.35);
+    for (y, row) in icon.iter().enumerate() {
+        let bytes = row.as_bytes();
+        let mut x = 0;
+        while x < bytes.len() {
+            let ch = bytes[x];
+            let mut end = x + 1;
+            while end < bytes.len() && bytes[end] == ch {
+                end += 1;
+            }
+            let col = match ch {
+                b'#' => Some(c),
+                b'+' => Some(faded),
+                _ => None,
+            };
+            if let Some(col) = col {
+                let r = Rect::from_min_size(at + Vec2::new(x as f32 * px, y as f32 * px), Vec2::new((end - x) as f32 * px, px));
+                p.rect_filled(r, 0, col);
+            }
+            x = end;
+        }
+    }
+}
+
+/// Icône sur une tuile carrée (listes).
+fn icon_tile(ui: &mut Ui, icon: icons::Icon, size: f32) {
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    ui.painter().rect_filled(r, CornerRadius::same(8), hex(0x2A2F38));
+    let px = (size * 0.5 / 10.0).round().max(1.0);
+    paint_icon(ui.painter(), icon, r.center() - Vec2::splat(5.0 * px), px, ACCENT_HI);
+}
+
+/// Texte sur une ligne, tronqué avec « … » au-delà de `width`.
+fn one_line(text: &str, font: FontId, color: Color32, width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
+    job
+}
+
+/// Deux colonnes (`ratio` pour la gauche) ; empilées quand la place manque. L'état est passé à chaque colonne.
+fn columns2<T>(ui: &mut Ui, ratio: f32, st: &mut T, left: impl FnOnce(&mut Ui, &mut T), right: impl FnOnce(&mut Ui, &mut T)) {
+    let gap = 18.0;
+    let w = ui.available_width();
+    if w < 700.0 {
+        left(ui, st);
+        right(ui, st);
+        return;
+    }
+    let lw = ((w - gap) * ratio).floor();
+    let rw = w - gap - lw;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.allocate_ui_with_layout(Vec2::new(lw, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(lw);
+            ui.spacing_mut().item_spacing.x = 10.0;
+            left(ui, st)
+        });
+        ui.allocate_ui_with_layout(Vec2::new(rw, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(rw);
+            ui.spacing_mut().item_spacing.x = 10.0;
+            right(ui, st)
+        });
+    });
+}
+
+/// Réglage : icône, titre et explication à gauche, commandes à droite, dans une carte.
+fn setting<T>(ui: &mut Ui, st: &mut T, icon: icons::Icon, title: &str, desc: &str, controls: impl FnOnce(&mut Ui, &mut T)) {
+    card(ui, |ui| {
+        columns2(
+            ui,
+            0.36,
+            st,
+            |ui, _| {
+                ui.horizontal_top(|ui| {
+                    icon_tile(ui, icon, 36.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.label(RichText::new(title).font(theme::heading(17.0)).color(TEXT));
+                        ui.label(RichText::new(desc).size(13.5).color(MUTED));
+                    });
+                });
+            },
+            controls,
+        );
+    });
+}
+
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
         .fill(CARD)
         .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(10)
-        .inner_margin(Margin::same(18))
+        .corner_radius(12)
+        .inner_margin(Margin::same(20))
+        .shadow(egui::epaint::Shadow { offset: [0, 3], blur: 12, spread: 0, color: Color32::from_black_alpha(70) })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -1902,10 +2173,106 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// Encadré d'avis : fond teinté de la couleur, bord coloré.
 fn banner(ui: &mut Ui, color: Color32, add: impl FnOnce(&mut Ui)) {
-    Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, color)).corner_radius(8).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+    let fill = lerp_color(CARD, Color32::from_rgb(color.r(), color.g(), color.b()), 0.08);
+    Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.55)))
+        .corner_radius(10)
+        .inner_margin(Margin::symmetric(14, 11))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        });
+}
+
+/// État vide : grande icône, titre, explication, centrés.
+fn empty_state(ui: &mut Ui, icon: icons::Icon, title: &str, text: &str) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(14.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
+        paint_icon(ui.painter(), icon, r.min, 4.0, hex(0x4A515C));
+        ui.add_space(4.0);
+        ui.label(RichText::new(title).font(theme::heading(17.0)).color(TEXT));
+        ui.label(RichText::new(text).color(MUTED));
+        ui.add_space(10.0);
+    });
+}
+
+fn field_label(ui: &mut Ui, text: &str) {
+    ui.add_space(2.0);
+    ui.label(RichText::new(text).size(13.5).color(MUTED));
+}
+
+fn text_field(value: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(value).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8))
+}
+
+/// Chemin raccourci (dossier personnel en « ~ », milieu élidé) ; le chemin complet s'affiche au survol.
+fn short_path(p: &Path) -> String {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
+    let s = match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => p.display().to_string(),
+    };
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= 60 {
+        return s;
+    }
+    let head: String = chars[..22].iter().collect();
+    let tail: String = chars[chars.len() - 35..].iter().collect();
+    format!("{head}…{tail}")
+}
+
+fn path_box(ui: &mut Ui, p: &Path) {
+    Frame::new().fill(FIELD).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(7).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        add(ui)
+        ui.add(egui::Label::new(RichText::new(short_path(p)).monospace().color(TEXT)).truncate()).on_hover_text(p.display().to_string());
+    });
+}
+
+/// Damier sous la texture de skin (zones transparentes visibles).
+fn checker(p: &egui::Painter, r: Rect) {
+    p.rect_filled(r, CornerRadius::same(6), hex(0x1B1E24));
+    let n = 8;
+    let c = r.width() / n as f32;
+    for y in 0..n {
+        for x in 0..n {
+            if (x + y) % 2 == 0 {
+                p.rect_filled(Rect::from_min_size(r.min + Vec2::new(x as f32 * c, y as f32 * c), Vec2::splat(c)), 0, hex(0x22262D));
+            }
+        }
+    }
+}
+
+/// Sélecteur à segments (onglets dans une piste).
+fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(&str, T)]) {
+    Frame::new().fill(FIELD).corner_radius(9).inner_margin(Margin::same(3)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            let n = options.len() as f32;
+            let w = ((ui.available_width() - 3.0 * (n - 1.0)) / n).floor();
+            for (label, v) in options {
+                let active = *value == *v;
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::click());
+                let hot = ui.ctx().animate_bool_with_time(resp.id.with("survol"), resp.hovered(), 0.12);
+                let p = ui.painter();
+                if active {
+                    p.rect_filled(rect, CornerRadius::same(7), hex(0x2A2F38));
+                    p.rect_filled(Rect::from_min_size(pos2(rect.center().x - 14.0, rect.bottom() - 3.0), Vec2::new(28.0, 2.0)), 1, ACCENT);
+                } else if hot > 0.0 {
+                    p.rect_filled(rect, CornerRadius::same(7), with_alpha(hex(0x1E2228), hot));
+                }
+                let color = if active { Color32::WHITE } else { lerp_color(MUTED, TEXT, hot) };
+                let g = ui.fonts(|f| f.layout_job(one_line(label, theme::heading(14.0), color, w - 10.0)));
+                p.galley(rect.center() - g.size() / 2.0, g, color);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    *value = *v;
+                }
+            }
+        });
     });
 }
 
@@ -1915,13 +2282,36 @@ fn show_msg(ui: &mut Ui, m: &Option<Msg>) {
     }
 }
 
+/// Bouton principal en relief (face orange, lèvre plus sombre qui s'enfonce au clic).
+fn chunky(ui: &mut Ui, resp: egui::Response, text: &str, font: FontId, enabled: bool) -> egui::Response {
+    let rect = resp.rect;
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("survol"), enabled && resp.hovered(), 0.12);
+    let down = enabled && resp.is_pointer_button_down_on();
+    let lip = if down { 1.0 } else { 4.0 };
+    let face = Rect::from_min_max(pos2(rect.left(), rect.top() + 4.0 - lip), pos2(rect.right(), rect.bottom() - lip));
+    let (fill, shade) = if enabled { (lerp_color(ACCENT, ACCENT_HI, hot), hex(0x8A3F17)) } else { (hex(0x343941), hex(0x23272D)) };
+    let p = ui.painter();
+    let rad = CornerRadius::same(8);
+    p.rect_filled(Rect::from_min_max(pos2(rect.left(), face.top() + 6.0), rect.max), rad, shade);
+    p.rect_filled(face, rad, fill);
+    p.rect_filled(
+        Rect::from_min_size(face.min + Vec2::new(8.0, 1.0), Vec2::new(face.width() - 16.0, 1.5)),
+        0,
+        Color32::from_white_alpha(if enabled { 70 } else { 14 }),
+    );
+    let c = face.center();
+    p.text(c + Vec2::new(0.0, 1.5), Align2::CENTER_CENTER, text, font.clone(), Color32::from_black_alpha(if enabled { 90 } else { 0 }));
+    p.text(c, Align2::CENTER_CENTER, text, font, if enabled { Color32::WHITE } else { hex(0x7C838E) });
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
 fn primary_button(ui: &mut Ui, text: &str, enabled: bool, size: Vec2) -> egui::Response {
-    let b = egui::Button::new(RichText::new(text).font(theme::heading(if size.y > 40.0 { 18.0 } else { 15.0 })).color(Color32::WHITE))
-        .fill(if enabled { ACCENT } else { hex(0x3A3F47) })
-        .stroke(Stroke::NONE)
-        .min_size(size)
-        .corner_radius(8);
-    ui.add_enabled(enabled, b).on_hover_cursor(egui::CursorIcon::PointingHand)
+    let (_, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    chunky(ui, resp, text, theme::heading(if size.y > 40.0 { 17.0 } else { 15.0 }), enabled)
 }
 
 fn danger_button(text: &str) -> egui::Button<'_> {
@@ -1935,35 +2325,39 @@ fn dot(ui: &mut Ui, color: Color32) {
 
 fn reach_badge(ui: &mut Ui, r: Option<&Reach>) {
     let (c, t) = match r {
-        Some(Reach::Up(d)) => (OK, format!("Joignable · {} ms", d.as_millis())),
+        Some(Reach::Up(d)) => (OK, format!("En ligne · {} ms", d.as_millis())),
         Some(Reach::Down(why)) => (ERR, format!("Hors ligne ({why})")),
         _ => (FAINT, "Test…".to_string()),
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         dot(ui, c);
-        ui.label(RichText::new(t).small().color(MUTED));
+        ui.label(RichText::new(t).size(13.0).color(MUTED));
     });
 }
 
-/// Onglet de la barre du haut : soulignement d'accent animé, texte qui s'éclaire au survol.
-fn nav_tab(ui: &mut Ui, label: &str, active: bool, badge: Option<Color32>) -> egui::Response {
-    let font = theme::heading(14.5);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), TEXT);
-    let size = Vec2::new(galley.size().x + 28.0, ui.available_height().max(40.0));
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+/// Entrée de la barre latérale : icône, libellé, barre d'accent animée, pastille éventuelle.
+fn nav_item(ui: &mut Ui, label: &str, icon: icons::Icon, active: bool, badge: Option<Color32>) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
     let hot = ui.ctx().animate_bool_with_time(resp.id.with("survol"), resp.hovered(), 0.12);
-    let on = ui.ctx().animate_bool_with_time(resp.id.with("actif"), active, 0.2);
+    let on = ui.ctx().animate_bool_with_time(resp.id.with("actif"), active, 0.18);
     let p = ui.painter();
-    let color = lerp_color(lerp_color(MUTED, TEXT, hot), Color32::WHITE, on);
-    p.text(rect.center(), Align2::CENTER_CENTER, label, font, color);
-    let line = (galley.size().x + 8.0) * on.max(hot * 0.35);
-    if line > 0.5 {
-        let c = if on > 0.0 { ACCENT } else { Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 60) };
-        p.rect_filled(Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 3.0), Vec2::new(line, 3.0)), CornerRadius::same(2), c);
+    let bg = (hot * 0.6).max(on);
+    if bg > 0.0 {
+        p.rect_filled(rect, CornerRadius::same(9), with_alpha(hex(0x1C2027), bg));
     }
+    if on > 0.01 {
+        p.rect_filled(
+            Rect::from_center_size(pos2(rect.left() + 1.5, rect.center().y), Vec2::new(3.0, 22.0 * on)),
+            CornerRadius::same(2),
+            ACCENT,
+        );
+    }
+    let fg = lerp_color(lerp_color(MUTED, TEXT, hot), Color32::WHITE, on);
+    paint_icon(p, icon, pos2(rect.left() + 16.0, rect.center().y - 10.0), 2.0, lerp_color(fg, ACCENT_HI, on));
+    p.text(pos2(rect.left() + 50.0, rect.center().y), Align2::LEFT_CENTER, label, theme::heading(15.5), fg);
     if let Some(c) = badge {
-        p.circle_filled(pos2(rect.right() - 9.0, rect.center().y - 9.0), 3.5, c);
+        p.circle_filled(pos2(rect.right() - 16.0, rect.center().y), 4.0, c);
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -69,3 +69,7 @@ T067,P1,G6,network-server,T060,Comptes depuis le launcher (créer/vérifier/chan
 T068,P1,G7,release-engineer,,Version publiée v0.1.0 + site de téléchargement,ZIP testé hors dépôt + release GitHub,verified
 T069,P1,G7,ui-designer,T068,Launcher refait (accueil animé plein cadre) + journal du jeu et repli visible,Captures réelles + tests,verified
 T070,P1,G7,release-engineer,T069,Mises à jour automatiques du launcher (GitHub + SHA-256),Faux serveur + API réelle,verified
+T071,P1,G5,gameplay-survival,,Bouclier (nom français + modèle 3D + texture originale) et spectateur à travers les murs,Tests + captures réelles,verified
+T072,P1,G5,dimensions,,Forteresse fidèle (StrongholdPieces 1.16.5),Test pièces/cadres + visite en spectateur,verified
+T073,P2,G5,asset-data-engineer,,Noms français originaux + accents de la police importée,Tests registry et police,verified
+T074,P1,G7,ui-designer,T069,Launcher refait de A à Z (barre latérale + toutes les pages),Captures réelles des 6 pages,verified

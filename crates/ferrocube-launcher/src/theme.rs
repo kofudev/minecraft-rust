@@ -8,11 +8,11 @@ pub const fn hex(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-pub const BG: Color32 = hex(0x111318);
-pub const SIDEBAR: Color32 = hex(0x0B0D10);
-pub const CARD: Color32 = hex(0x1A1D23);
+pub const BG: Color32 = hex(0x101216);
+pub const SIDEBAR: Color32 = hex(0x0A0B0E);
+pub const CARD: Color32 = hex(0x171A1F);
 pub const CARD_HI: Color32 = hex(0x22262E);
-pub const BORDER: Color32 = hex(0x2B3038);
+pub const BORDER: Color32 = hex(0x272B33);
 pub const FIELD: Color32 = hex(0x0D0F13);
 pub const TEXT: Color32 = hex(0xE7E9EC);
 pub const MUTED: Color32 = hex(0x9AA1AB);
@@ -121,7 +121,7 @@ pub fn install_fonts(ctx: &egui::Context) -> Result<(), String> {
 pub fn apply(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.text_styles = [
-        (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(13.0, FontFamily::Proportional)),
         (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
         (TextStyle::Button, FontId::new(15.0, FontFamily::Proportional)),
         (TextStyle::Heading, FontId::new(24.0, bold())),
@@ -129,8 +129,8 @@ pub fn apply(ctx: &egui::Context) {
     ]
     .into();
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-    style.spacing.button_padding = egui::vec2(14.0, 7.0);
-    style.spacing.interact_size.y = 32.0;
+    style.spacing.button_padding = egui::vec2(14.0, 8.0);
+    style.spacing.interact_size.y = 34.0;
     style.spacing.text_edit_width = 260.0;
     let v = &mut style.visuals;
     *v = egui::Visuals::dark();
@@ -144,11 +144,11 @@ pub fn apply(ctx: &egui::Context) {
     v.selection.bg_fill = hex(0x7A3C18);
     v.selection.stroke = Stroke::new(1.0_f32, TEXT);
     v.text_cursor.stroke = Stroke::new(2.0_f32, ACCENT_HI);
-    let r = CornerRadius::same(6);
+    let r = CornerRadius::same(7);
     for (w, fill, stroke) in [
         (&mut v.widgets.noninteractive, CARD, BORDER),
-        (&mut v.widgets.inactive, hex(0x2A2F37), hex(0x343A43)),
-        (&mut v.widgets.hovered, hex(0x353B45), hex(0x4A515C)),
+        (&mut v.widgets.inactive, hex(0x252A32), hex(0x323843)),
+        (&mut v.widgets.hovered, hex(0x2F353F), hex(0x4A515C)),
         (&mut v.widgets.active, hex(0x3F4651), ACCENT),
         (&mut v.widgets.open, hex(0x2A2F37), BORDER),
     ] {

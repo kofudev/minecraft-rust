@@ -92,6 +92,8 @@ pub struct PlayerBody {
     pub landed: Option<Landed>,
     /// Bonus de saut de l'effet « Saut amélioré » (0.1 × (niveau + 1)), posé par l'appelant.
     pub jump_boost: f32,
+    /// Mode spectateur (`Entity.noClip`) : traverse les blocs, ignore les fluides, ne tombe pas.
+    pub no_clip: bool,
 }
 
 impl PlayerBody {
@@ -123,6 +125,7 @@ impl PlayerBody {
             stuck_speed: DVec3::ZERO,
             landed: None,
             jump_boost: 0.0,
+            no_clip: false,
         }
     }
     pub fn height(&self) -> f64 {
@@ -745,6 +748,10 @@ pub fn tick_player<W: BlockGetter + ?Sized>(world: &W, body: &mut PlayerBody, in
         body.vel = DVec3::ZERO;
         return;
     }
+    if body.no_clip {
+        tick_no_clip(body, input, abilities);
+        return;
+    }
     let flying = abilities.flying && abilities.may_fly;
     abilities.flying = flying;
 
@@ -853,6 +860,44 @@ pub fn tick_player<W: BlockGetter + ?Sized>(world: &W, body: &mut PlayerBody, in
     if body.on_ground && abilities.flying {
         abilities.flying = false;
     }
+}
+
+/// Spectateur (1.16.5 `PlayerEntity.tick` : `noClip = isSpectator()`, `onGround = false`) : vol de créatif
+/// (`travel` avec `abilities.isFlying`) mais `Entity.move` sans collision, sans fluide ni dégâts de chute.
+fn tick_no_clip(body: &mut PlayerBody, input: &MoveInput, abilities: &mut Abilities) {
+    abilities.flying = true;
+    body.sneaking = false;
+    body.in_water = false;
+    body.in_lava = false;
+    body.water_height = 0.0;
+    body.lava_height = 0.0;
+    body.on_ladder = false;
+    body.fall_distance = 0.0;
+    body.stuck_speed = DVec3::ZERO;
+    let forward = if input.forward.is_finite() { input.forward.clamp(-1.0, 1.0) } else { 0.0 };
+    let strafe = if input.strafe.is_finite() { input.strafe.clamp(-1.0, 1.0) } else { 0.0 };
+    body.sprinting = input.sprint && forward >= 0.8;
+    let mut vel = body.vel;
+    let j = input.jump as i32 - input.sneak as i32;
+    if j != 0 {
+        vel.y += (j as f32 * abilities.fly_speed * 3.0) as f64;
+    }
+    for c in [&mut vel.x, &mut vel.y, &mut vel.z] {
+        if c.abs() < 0.003 {
+            *c = 0.0;
+        }
+    }
+    let y0 = vel.y;
+    let air = abilities.fly_speed * if body.sprinting { 2.0 } else { 1.0 };
+    move_relative(&mut vel, air, DVec3::new((strafe * 0.98) as f64, 0.0, (forward * 0.98) as f64), body.yaw);
+    if vel.is_finite() {
+        body.pos += vel;
+    }
+    body.on_ground = false;
+    body.horizontal_collision = false;
+    body.vertical_collision = false;
+    // Frottement de l'air (0.91) ; vertical : y0 × 0.6 comme le vol de créatif.
+    body.vel = DVec3::new(vel.x * 0.91, y0 * 0.6, vel.z * 0.91);
 }
 
 /// `LivingEntity.jump`.
@@ -1062,6 +1107,36 @@ pub(crate) mod tests {
         assert!(b.horizontal_collision);
         assert!(!b.sprinting, "le sprint s'arrête contre un mur");
         assert_eq!(b.vel.z, 0.0);
+    }
+
+    #[test]
+    fn spectator_passes_through_walls() {
+        let mut w = flat_world(63);
+        for y in 64..67 {
+            set(&mut w, BlockPos::new(0, y, 2), "stone");
+        }
+        let mut body = PlayerBody::new(DVec3::new(0.5, 64.0, 0.5));
+        let mut ab = Abilities { may_fly: true, flying: true, ..Abilities::default() };
+        let input = MoveInput { forward: 1.0, ..MoveInput::default() };
+        // Sans noClip : le mur arrête le joueur.
+        let mut solid = body;
+        for _ in 0..40 {
+            tick_player(&w, &mut solid, &input, &mut ab);
+        }
+        assert!(solid.pos.z < 1.71, "mur traversé sans spectateur : {}", solid.pos.z);
+        // Spectateur : traverse le mur et descend dans le sol.
+        body.no_clip = true;
+        for _ in 0..40 {
+            tick_player(&w, &mut body, &input, &mut ab);
+        }
+        assert!(body.pos.z > 3.0, "spectateur bloqué : {}", body.pos.z);
+        let down = MoveInput { sneak: true, ..MoveInput::default() };
+        let y = body.pos.y;
+        for _ in 0..20 {
+            tick_player(&w, &mut body, &down, &mut ab);
+        }
+        assert!(body.pos.y < 63.0 && body.pos.y < y, "spectateur arrêté par le sol : {}", body.pos.y);
+        assert!(!body.on_ground && body.fall_distance == 0.0);
     }
 
     #[test]

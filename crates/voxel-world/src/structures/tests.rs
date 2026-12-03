@@ -107,6 +107,52 @@ fn one_structure_of_each_kind() {
 }
 
 #[test]
+fn stronghold_matches_vanilla_pieces() {
+    let g = WorldGen::new(Dimension::Overworld, 4242);
+    let (sx, sz) = find(Kind::Stronghold, &g, 400).expect("stronghold");
+    let bp = Structures::new().blueprint(Kind::Stronghold, &g, sx, sz);
+    let r = voxel_core::registry();
+    let mut frames = Vec::new();
+    let mut count = rustc_hash::FxHashMap::<&str, usize>::default();
+    let blocks = bp.chunks.iter().flat_map(|(&(ccx, ccz), m)| {
+        m.iter().map(move |(&i, &s)| (ccx * 16 + (i & 15) as i32, (i >> 8) as i32, ccz * 16 + ((i >> 4) & 15) as i32, s))
+    });
+    for (x, y, z, s) in blocks {
+        let n = r.block_of(s).name.as_str();
+        *count.entry(n).or_default() += 1;
+        if n == "end_portal_frame" {
+            frames.push((x, y, z, r.prop(s, "facing").unwrap_or("").to_string()));
+        }
+    }
+    // 12 cadres sur un anneau 5x5 sans coins, chacun tourné vers le centre (sinon le portail ne s'allume jamais).
+    assert_eq!(frames.len(), 12, "cadres : {frames:?}");
+    let cx = frames.iter().map(|f| f.0).sum::<i32>() as f64 / 12.0;
+    let cz = frames.iter().map(|f| f.2).sum::<i32>() as f64 / 12.0;
+    for (x, _, z, f) in &frames {
+        let (dx, dz) = (cx - *x as f64, cz - *z as f64);
+        let want = if dx.abs() > dz.abs() {
+            if dx > 0.0 {
+                "east"
+            } else {
+                "west"
+            }
+        } else if dz > 0.0 {
+            "south"
+        } else {
+            "north"
+        };
+        assert_eq!(f, want, "cadre en ({x},{z}) tourné vers l'extérieur");
+    }
+    // Générateur de poissons d'argent sur l'estrade, hors du portail.
+    let spawner = bp.block_entities.iter().find(|(_, b)| matches!(b, BlockEntity::Spawner { .. })).map(|(p, _)| *p).expect("générateur");
+    assert!((spawner.x as f64 - cx).abs() + (spawner.z as f64 - cz).abs() > 2.5, "générateur dans le portail");
+    for n in ["bookshelf", "iron_bars", "stone_bricks", "mossy_stone_bricks", "cracked_stone_bricks", "smooth_stone_slab", "lava"] {
+        assert!(count.get(n).copied().unwrap_or(0) > 0, "{n} absent : {count:?}");
+    }
+    assert!(count.get("oak_door").copied().unwrap_or(0) + count.get("iron_door").copied().unwrap_or(0) > 0, "aucune porte");
+}
+
+#[test]
 fn structure_chunks_are_order_independent_and_negative_safe() {
     let seed = 4242;
     let g0 = WorldGen::new(Dimension::Overworld, seed);

@@ -817,7 +817,10 @@ impl EntityRenderer {
         let is_block = matches!(self.items.get(stack.item as usize), Some(ItemModel::Block { .. }))
             || self.baked_items.get(stack.item as usize).map(|b| b.is_some()).unwrap_or(false);
         // Display « thirdperson_righthand » (rotation XYZ en degrés, translation en pixels, échelle).
-        let (rot, tr, sc): ([f32; 3], [f32; 3], f32) = if name == "bow" {
+        let (rot, tr, sc): ([f32; 3], [f32; 3], f32) = if name == "shield" {
+            // item/shield.json : thirdperson_righthand / thirdperson_lefthand.
+            ([0.0, 90.0, 0.0], [10.0, 6.0, if slot == 0 { -4.0 } else { 12.0 }], 1.0)
+        } else if name == "bow" {
             ([-80.0, 260.0, -40.0], [-1.0, -2.0, 2.5], 0.9)
         } else if name == "crossbow" {
             ([-90.0, 0.0, -60.0], [2.0, 0.1, -3.0], 0.9)
@@ -909,6 +912,14 @@ impl EntityRenderer {
         let bob = (age / 10.0 + hover).sin() * 0.1 + 0.1;
         let is_block = matches!(self.items.get(stack.item as usize), Some(ItemModel::Block { .. }))
             || self.baked_items.get(stack.item as usize).map(|b| b.is_some()).unwrap_or(false);
+        if stack.name() == "shield" {
+            // item/shield.json, affichage « ground » : translation 4/4/2, échelle 0,25.
+            let m = Mat4::from_translation(rel + Vec3::new(0.0, bob + 0.25 * 0.25, 0.0))
+                * Mat4::from_rotation_y(age / 20.0 + hover)
+                * item_display([0.0; 3], [4.0, 4.0, 2.0], 0.25);
+            self.item_model(stack, &m, light, tables);
+            return;
+        }
         let (scale, ty) = if is_block { (0.25, 3.0) } else { (0.5, 2.0) };
         let m = Mat4::from_translation(rel + Vec3::new(0.0, bob + 0.25 * scale, 0.0))
             * Mat4::from_rotation_y(age / 20.0 + hover)
@@ -920,6 +931,13 @@ impl EntityRenderer {
 
     /// Modèle d'item dans l'espace 0..1 transformé par `m` (sol, main).
     pub fn item_model(&mut self, stack: &ItemStack, m: &Mat4, light: [u8; 2], tables: &BlockTables) {
+        if stack.name() == "shield" {
+            // `builtin/entity` : modèle 3D du bouclier (le repère reçu inclut déjà l'affichage du bouclier).
+            for q in shield_quads(m) {
+                self.batch.quad(false, SHIELD_TEX, q.map(|v| ev(v.pos, v.uv, [1.0; 4], v.normal, light, false)));
+            }
+            return;
+        }
         if let Some(b) = self.baked_items.get(stack.item as usize).cloned().flatten() {
             let state = registry().item_to_block(stack.item).map(|b| registry().block(b).default_state);
             self.baked_quads(tables, &b, state, m, light, true);
@@ -1250,7 +1268,18 @@ impl EntityRenderer {
         let block_like = matches!(self.items.get(held.item as usize), Some(ItemModel::Block { .. }))
             || self.baked_items.get(held.item as usize).map(|b| b.is_some()).unwrap_or(false);
         // Affichage « firstperson_righthand » : block/block.json ou item/generated (handheld identique).
-        let (r, t, sc) = if block_like { ([0.0, 45.0, 0.0], [0.0, 0.0, 0.0], 0.4) } else { ([0.0, -90.0, 25.0], [1.13, 3.2, 1.13], 0.68) };
+        let (r, t, sc) = if name == "shield" {
+            // item/shield.json, et item/shield_blocking.json pendant la parade.
+            if use_ticks >= 0.0 {
+                ([0.0, 180.0, -5.0], [-15.0, 5.0, -11.0], 1.25)
+            } else {
+                ([0.0, 180.0, 5.0], [-10.0, 2.0, -10.0], 1.25)
+            }
+        } else if block_like {
+            ([0.0, 45.0, 0.0], [0.0, 0.0, 0.0], 0.4)
+        } else {
+            ([0.0, -90.0, 25.0], [1.13, 3.2, 1.13], 0.68)
+        };
         m = m
             * Mat4::from_translation(Vec3::from(t) / 16.0)
             * Mat4::from_rotation_x(deg(r[0]))
@@ -1990,6 +2019,45 @@ impl EntityRenderer {
 /// Rotation interne du cristal (`innerRotation`, aléatoire à la création côté client).
 fn crystal_rotation(e: &ClientEntity) -> f32 {
     (e.id.wrapping_mul(2_654_435_761) % 100_000) as f32 + e.age as f32
+}
+
+/// Texture du bouclier sans motif (`ModelBakery.LOCATION_SHIELD_NO_PATTERN`).
+pub const SHIELD_TEX: &str = "entity/shield_base_nopattern";
+
+/// `ShieldModel` 1.16.5 (texture 64x64) : planche (0,0) -6,-11,-2 12x22x1, poignée (26,0) -1,-3,-1 2x6x6,
+/// rendue par `ItemStackTileEntityRenderer` après `scale(1, -1, -1)`.
+pub fn shield_quads(m: &Mat4) -> Vec<[CubeVertex; 4]> {
+    use super::entity_models::Cube;
+    let m = *m * Mat4::from_scale(Vec3::new(1.0, -1.0, -1.0));
+    let mut q = Vec::new();
+    emit_cube(&mut q, &m, &Cube { u: 0.0, v: 0.0, o: [-6.0, -11.0, -2.0], s: [12.0, 22.0, 1.0], grow: 0.0, mirror: false }, 64.0, 64.0);
+    emit_cube(&mut q, &m, &Cube { u: 26.0, v: 0.0, o: [-1.0, -3.0, -1.0], s: [2.0, 6.0, 6.0], grow: 0.0, mirror: false }, 64.0, 64.0);
+    q
+}
+
+/// Transformation d'affichage d'un modèle d'objet (`ItemTransform` : translation en pixels, rotations X, Y, Z
+/// en degrés, échelle), suivie du recentrage `translate(-0.5)` d'`ItemRenderer`.
+fn item_display(rot: [f32; 3], tr: [f32; 3], sc: f32) -> Mat4 {
+    Mat4::from_translation(Vec3::from(tr) / 16.0)
+        * Mat4::from_rotation_x(rot[0].to_radians())
+        * Mat4::from_rotation_y(rot[1].to_radians())
+        * Mat4::from_rotation_z(rot[2].to_radians())
+        * Mat4::from_scale(Vec3::splat(sc))
+        * Mat4::from_translation(Vec3::splat(-0.5))
+}
+
+/// Icône d'inventaire du bouclier : `item/shield.json`, affichage « gui » (rotation 15/-25/-5,
+/// translation 2/3/0, échelle 0,65).
+pub fn render_shield_icon(tex: &image::RgbaImage, size: u32) -> image::RgbaImage {
+    const SS: u32 = 4;
+    let n = size * SS;
+    let mut buf = image::RgbaImage::new(n, n);
+    let mut depth = vec![f32::INFINITY; (n * n) as usize];
+    let quads = shield_quads(&item_display([15.0, -25.0, -5.0], [2.0, 3.0, 0.0], 0.65));
+    let view = Mat4::from_scale(Vec3::new(1.0, -1.0, -1.0));
+    let origin = Vec3::new(n as f32 / 2.0, n as f32 / 2.0, 0.0);
+    raster_quads(&mut buf, &mut depth, &quads, tex, [1.0; 3], &view, origin, n as f32, false);
+    image::imageops::resize(&buf, size, size, image::imageops::FilterType::Triangle)
 }
 
 /// `EnderCrystalRenderer.func_229051_a_` : flottement vertical.

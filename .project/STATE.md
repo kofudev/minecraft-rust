@@ -63,3 +63,10 @@
 - 2026-12-03 (soir, fin) : version **v0.1.1** publiée (tag sur 5460937) : installateur, ZIP, serveur Linux, SHA256SUMS. Les
   mises à jour automatiques marchent à partir de la 0.1.1 (Tomy doit installer la 0.1.1 à la main une fois). Site : texte du
   bouton « Jouer » à jour dans le dépôt, pas redéployé sur le VPS (accord de Tomy requis). Serveur du VPS inchangé (protocole 6).
+- 2026-12-03 (nuit) : demandes de Tomy traitées. Bouclier : nom « Bouclier », modèle 3D (main, blocage, sol, icône) et
+  texture originale. Noms français originaux pour tous les objets et blocs (`voxel-core/data/noms_fr.tsv`). Accents de
+  la police 1.16.5 importée complétés par la police originale. Spectateur : traverse les murs (noClip). Torches murales :
+  déjà accrochées au mur (vérifié en jeu, aucun changement). Forteresse : portage de `StrongholdPieces` (pièces, portes,
+  bibliothèque, prison, salles, portail aux cadres tournés vers le centre), visitée en spectateur (graine 1). Launcher
+  refait de A à Z : barre latérale à icônes pixel, en-têtes illustrés, cartes en colonnes, états vides, chemins raccourcis.
+  Version 0.1.2 préparée. Limite : pose « blocage » du bouclier non transmise aux autres joueurs (vue 3e personne).

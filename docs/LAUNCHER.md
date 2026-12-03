@@ -44,7 +44,10 @@ GitHub, force la vérification et le téléchargement (sans installation) et éc
   son écran titre (Solo, Multijoueur, Options). Aucun serveur n'est proposé ici : on rejoint un
   serveur depuis le menu Multijoueur du jeu ou la page **Serveurs**. Un encadré indique la partie en
   cours (processus, durée, arrêt forcé), la dernière sortie (code) ou pourquoi le lancement est impossible.
-  Navigation en onglets dans la barre du haut ; la carte du joueur (en haut à droite) mène à la page Skin.
+  Bandeau du bas : pseudo, état (prêt, jeu introuvable, partie en cours) et bouton « Jouer » en relief.
+  Navigation dans la barre latérale (icônes pixel originales dessinées par le code) ; la carte du joueur en bas
+  de la barre mène à la page Skin. Les autres pages ont un en-tête tiré de la même image, des cartes en deux
+  colonnes et des états vides explicites ; les chemins longs sont raccourcis (`~`, milieu élidé, chemin complet au survol).
 - **Compte** (![Compte](visuel/launcher-compte.png)) : créer son compte sur le serveur choisi, vérifier son mot de passe (« Se connecter »)
   ou en changer, sans entrer dans le monde. Il n'y a pas de compte central : chaque serveur garde ses
   comptes (`accounts.json`, Argon2id). Le mot de passe validé est transmis au jeu par « Rejoindre »
@@ -54,7 +57,7 @@ GitHub, force la vérification et le téléchargement (sans installation) et éc
   (en-tête `0xFFFFFFFD` puis JSON, indépendant du protocole de jeu, 1 s de pause après chaque refus).
 - **Serveurs** : la même liste que le menu Multijoueur du jeu (`servers.json` du dossier du
   jeu, format `[{"name": …, "address": …}]`). Ajouter, modifier, supprimer (confirmation),
-  rejoindre. L'état « Joignable · N ms » vient du ping de statut du serveur (le même que la
+  rejoindre. L'état « En ligne · N ms » vient du ping de statut du serveur (le même que la
   liste Multijoueur du jeu) ; un serveur d'une autre version est signalé « version incompatible ».
 - **Skin** : choix d'un PNG 64x64 (32 Kio au plus, même règle que le serveur), aperçu de face
   avec les calques, copie en `skin.png` ; l'ancienne skin est gardée en `skin-precedente.png`.

@@ -270,6 +270,7 @@ impl PlayerState {
         body.yaw = if save.yaw.is_finite() { save.yaw } else { 0.0 };
         body.pitch = if save.pitch.is_finite() { save.pitch.clamp(-90.0, 90.0) } else { 0.0 };
         body.fall_distance = save.fall_distance.max(0.0);
+        body.no_clip = save.game_mode == GameMode::Spectator;
         let mut abilities = abilities_for(save.game_mode);
         abilities.flying = abilities.may_fly && save.flying;
         Self {
@@ -421,6 +422,7 @@ impl PlayerState {
         let flying = self.abilities.flying;
         self.abilities = abilities_for(mode);
         self.abilities.flying = self.abilities.may_fly && (flying || mode == GameMode::Spectator);
+        self.body.no_clip = mode == GameMode::Spectator;
         self.out.push(S2C::GameModeChanged { mode });
         self.send_abilities();
     }
@@ -1700,6 +1702,7 @@ impl PlayerState {
         self.fire_ticks = 0;
         self.hurt_resistant = 0;
         self.body = PlayerBody::new(spawn_pos);
+        self.body.no_clip = self.mode == GameMode::Spectator;
         self.abilities = abilities_for(self.mode);
         self.out.push(S2C::Respawn { dimension: self.dimension, mode: self.mode });
         self.teleport(spawn_pos);

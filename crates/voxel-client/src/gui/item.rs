@@ -406,6 +406,19 @@ pub fn draw_item_scaled(list: &mut DrawList, assets: &Assets, stack: &ItemStack,
                 }
             }
         }
+        ItemModel::Special { .. } if stack.name() == "shield" => {
+            // Bouclier : modèle 3D (`ShieldModel`) rendu une fois en logiciel, puis mis en cache.
+            let tex_name = crate::render::entity::SHIELD_TEX;
+            let key = format!("$icon:{tex_name}");
+            let id = if list.textures.has_custom(&key) {
+                list.textures.id(&key)
+            } else {
+                let tex = assets.textures.get(tex_name).unwrap_or_else(|| assets.texture(tex_name));
+                let img = crate::render::entity::render_shield_icon(tex, 64);
+                list.textures.set_custom(&key, std::sync::Arc::new(img), true)
+            };
+            list.rect_uv(id, x, y, x + size, y + size, 0.0, 0.0, 1.0, 1.0, [255, 255, 255, alpha]);
+        }
         ItemModel::Special { .. } if chest_texture(stack.name()).is_some() => {
             // Coffres : modèle 3D de l'entité de bloc rendu une fois en logiciel, puis mis en cache.
             let tex_name = chest_texture(stack.name()).unwrap_or("entity/chest/normal");

@@ -17,7 +17,40 @@ pub fn fill_missing(pack: &mut RawPack) {
     let mut names = offatlas_textures();
     names.extend(extra_atlas_textures());
     ensure_textures(pack, &names);
+    if let Some(font) = pack.textures.get_mut("font/ascii") {
+        fill_empty_glyphs(font);
+    }
     crate::sound::fill_missing(&mut pack.sounds);
+}
+
+/// Police importée 1.16.5 : `ascii.png` n'y contient plus les lettres accentuées (elles sont dans
+/// `accented.png`, placées par `font/default.json`). Chaque cellule vide d'un caractère connu de la
+/// page reçoit le glyphe de la police originale, mis à l'échelle : « é », « à »... ne disparaissent plus.
+pub fn fill_empty_glyphs(img: &mut RgbaImage) {
+    let (cw, ch) = (img.width() / 16, img.height() / 16);
+    if cw == 0 || ch == 0 {
+        return;
+    }
+    let orig = crate::texgen::glyphs::ascii_sheet();
+    let (ow, oh) = (orig.width() / 16, orig.height() / 16);
+    for (row, line) in crate::font::ASCII_PAGE.iter().enumerate() {
+        for (col, c) in line.chars().enumerate() {
+            if c == '\0' || c == ' ' {
+                continue;
+            }
+            let (x0, y0) = (col as u32 * cw, row as u32 * ch);
+            let empty = (0..ch).all(|y| (0..cw).all(|x| img.get_pixel(x0 + x, y0 + y)[3] == 0));
+            if !empty {
+                continue;
+            }
+            for y in 0..ch {
+                for x in 0..cw {
+                    let p = *orig.get_pixel(col as u32 * ow + x * ow / cw, row as u32 * oh + y * oh / ch);
+                    img.put_pixel(x0 + x, y0 + y, p);
+                }
+            }
+        }
+    }
 }
 
 /// Garantit que `pack.textures` contient chaque nom de `names` (préfixe `minecraft:`
@@ -107,6 +140,24 @@ fn empty_atlas() -> TextureAtlas {
 mod tests {
     use super::*;
     use voxel_core::registry;
+
+    #[test]
+    fn imported_font_gets_missing_accents() {
+        // Police importée HD (16 px) sans accents : « é » reçoit le glyphe original, « A » reste intact.
+        let mut img = RgbaImage::new(256, 256);
+        let a = crate::font::glyph_index('A').unwrap() as u32;
+        img.put_pixel((a % 16) * 16 + 3, (a / 16) * 16 + 3, Rgba([255, 0, 0, 255]));
+        fill_empty_glyphs(&mut img);
+        let cell_pixels = |c: char| {
+            let i = crate::font::glyph_index(c).unwrap() as u32;
+            (0..16)
+                .flat_map(|y| (0..16).map(move |x| (x, y)))
+                .filter(|&(x, y)| img.get_pixel((i % 16) * 16 + x, (i / 16) * 16 + y)[3] > 0)
+                .count()
+        };
+        assert!(cell_pixels('é') > 4);
+        assert_eq!(cell_pixels('A'), 1);
+    }
 
     fn magenta_pixels(img: &RgbaImage) -> usize {
         img.pixels().filter(|p| p[0] > 240 && p[1] < 10 && p[2] > 240 && p[3] > 0).count()

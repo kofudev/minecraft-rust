@@ -155,6 +155,7 @@ impl LocalPlayer {
         if mode == GameMode::Spectator {
             self.abilities.flying = true;
         }
+        self.body.no_clip = mode == GameMode::Spectator;
         self.digging = None;
     }
 

@@ -55,3 +55,10 @@
 - Mot de passe transmis au jeu par la variable d'environnement FERROCUBE_PASSWORD (pas la ligne de commande, lisible par les autres programmes). Retenu sur disque seulement si le joueur coche la case, en clair dans launcher.json (dit à l'écran) ; sinon oublié à la fermeture.
 - Site statique `site/` sans script ni ressource externe, sur le VPS derrière Cloudflare (ferrocube.varelia.fr). Le jeu passe par un nom séparé en « DNS uniquement » (play.ferrocube.varelia.fr) : le proxy Cloudflare ne relaie pas le TCP du jeu.
 - Archives de version sans numéro dans le nom, pour que le site pointe vers releases/latest/download. Exécutables non signés (avertissement SmartScreen documenté).
+
+## ADR-011 Noms français, police importée, forteresse, launcher 0.1.2 (2026-12-03)
+- Noms d'objets et de blocs en français : table originale `voxel-core/data/noms_fr.tsv` (1077 noms écrits pour Ferrocube, pas le `fr_fr.json` de Mojang), chargée par `include_str!` ; un id absent garde son nom anglais. Réversible : un fichier de langue importé pourra la remplacer plus tard.
+- Police 1.16.5 importée : `ascii.png` n'a plus les lettres accentuées (elles sont dans `accented.png`, placées par `default.json`, absent du dossier de Tomy). Les cellules vides de caractères connus reçoivent le glyphe de la police originale mise à l'échelle. Le chargement de `default.json` + `accented.png` reste à faire.
+- Forteresse : portage de `StrongholdPieces` (pièces, poids, limites, portes, contenu de `addComponentParts`). Écart gardé : un seul générateur aléatoire pour les blocs de toute la structure (vanilla : un par chunk).
+- Spectateur : `noClip` (mouvement sans collision), comme vanilla.
+- Launcher : barre latérale au lieu des onglets du haut, icônes en pixel art dessinées par le code (aucune police d'icônes ni image externe), en-têtes tirés de la capture d'accueil originale.
