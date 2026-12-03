@@ -23,11 +23,15 @@ pub struct Cli {
     pub page: Option<String>,
     /// Lancer aussitôt une partie : `solo` ou le numéro (1, 2…) d'un serveur de la liste.
     pub autolaunch: Option<String>,
+    /// Test de la page Compte : `create`, `login` ou `change` avec le mot de passe de la variable
+    /// `FERROCUBE_TEST_PASSWORD` (et `FERROCUBE_TEST_NEW_PASSWORD` pour `change`), sur le serveur
+    /// présélectionné ; `--autolaunch` attend la réponse.
+    pub account_test: Option<String>,
 }
 
 fn usage() -> &'static str {
-    "ferrocube-launcher [--game-dir DIR] [--page jouer|serveurs|skin|options|journal]\n\
-     \x20                  [--autolaunch solo|N] [--screenshot F.png [--screenshot-delay S]]\n\
+    "ferrocube-launcher [--game-dir DIR] [--page jouer|compte|serveurs|skin|options|journal]\n\
+     \x20                  [--account-test create|login|change] [--autolaunch solo|N] [--screenshot F.png [--screenshot-delay S]]\n\
      ferrocube-launcher --export-logo F.png [--scale N]"
 }
 
@@ -44,6 +48,7 @@ fn main() {
             "--screenshot-delay" => cli.screenshot_delay = val().parse().unwrap_or(1.5),
             "--page" => cli.page = Some(val()),
             "--autolaunch" => cli.autolaunch = Some(val()),
+            "--account-test" => cli.account_test = Some(val()),
             "--export-logo" => export = Some(val().into()),
             "--scale" => scale = val().parse().unwrap_or(2).clamp(1, 16),
             "--help" | "-h" => {

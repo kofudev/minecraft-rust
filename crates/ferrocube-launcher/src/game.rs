@@ -82,6 +82,9 @@ pub struct LaunchSpec {
     /// Serveur à rejoindre directement ; `None` : écran titre (solo).
     pub connect: Option<String>,
     pub extra: Vec<String>,
+    /// Mot de passe du compte sur ce serveur : transmis par la variable d'environnement
+    /// `FERROCUBE_PASSWORD`, jamais sur la ligne de commande (ni dans le journal).
+    pub password: Option<String>,
 }
 
 impl LaunchSpec {
@@ -133,6 +136,10 @@ pub fn launch(
     std::fs::create_dir_all(&spec.game_dir)?;
     let mut cmd = Command::new(&spec.exe);
     cmd.args(spec.args()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    match &spec.password {
+        Some(p) if spec.connect.is_some() => cmd.env("FERROCUBE_PASSWORD", p),
+        _ => cmd.env_remove("FERROCUBE_PASSWORD"),
+    };
     if let Some(dir) = spec.exe.parent() {
         cmd.current_dir(dir);
     }
@@ -174,7 +181,7 @@ fn pump(src: impl Read + Send + 'static, stderr: bool, tx: Sender<GameEvent>, no
     });
 }
 
-/// Résultat d'un test de joignabilité (connexion TCP au port du serveur).
+/// Résultat d'un test de joignabilité (ping de statut du serveur, comme la liste multijoueur du jeu).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reach {
     Pending,
@@ -182,9 +189,9 @@ pub enum Reach {
     Down(String),
 }
 
-/// Tente une connexion TCP (2 s au plus) ; ne parle pas le protocole du jeu.
+/// Ping de statut (`voxel_net::status`, 2 s au plus) : joignable, version du serveur comparée à celle du jeu.
 pub fn probe(address: &str) -> Reach {
-    use std::net::{TcpStream, ToSocketAddrs};
+    use std::net::ToSocketAddrs;
     let Some((host, port)) = crate::config::split_host_port(address) else {
         return Reach::Down("adresse invalide".into());
     };
@@ -193,11 +200,16 @@ pub fn probe(address: &str) -> Reach {
         Err(_) => return Reach::Down("hôte inconnu".into()),
     };
     let Some(first) = addrs.first() else { return Reach::Down("hôte inconnu".into()) };
-    let t = Instant::now();
-    match TcpStream::connect_timeout(first, Duration::from_secs(2)) {
-        Ok(_) => Reach::Up(t.elapsed()),
-        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Reach::Down("délai dépassé".into()),
-        Err(_) => Reach::Down("injoignable".into()),
+    match voxel_net::status::query_status(*first, Duration::from_secs(2)) {
+        Ok((st, _)) if st.protocol != voxel_net::PROTOCOL_VERSION => {
+            Reach::Down(format!("version incompatible : serveur v{}, jeu v{}", st.protocol, voxel_net::PROTOCOL_VERSION))
+        }
+        Ok((_, ms)) => Reach::Up(Duration::from_millis(ms as u64)),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut || e.kind() == std::io::ErrorKind::WouldBlock => {
+            Reach::Down("délai dépassé".into())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => Reach::Down("injoignable".into()),
+        Err(_) => Reach::Down("pas de réponse de statut (serveur trop ancien ?)".into()),
     }
 }
 
@@ -215,8 +227,14 @@ mod tests {
 
     #[test]
     fn launch_arguments() {
-        let mut s =
-            LaunchSpec { exe: "ferrocube".into(), game_dir: "D:/jeu".into(), username: "Tomy".into(), connect: None, extra: vec![] };
+        let mut s = LaunchSpec {
+            exe: "ferrocube".into(),
+            game_dir: "D:/jeu".into(),
+            username: "Tomy".into(),
+            connect: None,
+            extra: vec![],
+            password: Some("secret12".into()),
+        };
         assert_eq!(s.args(), ["--game-dir", "D:/jeu", "--username", "Tomy"].map(OsString::from));
         s.connect = Some("localhost:25575".into());
         s.extra = vec!["--width".into(), "1280".into()];
@@ -225,6 +243,7 @@ mod tests {
             ["--game-dir", "D:/jeu", "--username", "Tomy", "--connect", "localhost:25575", "--width", "1280"].map(OsString::from)
         );
         assert!(s.display().starts_with("ferrocube --game-dir D:/jeu"));
+        assert!(!s.display().contains("secret12"), "le mot de passe n'apparaît jamais dans la commande");
     }
 
     #[test]
@@ -238,10 +257,30 @@ mod tests {
 
     #[test]
     fn probe_local_listener() {
+        use voxel_net::status::{write_status, ServerStatus};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
+        // Faux serveur : répond deux fois au ping, avec la bonne version puis une ancienne.
+        let t = std::thread::spawn(move || {
+            for protocol in [voxel_net::PROTOCOL_VERSION, 1] {
+                let (mut s, _) = l.accept().unwrap();
+                let mut magic = [0u8; 4];
+                std::io::Read::read_exact(&mut s, &mut magic).unwrap();
+                let st = ServerStatus {
+                    motd: "Test".into(),
+                    online: 0,
+                    max: 4,
+                    sample: vec![],
+                    protocol,
+                    version: "test".into(),
+                    password: true,
+                };
+                write_status(&mut s, &st).unwrap();
+            }
+        });
         assert!(matches!(probe(&format!("127.0.0.1:{port}")), Reach::Up(_)));
-        drop(l);
+        assert!(matches!(probe(&format!("127.0.0.1:{port}")), Reach::Down(w) if w.contains("version incompatible")));
+        t.join().unwrap();
         assert!(matches!(probe("pas une adresse"), Reach::Down(_)));
     }
 }

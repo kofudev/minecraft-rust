@@ -4,6 +4,7 @@
 //! d'un message, compressée LZ4 si `flags & 1`. Taille maximale bornée. Le mode solo
 //! utilise les mêmes messages via des canaux en mémoire (`LocalLink`), sans sérialisation.
 
+pub mod account;
 pub mod frame;
 pub mod messages;
 pub mod status;

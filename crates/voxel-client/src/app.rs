@@ -244,6 +244,13 @@ impl App {
             if let Some(world) = self.args.quickplay.clone() {
                 c.quickplay(&world, self.args.seed.as_deref(), self.args.gamemode.as_deref());
             } else if let Some(addr) = self.args.connect.clone() {
+                // Mot de passe du compte transmis par le launcher (variable d'environnement : jamais
+                // sur la ligne de commande, visible par les autres programmes).
+                if let Ok(p) = std::env::var("FERROCUBE_PASSWORD") {
+                    if !p.is_empty() {
+                        c.passwords.insert(addr.clone(), p);
+                    }
+                }
                 c.connect(&addr);
             }
         }

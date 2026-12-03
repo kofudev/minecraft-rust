@@ -1,4 +1,4 @@
-//! Interface du launcher (egui) : pages Jouer, Serveurs, Skin, Options et Journal.
+//! Interface du launcher (egui) : pages Jouer, Compte, Serveurs, Skin, Options et Journal.
 use crate::config::{self, Config, ServerEntry};
 use crate::game::{self, GameEvent, LaunchSpec, LogLine, Reach, Running};
 use crate::theme::{self, hex, ACCENT, BORDER, CARD, CARD_HI, ERR, FAINT, FIELD, MUTED, OK, SIDEBAR, TEXT, WARN};
@@ -38,6 +38,7 @@ pub fn run(cli: Cli) -> Result<(), String> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Play,
+    Account,
     Servers,
     Skin,
     Options,
@@ -47,6 +48,7 @@ enum Page {
 impl Page {
     fn parse(s: &str) -> Page {
         match s {
+            "compte" | "account" => Page::Account,
             "serveurs" | "servers" => Page::Servers,
             "skin" => Page::Skin,
             "options" => Page::Options,
@@ -87,6 +89,30 @@ enum SrvAction {
     Cancel,
     Refresh,
 }
+
+/// Onglet de la page Compte.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum AccountTab {
+    #[default]
+    Create,
+    Login,
+    Change,
+}
+
+#[derive(Default)]
+struct AccountForm {
+    tab: AccountTab,
+    password: String,
+    confirm: String,
+    new_password: String,
+    remember: bool,
+    /// Demande envoyée, réponse attendue.
+    busy: bool,
+    msg: Option<Msg>,
+}
+
+/// Réponse d'une demande de compte : (pseudo, adresse, mot de passe désormais valable, réponse).
+type AccountResult = (String, String, String, Result<voxel_net::account::AccountReply, String>);
 
 struct Textures {
     cube: TextureHandle,
@@ -131,6 +157,12 @@ struct Launcher {
     screenshot_delay: f32,
     shot_requested: bool,
     autolaunch: Option<String>,
+    account_test: Option<String>,
+    account: AccountForm,
+    /// Mots de passe validés pendant cette session (clé `pseudo@adresse`), non enregistrés.
+    session_passwords: std::collections::BTreeMap<String, String>,
+    account_tx: Sender<AccountResult>,
+    account_rx: Receiver<AccountResult>,
 }
 
 fn texture(ctx: &egui::Context, name: &str, w: u32, h: u32, rgba: &[u8]) -> TextureHandle {
@@ -154,6 +186,7 @@ impl Launcher {
         let def = skin::default_skin();
         let (reach_tx, reach_rx) = channel();
         let (log_tx, log_rx) = channel();
+        let (account_tx, account_rx) = channel();
         let mut l = Launcher {
             cli_game_dir: cli.game_dir,
             cfg_path,
@@ -195,6 +228,11 @@ impl Launcher {
             screenshot_delay: cli.screenshot_delay,
             shot_requested: false,
             autolaunch: cli.autolaunch,
+            account_test: cli.account_test,
+            account: AccountForm::default(),
+            session_passwords: Default::default(),
+            account_tx,
+            account_rx,
         };
         l.reload_servers(ctx);
         if let Some(last) = &l.cfg.last_server {
@@ -296,12 +334,14 @@ impl Launcher {
             return;
         }
         let Some(exe) = self.exe.clone() else { return };
+        let password = connect.as_deref().and_then(|a| self.password_for(a));
         let spec = LaunchSpec {
             exe,
             game_dir: self.game_dir(),
             username: self.cfg.username.clone(),
             connect: connect.clone(),
             extra: game::split_args(&self.cfg.extra_args),
+            password,
         };
         let label = match &connect {
             Some(a) => format!("Multijoueur ({a})"),
@@ -333,9 +373,63 @@ impl Launcher {
         }
     }
 
+    /// Mot de passe connu pour le pseudo actuel sur `address` (session, puis retenu).
+    fn password_for(&self, address: &str) -> Option<String> {
+        let key = config::password_key(&self.cfg.username, address);
+        self.session_passwords.get(&key).or_else(|| self.cfg.saved_passwords.get(&key)).cloned()
+    }
+
+    /// Envoie la demande de compte dans un fil (Argon2 et la pause après un refus prennent ~1 s).
+    fn send_account_request(&mut self, ctx: &egui::Context, address: String) {
+        use voxel_net::account::{AccountAction, AccountRequest};
+        let f = &self.account;
+        let (action, valid_after) = match f.tab {
+            AccountTab::Create => (AccountAction::Register, f.password.clone()),
+            AccountTab::Login => (AccountAction::Check, f.password.clone()),
+            AccountTab::Change => (AccountAction::ChangePassword, f.new_password.clone()),
+        };
+        let req = AccountRequest {
+            action,
+            username: self.cfg.username.clone(),
+            password: f.password.clone(),
+            new_password: if f.tab == AccountTab::Change { f.new_password.clone() } else { String::new() },
+        };
+        self.account.busy = true;
+        self.account.msg = None;
+        let (tx, ctx, user) = (self.account_tx.clone(), ctx.clone(), self.cfg.username.clone());
+        std::thread::spawn(move || {
+            let r = config::split_host_port(&address).ok_or_else(|| "adresse invalide".to_string()).and_then(|(h, p)| {
+                voxel_net::account::request((h.as_str(), p), &req, Duration::from_secs(10)).map_err(|e| account_io_error(&e))
+            });
+            let _ = tx.send((user, address, valid_after, r));
+            ctx.request_repaint();
+        });
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(GameEvent::Line(l)) = self.log_rx.try_recv() {
             self.push_log(l.text, l.stderr);
+        }
+        while let Ok((user, address, password, r)) = self.account_rx.try_recv() {
+            self.account.busy = false;
+            match r {
+                Ok(rep) if rep.ok => {
+                    let key = config::password_key(&user, &address);
+                    self.session_passwords.insert(key.clone(), password.clone());
+                    if self.account.remember {
+                        self.cfg.saved_passwords.insert(key, password);
+                    } else {
+                        self.cfg.saved_passwords.remove(&key);
+                    }
+                    self.save_cfg();
+                    self.account.password.clear();
+                    self.account.confirm.clear();
+                    self.account.new_password.clear();
+                    self.account.msg = Msg::ok(format!("{} : « Rejoindre » vous connectera directement.", rep.message));
+                }
+                Ok(rep) => self.account.msg = Msg::err(rep.message),
+                Err(e) => self.account.msg = Msg::err(e),
+            }
         }
         while let Ok((gen, i, r)) = self.reach_rx.try_recv() {
             if gen == self.reach_gen {
@@ -398,6 +492,29 @@ impl Launcher {
     fn automation(&mut self, ctx: &egui::Context) {
         self.frames += 1;
         if self.frames == 3 {
+            if let Some(what) = self.account_test.take() {
+                let env = |k: &str| std::env::var(k).unwrap_or_default();
+                let f = &mut self.account;
+                f.tab = match what.as_str() {
+                    "login" => AccountTab::Login,
+                    "change" => AccountTab::Change,
+                    _ => AccountTab::Create,
+                };
+                f.password = env("FERROCUBE_TEST_PASSWORD");
+                f.new_password = env("FERROCUBE_TEST_NEW_PASSWORD");
+                f.confirm = if f.tab == AccountTab::Change { f.new_password.clone() } else { f.password.clone() };
+                self.page = Page::Account;
+                if let Some(s) = self.servers.get(self.home_server) {
+                    let a = s.address.clone();
+                    self.send_account_request(ctx, a);
+                }
+            }
+        }
+        // Lancement automatique : après la réponse du test de compte, s'il y en a un.
+        if self.frames >= 3 && !self.account.busy && self.autolaunch.is_some() {
+            if let Some(m) = &self.account.msg {
+                println!("compte : {}", m.text);
+            }
             if let Some(what) = self.autolaunch.take() {
                 if what == "solo" {
                     self.launch(ctx, None);
@@ -484,6 +601,7 @@ impl Launcher {
         let running = self.running.is_some();
         for (label, page, badge) in [
             ("Jouer", Page::Play, false),
+            ("Compte", Page::Account, false),
             ("Serveurs", Page::Servers, false),
             ("Skin", Page::Skin, false),
             ("Options", Page::Options, self.exe.is_none()),
@@ -600,8 +718,19 @@ impl Launcher {
                         },
                     );
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(addr).small().monospace().color(FAINT));
+                        ui.label(RichText::new(addr.clone()).small().monospace().color(FAINT));
                         reach_badge(ui, self.reach.get(i));
+                    });
+                    ui.horizontal(|ui| {
+                        if self.password_for(&addr).is_some() {
+                            dot(ui, OK);
+                            ui.label(RichText::new("Compte prêt pour ce serveur").small().color(MUTED));
+                        } else {
+                            ui.label(RichText::new("Serveur avec comptes ?").small().color(MUTED));
+                            if ui.link("Créer un compte ou se connecter").clicked() {
+                                self.page = Page::Account;
+                            }
+                        }
                     });
                     if primary_button(ui, "Rejoindre", blocker.is_none(), Vec2::new(ui.available_width(), 46.0)).clicked() {
                         let a = self.servers[i].address.clone();
@@ -895,6 +1024,168 @@ impl Launcher {
         }
     }
 
+    fn page_account(&mut self, ui: &mut Ui) {
+        use voxel_net::account::{MAX_PASSWORD, MIN_PASSWORD};
+        let ctx = ui.ctx().clone();
+        ui.heading("Compte");
+        ui.label(
+            RichText::new(
+                "Chaque serveur garde ses propres comptes (il n'y a pas de compte central). Créez votre compte ici avant de rejoindre, ou vérifiez votre mot de passe : le launcher le transmet ensuite au jeu.",
+            )
+            .color(MUTED),
+        );
+        ui.add_space(4.0);
+        if !self.username_ok() {
+            banner(ui, WARN, |ui| {
+                ui.label(RichText::new("Choisissez d'abord votre pseudo dans la page Jouer.").color(WARN));
+            });
+            return;
+        }
+        if self.servers.is_empty() {
+            banner(ui, WARN, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Aucun serveur enregistré.").color(WARN));
+                    if ui.button("Ajouter un serveur").clicked() {
+                        self.page = Page::Servers;
+                    }
+                });
+            });
+            return;
+        }
+        let i = self.home_server.min(self.servers.len() - 1);
+        let address = self.servers[i].address.clone();
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::Image::new((self.tex.head.id(), Vec2::splat(40.0))));
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&self.cfg.username).font(theme::heading(19.0)));
+                    ui.label(RichText::new("Pseudo du compte").small().color(FAINT));
+                });
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Serveur").small().color(MUTED));
+                    egui::ComboBox::from_id_salt("account-server").width(320.0).selected_text(self.servers[i].name.clone()).show_ui(
+                        ui,
+                        |ui| {
+                            for (j, s) in self.servers.iter().enumerate() {
+                                ui.selectable_value(&mut self.home_server, j, format!("{} — {}", s.name, s.address));
+                            }
+                        },
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(address.clone()).small().monospace().color(FAINT));
+                        reach_badge(ui, self.reach.get(i));
+                    });
+                });
+            });
+        });
+        let f = &mut self.account;
+        let send = card(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (label, tab) in [
+                    ("Créer un compte", AccountTab::Create),
+                    ("Se connecter", AccountTab::Login),
+                    ("Changer le mot de passe", AccountTab::Change),
+                ] {
+                    if ui.selectable_label(f.tab == tab, RichText::new(label).font(theme::heading(15.0))).clicked() && f.tab != tab {
+                        f.tab = tab;
+                        f.msg = None;
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            let field = |ui: &mut Ui, label: &str, value: &mut String| {
+                ui.label(RichText::new(label).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(value)
+                        .password(true)
+                        .char_limit(MAX_PASSWORD)
+                        .desired_width(320.0)
+                        .margin(Margin::symmetric(10, 7)),
+                );
+            };
+            let pw_len = f.password.chars().count();
+            let problem = match f.tab {
+                AccountTab::Create => {
+                    field(ui, "Mot de passe", &mut f.password);
+                    field(ui, "Confirmer le mot de passe", &mut f.confirm);
+                    if pw_len < MIN_PASSWORD {
+                        Some(format!("Au moins {MIN_PASSWORD} caractères."))
+                    } else if f.password != f.confirm {
+                        Some("Les deux mots de passe sont différents.".into())
+                    } else {
+                        None
+                    }
+                }
+                AccountTab::Login => {
+                    field(ui, "Mot de passe", &mut f.password);
+                    (pw_len < MIN_PASSWORD).then(|| format!("Au moins {MIN_PASSWORD} caractères."))
+                }
+                AccountTab::Change => {
+                    field(ui, "Mot de passe actuel", &mut f.password);
+                    field(ui, "Nouveau mot de passe", &mut f.new_password);
+                    field(ui, "Confirmer le nouveau mot de passe", &mut f.confirm);
+                    if pw_len < MIN_PASSWORD || f.new_password.chars().count() < MIN_PASSWORD {
+                        Some(format!("Au moins {MIN_PASSWORD} caractères."))
+                    } else if f.new_password != f.confirm {
+                        Some("Les deux nouveaux mots de passe sont différents.".into())
+                    } else {
+                        None
+                    }
+                }
+            };
+            ui.add_space(4.0);
+            ui.checkbox(&mut f.remember, "Retenir le mot de passe sur cet ordinateur");
+            ui.label(
+                RichText::new("Il est alors enregistré en clair dans launcher.json. Sinon, il est oublié à la fermeture du launcher.")
+                    .small()
+                    .color(FAINT),
+            );
+            ui.add_space(6.0);
+            let label = match f.tab {
+                AccountTab::Create => "Créer le compte",
+                AccountTab::Login => "Se connecter",
+                AccountTab::Change => "Changer le mot de passe",
+            };
+            let can = problem.is_none() && !f.busy;
+            let mut send = false;
+            ui.horizontal(|ui| {
+                if primary_button(ui, label, can, Vec2::new(240.0, 40.0)).clicked() {
+                    send = true;
+                }
+                if f.busy {
+                    ui.spinner();
+                    ui.label(RichText::new("Réponse du serveur…").color(MUTED));
+                } else if let Some(p) = &problem {
+                    if pw_len > 0 {
+                        ui.label(RichText::new(p).color(WARN));
+                    }
+                }
+            });
+            show_msg(ui, &f.msg);
+            send
+        });
+        if send {
+            self.send_account_request(&ctx, address.clone());
+        }
+        let key = config::password_key(&self.cfg.username, &address);
+        if self.cfg.saved_passwords.contains_key(&key) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Un mot de passe est retenu pour ce serveur.").small().color(MUTED));
+                if ui.button("L'oublier").clicked() {
+                    self.cfg.saved_passwords.remove(&key);
+                    self.session_passwords.remove(&key);
+                    self.save_cfg();
+                }
+            });
+        }
+        ui.label(
+            RichText::new("Le mot de passe circule sans chiffrement entre le jeu et le serveur : n'utilisez pas celui d'un autre compte.")
+                .small()
+                .color(FAINT),
+        );
+    }
+
     fn page_skin(&mut self, ui: &mut Ui) {
         ui.heading("Skin");
         ui.label(RichText::new("Votre apparence en jeu. Elle est envoyée aux serveurs quand vous vous connectez.").color(MUTED));
@@ -1077,6 +1368,7 @@ impl Launcher {
                     username: self.cfg.username.clone(),
                     connect: None,
                     extra: game::split_args(&self.cfg.extra_args),
+                    password: None,
                 };
                 ui.label(RichText::new("Commande lancée en solo :").small().color(MUTED));
                 Frame::new().fill(FIELD).corner_radius(6).inner_margin(Margin::same(8)).show(ui, |ui| {
@@ -1170,6 +1462,7 @@ impl eframe::App for Launcher {
                 ui.set_max_width(ui.available_width().min(860.0));
                 match self.page {
                     Page::Play => self.page_play(ui),
+                    Page::Account => self.page_account(ui),
                     Page::Servers => self.page_servers(ui),
                     Page::Skin => self.page_skin(ui),
                     Page::Options => self.page_options(ui),
@@ -1269,6 +1562,21 @@ fn nav_item(ui: &mut Ui, label: &str, active: bool, badge: Option<Color32>) -> e
         p.circle_filled(rect.right_center() - Vec2::new(16.0, 0.0), 4.0, c);
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Erreur réseau lisible pour une demande de compte.
+fn account_io_error(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        TimedOut | WouldBlock => "Le serveur ne répond pas (délai dépassé).".into(),
+        ConnectionRefused => "Connexion refusée : serveur arrêté ou mauvais port.".into(),
+        UnexpectedEof | ConnectionReset => {
+            "Le serveur a fermé la connexion : il est sans doute d'une version trop ancienne pour gérer les comptes depuis le launcher."
+                .into()
+        }
+        NotFound => "Adresse introuvable.".into(),
+        _ => format!("Échec de la demande : {e}"),
+    }
 }
 
 fn fmt_dur(d: Duration) -> String {

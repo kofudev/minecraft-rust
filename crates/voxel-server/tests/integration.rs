@@ -393,6 +393,31 @@ fn accounts_require_password_then_register_and_check() {
     let saved = std::fs::read_to_string(dir.join("accounts.json")).unwrap();
     assert!(saved.contains("kofu") && !saved.contains("motdepasse"));
     drop(ok);
+    // Launcher : demandes de compte hors partie (voxel_net::account).
+    use voxel_net::account::{request, AccountAction, AccountRequest};
+    let ask = |action, user: &str, password: &str, new_password: &str| {
+        request(
+            addr,
+            &AccountRequest { action, username: user.into(), password: password.into(), new_password: new_password.into() },
+            Duration::from_secs(10),
+        )
+        .expect("réponse de compte")
+    };
+    let r = ask(AccountAction::Register, "Kofu", "nimporte", "");
+    assert!(!r.ok && r.message.contains("déjà un compte"), "{r:?}");
+    let r = ask(AccountAction::Register, "Lanceur", "secret12", "");
+    assert!(r.ok, "{r:?}");
+    assert!(!ask(AccountAction::Check, "Lanceur", "mauvais1", "").ok);
+    assert!(ask(AccountAction::Check, "lanceur", "secret12", "").ok);
+    assert!(!ask(AccountAction::Register, "../x", "secret12", "").ok, "pseudo invalide");
+    assert!(ask(AccountAction::ChangePassword, "Lanceur", "secret12", "neuf1234").ok);
+    // Le compte créé par le launcher sert ensuite à entrer dans le monde.
+    let m = refused(voxel_server::connect_tcp_with_password(addr, "Lanceur", 2, "secret12"));
+    assert_eq!(m, format!("{}Mot de passe incorrect", voxel_net::AUTH_PREFIX));
+    assert!(voxel_server::connect_tcp_with_password(addr, "Lanceur", 2, "neuf1234").is_ok());
+    // Le ping de statut fonctionne toujours à côté.
+    let (st, _) = voxel_net::status::query_status(addr, Duration::from_secs(5)).expect("statut");
+    assert!(st.password);
     stop(&control, t);
     let _ = std::fs::remove_dir_all(&dir);
 }

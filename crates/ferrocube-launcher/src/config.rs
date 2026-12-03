@@ -44,6 +44,14 @@ pub struct Config {
     pub minimize_on_launch: bool,
     /// Adresse du dernier serveur rejoint (présélection).
     pub last_server: Option<String>,
+    /// Mots de passe retenus à la demande du joueur, clé `pseudo@adresse` (pseudo en minuscules).
+    /// Enregistrés **en clair** dans ce fichier : l'écran Compte le dit avant de cocher la case.
+    pub saved_passwords: std::collections::BTreeMap<String, String>,
+}
+
+/// Clé d'un mot de passe retenu (le serveur ignore la casse du pseudo).
+pub fn password_key(username: &str, address: &str) -> String {
+    format!("{}@{}", username.to_ascii_lowercase(), address.trim())
 }
 
 impl Config {

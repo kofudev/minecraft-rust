@@ -11,9 +11,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Longueur minimale / maximale d'un mot de passe (en caractères).
-pub const MIN_PASSWORD: usize = 4;
-pub const MAX_PASSWORD: usize = 64;
+/// Longueur minimale / maximale d'un mot de passe (partagées avec le launcher).
+pub use voxel_net::account::{MAX_PASSWORD, MIN_PASSWORD};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AuthOutcome {
@@ -77,13 +76,10 @@ impl Accounts {
         if !self.required {
             return Ok(AuthOutcome::Open);
         }
-        let n = password.chars().count();
-        if n == 0 {
+        if password.is_empty() {
             return Err("Ce serveur demande un mot de passe (choisissez-en un à la première connexion)".into());
         }
-        if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&n) {
-            return Err(format!("Mot de passe de {MIN_PASSWORD} à {MAX_PASSWORD} caractères"));
-        }
+        check_length(password)?;
         let key = name.to_ascii_lowercase();
         let existing = self.map.lock().map_err(|_| "comptes indisponibles".to_string())?.get(&key).cloned();
         match existing {
@@ -97,8 +93,7 @@ impl Accounts {
                 }
             }
             None => {
-                let salt = SaltString::generate(&mut OsRng);
-                let hash = Argon2::default().hash_password(password.as_bytes(), &salt).map_err(|e| format!("hachage : {e}"))?.to_string();
+                let hash = hash_password(password)?;
                 let mut map = self.map.lock().map_err(|_| "comptes indisponibles".to_string())?;
                 // Deux inscriptions simultanées du même pseudo : la première gagne.
                 if map.contains_key(&key) {
@@ -111,6 +106,44 @@ impl Accounts {
         }
     }
 
+    /// Crée le compte `name` (launcher) ; refusé si le pseudo en a déjà un.
+    pub fn register(&self, name: &str, password: &str) -> Result<(), String> {
+        if !self.required {
+            return Err("Ce serveur ne demande pas de compte : rejoignez-le directement".into());
+        }
+        check_length(password)?;
+        if self.map.lock().map_err(|_| "comptes indisponibles".to_string())?.contains_key(&name.to_ascii_lowercase()) {
+            return Err("Ce pseudo a déjà un compte sur ce serveur".into());
+        }
+        match self.authenticate(name, password)? {
+            AuthOutcome::Registered => Ok(()),
+            _ => Err("Ce pseudo a déjà un compte sur ce serveur".into()),
+        }
+    }
+
+    /// Vérifie le mot de passe d'un compte existant, sans en créer.
+    pub fn check(&self, name: &str, password: &str) -> Result<(), String> {
+        if !self.required {
+            return Err("Ce serveur ne demande pas de compte : rejoignez-le directement".into());
+        }
+        check_length(password)?;
+        if !self.map.lock().map_err(|_| "comptes indisponibles".to_string())?.contains_key(&name.to_ascii_lowercase()) {
+            return Err("Aucun compte à ce nom sur ce serveur".into());
+        }
+        self.authenticate(name, password).map(|_| ())
+    }
+
+    /// Change le mot de passe (l'ancien doit être correct).
+    pub fn change_password(&self, name: &str, old: &str, new: &str) -> Result<(), String> {
+        self.check(name, old)?;
+        check_length(new)?;
+        let hash = hash_password(new)?;
+        let mut map = self.map.lock().map_err(|_| "comptes indisponibles".to_string())?;
+        map.insert(name.to_ascii_lowercase(), hash);
+        self.save(&map);
+        Ok(())
+    }
+
     /// Supprime le compte (commande console `account reset <pseudo>`) : le joueur choisira un
     /// nouveau mot de passe à sa prochaine connexion. Renvoie vrai si le compte existait.
     pub fn reset(&self, name: &str) -> bool {
@@ -121,6 +154,19 @@ impl Accounts {
         }
         removed
     }
+}
+
+fn check_length(password: &str) -> Result<(), String> {
+    if (MIN_PASSWORD..=MAX_PASSWORD).contains(&password.chars().count()) {
+        Ok(())
+    } else {
+        Err(format!("Mot de passe de {MIN_PASSWORD} à {MAX_PASSWORD} caractères"))
+    }
+}
+
+fn hash_password(password: &str) -> Result<String, String> {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default().hash_password(password.as_bytes(), &salt).map(|h| h.to_string()).map_err(|e| format!("hachage : {e}"))
 }
 
 #[cfg(test)]
@@ -147,6 +193,18 @@ mod tests {
         assert!(b.reset("Kofu"));
         assert_eq!(b.authenticate("Kofu", "nouveau"), Ok(AuthOutcome::Registered));
         assert_eq!(Accounts::open_access().authenticate("x", ""), Ok(AuthOutcome::Open));
+        // Launcher : inscription stricte, vérification sans création, changement de mot de passe.
+        assert!(b.register("kofu", "autre12").is_err(), "pseudo déjà pris");
+        assert_eq!(b.register("Bob", "abcd1234"), Ok(()));
+        assert!(b.check("Inconnu", "abcd1234").is_err(), "pas de création par check");
+        assert_eq!(b.count(), 2);
+        assert!(b.check("bob", "mauvais").is_err());
+        assert!(b.change_password("Bob", "mauvais", "nouveau9").is_err());
+        assert!(b.change_password("Bob", "abcd1234", "abc").is_err(), "nouveau trop court");
+        assert_eq!(b.change_password("Bob", "abcd1234", "nouveau9"), Ok(()));
+        assert_eq!(b.check("BOB", "nouveau9"), Ok(()));
+        assert!(b.check("Bob", "abcd1234").is_err());
+        assert!(Accounts::open_access().register("x", "abcd").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

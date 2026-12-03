@@ -245,6 +245,34 @@ fn accept_loop(
     }
 }
 
+/// Traite une demande de compte du launcher (`voxel_net::account`) et renvoie la réponse à écrire.
+fn account_request(stream: &mut TcpStream, addr: SocketAddr, accounts: &crate::accounts::Accounts) -> voxel_net::account::AccountReply {
+    use voxel_net::account::{AccountAction, AccountReply};
+    let req = match voxel_net::account::read_request(&mut DeadlineReader { stream, deadline: Instant::now() + HELLO_TIMEOUT }) {
+        Ok(r) => r,
+        Err(e) => return AccountReply { ok: false, message: format!("Demande invalide : {e}") },
+    };
+    let name = req.username.trim();
+    if !crate::storage::valid_username(name) {
+        return AccountReply { ok: false, message: "Pseudo invalide (3 à 16 caractères A-Z, a-z, 0-9, _)".into() };
+    }
+    let (result, done) = match req.action {
+        AccountAction::Register => (accounts.register(name, &req.password), "Compte créé"),
+        AccountAction::Check => (accounts.check(name, &req.password), "Mot de passe correct"),
+        AccountAction::ChangePassword => (accounts.change_password(name, &req.password, &req.new_password), "Mot de passe changé"),
+    };
+    match result {
+        Ok(()) => {
+            log::info!("Compte de {name} ({addr}) : {done}");
+            AccountReply { ok: true, message: done.into() }
+        }
+        Err(reason) => {
+            log::info!("Demande de compte {:?} de {name} ({addr}) refusée : {reason}", req.action);
+            AccountReply { ok: false, message: reason }
+        }
+    }
+}
+
 fn refuse(stream: &mut TcpStream, reason: &str) {
     log::info!("Connexion refusée : {reason}");
     let _ = write_frame(stream, &S2C::Disconnect { reason: reason.to_string() });
@@ -278,6 +306,16 @@ fn handle_connection(
             if let Some(st) = st {
                 let _ = voxel_net::status::write_status(&mut stream, &st);
             }
+            return graceful_close(stream);
+        }
+        // Launcher : créer un compte, vérifier ou changer un mot de passe, sans entrer dans le monde.
+        Err(FrameError::TooLarge(n)) if n == voxel_net::account::ACCOUNT_MAGIC as usize => {
+            let reply = account_request(&mut stream, addr, accounts);
+            if !reply.ok {
+                // Ralentit les essais de mots de passe (comme à la connexion).
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            let _ = voxel_net::account::write_reply(&mut stream, &reply);
             return graceful_close(stream);
         }
         Err(FrameError::TooLarge(n)) => return refuse(&mut stream, &format!("Trame trop grande ({n} octets)")),
