@@ -2,6 +2,7 @@
 use crate::config::{self, Config, ServerEntry};
 use crate::game::{self, GameEvent, LaunchSpec, LogLine, Reach, Running};
 use crate::theme::{self, hex, ACCENT, ACCENT_HI, BORDER, CARD, CARD_HI, ERR, FAINT, FIELD, MUTED, OK, SIDEBAR, TEXT, WARN};
+use crate::update::{self, InstallKind, Release};
 use crate::{logo, skin, Cli};
 use eframe::egui::{
     self, pos2, Align, Align2, Color32, ColorImage, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Rect, RichText, Sense, Stroke,
@@ -111,6 +112,33 @@ struct AccountForm {
     msg: Option<Msg>,
 }
 
+/// État des mises à jour du launcher.
+#[derive(Clone, Debug, PartialEq)]
+enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate,
+    /// Version plus récente publiée (ZIP portable : lien vers la page de téléchargement).
+    Available(Release),
+    Downloading {
+        rel: Release,
+        got: u64,
+        total: u64,
+    },
+    /// Installateur téléchargé et vérifié, prêt à lancer.
+    Ready {
+        rel: Release,
+        path: PathBuf,
+    },
+    Failed(String),
+}
+
+enum UpdateMsg {
+    Checked(Result<Option<Release>, String>),
+    Progress(u64, u64),
+    Downloaded(Result<PathBuf, String>),
+}
+
 /// Réponse d'une demande de compte : (pseudo, adresse, mot de passe désormais valable, réponse).
 type AccountResult = (String, String, String, Result<voxel_net::account::AccountReply, String>);
 
@@ -167,6 +195,11 @@ struct Launcher {
     session_passwords: std::collections::BTreeMap<String, String>,
     account_tx: Sender<AccountResult>,
     account_rx: Receiver<AccountResult>,
+    update: UpdateState,
+    update_kind: InstallKind,
+    update_api: Option<String>,
+    update_tx: Sender<UpdateMsg>,
+    update_rx: Receiver<UpdateMsg>,
 }
 
 fn texture(ctx: &egui::Context, name: &str, w: u32, h: u32, rgba: &[u8]) -> TextureHandle {
@@ -238,6 +271,7 @@ impl Launcher {
         let (reach_tx, reach_rx) = channel();
         let (log_tx, log_rx) = channel();
         let (account_tx, account_rx) = channel();
+        let (update_tx, update_rx) = channel();
         let mut l = Launcher {
             cli_game_dir: cli.game_dir,
             cfg_path,
@@ -286,13 +320,196 @@ impl Launcher {
             session_passwords: Default::default(),
             account_tx,
             account_rx,
+            update: UpdateState::Idle,
+            update_kind: update::install_kind(),
+            update_api: cli.update_api,
+            update_tx,
+            update_rx,
         };
         l.reload_servers(ctx);
         if let Some(last) = &l.cfg.last_server {
             l.home_server = l.servers.iter().position(|s| &s.address == last).unwrap_or(0);
         }
         l.reload_skin(ctx);
+        // Vérification au démarrage : version publiée seulement (pas en développement ni pendant les captures),
+        // sauf test explicite avec --update-api.
+        let auto = !l.cfg.skip_update_check && l.update_kind != InstallKind::Dev && l.screenshot.is_none();
+        if auto || l.update_api.is_some() {
+            l.check_updates(ctx);
+        }
         l
+    }
+
+    fn check_updates(&mut self, ctx: &egui::Context) {
+        if matches!(self.update, UpdateState::Checking | UpdateState::Downloading { .. }) {
+            return;
+        }
+        self.update = UpdateState::Checking;
+        let (tx, ctx, api) = (self.update_tx.clone(), ctx.clone(), self.update_api.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(UpdateMsg::Checked(update::check(api.as_deref())));
+            ctx.request_repaint();
+        });
+    }
+
+    fn download_update(&mut self, ctx: &egui::Context, rel: Release) {
+        self.update = UpdateState::Downloading { rel: rel.clone(), got: 0, total: 0 };
+        let (tx, ctx) = (self.update_tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let progress_tx = tx.clone();
+            let c2 = ctx.clone();
+            let r = update::download(&rel, &update::download_dir(), move |got, total| {
+                let _ = progress_tx.send(UpdateMsg::Progress(got, total));
+                c2.request_repaint();
+            });
+            let _ = tx.send(UpdateMsg::Downloaded(r));
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_updates(&mut self, ctx: &egui::Context) {
+        while let Ok(msg) = self.update_rx.try_recv() {
+            match msg {
+                UpdateMsg::Checked(Ok(None)) => {
+                    self.update = UpdateState::UpToDate;
+                    if self.update_api.is_some() {
+                        println!("mise à jour : aucune version plus récente");
+                    }
+                }
+                UpdateMsg::Checked(Ok(Some(rel))) => {
+                    if self.update_api.is_some() {
+                        println!("mise à jour : version {} disponible", rel.version);
+                    }
+                    // Installé (ou test) : téléchargement automatique en arrière-plan ; l'installation attend un clic.
+                    if self.update_kind == InstallKind::Installed || self.update_api.is_some() {
+                        self.download_update(ctx, rel);
+                    } else {
+                        self.update = UpdateState::Available(rel);
+                    }
+                }
+                UpdateMsg::Checked(Err(e)) => {
+                    if self.update_api.is_some() {
+                        println!("mise à jour : échec de la vérification : {e}");
+                    }
+                    self.update = UpdateState::Failed(format!("Vérification impossible : {e}"));
+                }
+                UpdateMsg::Progress(got, total) => {
+                    if let UpdateState::Downloading { got: g, total: t, .. } = &mut self.update {
+                        (*g, *t) = (got, total);
+                    }
+                }
+                UpdateMsg::Downloaded(r) => {
+                    let rel = match &self.update {
+                        UpdateState::Downloading { rel, .. } => rel.clone(),
+                        _ => continue,
+                    };
+                    match r {
+                        Ok(path) => {
+                            if self.update_api.is_some() {
+                                println!("mise à jour : installateur {} téléchargé, empreinte SHA-256 vérifiée", path.display());
+                            }
+                            self.update = UpdateState::Ready { rel, path };
+                        }
+                        Err(e) => {
+                            if self.update_api.is_some() {
+                                println!("mise à jour : échec du téléchargement : {e}");
+                            }
+                            self.update = UpdateState::Failed(format!("Mise à jour {} : {e}", rel.version));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Lance l'installateur vérifié puis ferme le launcher (l'installateur le relance).
+    fn install_update(&mut self, ctx: &egui::Context) {
+        let UpdateState::Ready { path, .. } = &self.update else { return };
+        if self.running.is_some() {
+            return;
+        }
+        match update::run_installer(path) {
+            Ok(()) => {
+                self.allow_close = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            Err(e) => self.update = UpdateState::Failed(e),
+        }
+    }
+
+    /// Carte de mise à jour flottante en bas à droite (visible sur toutes les pages).
+    fn update_toast(&mut self, ctx: &egui::Context) {
+        let (title, body, action): (&str, String, Option<&str>) = match &self.update {
+            UpdateState::Available(rel) => (
+                "Nouvelle version",
+                format!("Ferrocube {} est sortie (vous avez {}).", rel.version, env!("CARGO_PKG_VERSION")),
+                Some("Télécharger"),
+            ),
+            UpdateState::Downloading { rel, got, total } => {
+                let pct = if *total > 0 { format!(" : {} %", got * 100 / total) } else { "…".to_string() };
+                ("Mise à jour", format!("Téléchargement de Ferrocube {}{pct}", rel.version), None)
+            }
+            UpdateState::Ready { rel, .. } => (
+                "Mise à jour prête",
+                format!("Ferrocube {} est téléchargée et vérifiée. Le launcher se fermera puis se rouvrira.", rel.version),
+                Some("Installer"),
+            ),
+            _ => return,
+        };
+        let progress = match &self.update {
+            UpdateState::Downloading { got, total, .. } if *total > 0 => Some(*got as f32 / *total as f32),
+            UpdateState::Downloading { .. } => Some(0.0),
+            _ => None,
+        };
+        let blocked = self.running.is_some() && action == Some("Installer");
+        let mut clicked = false;
+        egui::Area::new(egui::Id::new("maj-toast"))
+            .anchor(Align2::RIGHT_BOTTOM, Vec2::new(-22.0, -22.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(hex(0x16191F))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xE0, 0x7A, 0x38, 120)))
+                    .corner_radius(10)
+                    .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(140) })
+                    .inner_margin(Margin::symmetric(16, 14))
+                    .show(ui, |ui| {
+                        ui.set_width(300.0);
+                        ui.horizontal(|ui| {
+                            dot(ui, ACCENT_HI);
+                            ui.label(RichText::new(title).font(theme::heading(15.0)).color(TEXT));
+                        });
+                        ui.label(RichText::new(body).size(13.0).color(MUTED));
+                        if let Some(p) = progress {
+                            ui.add_space(4.0);
+                            ui.add(egui::ProgressBar::new(p).desired_height(6.0).fill(ACCENT));
+                        }
+                        if let Some(action) = action {
+                            ui.add_space(6.0);
+                            let b = egui::Button::new(RichText::new(action).font(theme::heading(14.0)).color(Color32::WHITE))
+                                .fill(if blocked { hex(0x3A3F47) } else { ACCENT })
+                                .stroke(Stroke::NONE)
+                                .corner_radius(6)
+                                .min_size(Vec2::new(ui.available_width(), 32.0));
+                            let r = ui.add_enabled(!blocked, b).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if blocked {
+                                ui.label(RichText::new("Quittez la partie pour installer.").size(12.0).color(WARN));
+                            }
+                            clicked = r.clicked();
+                        }
+                    });
+            });
+        if clicked {
+            match self.update.clone() {
+                UpdateState::Available(rel) => {
+                    if let Err(e) = update::open_url(&rel.page) {
+                        self.update = UpdateState::Failed(format!("Ouverture de la page impossible : {e}"));
+                    }
+                }
+                UpdateState::Ready { .. } => self.install_update(ctx),
+                _ => {}
+            }
+        }
     }
 
     fn game_dir(&self) -> PathBuf {
@@ -460,6 +677,7 @@ impl Launcher {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_updates(ctx);
         while let Ok(GameEvent::Line(l)) = self.log_rx.try_recv() {
             self.push_log(l.text, l.stderr);
         }
@@ -1406,6 +1624,45 @@ impl Launcher {
         ui.add_space(4.0);
         let ctx = ui.ctx().clone();
         card(ui, |ui| {
+            ui.label(RichText::new("Mises à jour").font(theme::heading(17.0)));
+            let (c, status) = match &self.update {
+                UpdateState::Idle => (FAINT, format!("Version installée : {}.", env!("CARGO_PKG_VERSION"))),
+                UpdateState::Checking => (MUTED, "Recherche d'une nouvelle version…".to_string()),
+                UpdateState::UpToDate => (OK, format!("À jour (version {}).", env!("CARGO_PKG_VERSION"))),
+                UpdateState::Available(r) => (WARN, format!("Version {} disponible (vous avez {}).", r.version, env!("CARGO_PKG_VERSION"))),
+                UpdateState::Downloading { rel, got, total } => {
+                    (MUTED, format!("Téléchargement de la version {} : {} / {} Ko…", rel.version, got / 1024, total / 1024))
+                }
+                UpdateState::Ready { rel, .. } => {
+                    (OK, format!("Version {} téléchargée et vérifiée (SHA-256) : prête à installer.", rel.version))
+                }
+                UpdateState::Failed(e) => (ERR, e.clone()),
+            };
+            ui.horizontal(|ui| {
+                dot(ui, c);
+                ui.label(RichText::new(status).color(TEXT));
+            });
+            let how = match self.update_kind {
+                InstallKind::Installed => {
+                    "Le launcher cherche les nouvelles versions sur GitHub au démarrage et télécharge l'installateur en arrière-plan ; « Installer » le lance (empreinte vérifiée) puis rouvre le launcher."
+                }
+                InstallKind::Portable => "Version portable (ZIP) : une nouvelle version est signalée, « Télécharger » ouvre sa page.",
+                InstallKind::Dev => "Compilé depuis les sources : pas de mise à jour automatique (git pull puis cargo build).",
+            };
+            ui.label(RichText::new(how).small().color(MUTED));
+            ui.horizontal(|ui| {
+                let mut check = !self.cfg.skip_update_check;
+                if ui.checkbox(&mut check, "Rechercher les mises à jour au démarrage").changed() {
+                    self.cfg.skip_update_check = !check;
+                    self.save_cfg();
+                }
+                let busy = matches!(self.update, UpdateState::Checking | UpdateState::Downloading { .. });
+                if ui.add_enabled(!busy, egui::Button::new("Rechercher maintenant")).clicked() {
+                    self.check_updates(&ctx);
+                }
+            });
+        });
+        card(ui, |ui| {
             ui.label(RichText::new("Dossier du jeu").font(theme::heading(17.0)));
             ui.label(RichText::new(self.game_dir().display().to_string()).monospace().color(TEXT));
             ui.label(
@@ -1593,6 +1850,7 @@ impl eframe::App for Launcher {
         } else {
             Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(28, 0)).stroke(Stroke::new(1.0_f32, BORDER))
         };
+        self.update_toast(ctx);
         egui::TopBottomPanel::top("nav").exact_height(64.0).show_separator_line(false).frame(bar).show(ctx, |ui| self.topbar(ui));
         let page_frame = if home { Frame::new() } else { Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(56, 26)) };
         egui::CentralPanel::default().frame(page_frame).show(ctx, |ui| {

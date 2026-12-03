@@ -56,3 +56,7 @@
   du jeu, panique journalisée, et dossier `assets-1.16.5` présent mais illisible signalé en rouge sur l'écran titre au lieu d'un
   repli silencieux. Plainte « plus de textures ni de sons » : non reproduite (le jeu installé charge 2048 textures et 949 sons
   avec le dossier de Tomy) ; volume général trouvé à 0 % dans options.json, remis à 100 %. Cause du repli observé à 12 h 57 inconnue.
+- 2026-12-03 (soir, suite) : mises à jour automatiques du launcher (demande de Tomy) : vérification GitHub au démarrage,
+  téléchargement en arrière-plan de Ferrocube-Setup.exe vérifié par SHA256SUMS.txt, carte « Installer » (installateur
+  silencieux /MAJ=1 qui rouvre le launcher) ; ZIP portable : lien vers la page de la version. Dépendances ajoutées : ureq 3
+  (rustls/ring, webpki-roots) et sha2 0.10, MIT/Apache.

@@ -8,6 +8,7 @@ mod game;
 mod logo;
 mod skin;
 mod theme;
+mod update;
 
 use std::path::PathBuf;
 
@@ -27,11 +28,15 @@ pub struct Cli {
     /// `FERROCUBE_TEST_PASSWORD` (et `FERROCUBE_TEST_NEW_PASSWORD` pour `change`), sur le serveur
     /// présélectionné ; `--autolaunch` attend la réponse.
     pub account_test: Option<String>,
+    /// Tests des mises à jour : adresse de l'API à interroger à la place de GitHub (vérification
+    /// forcée, téléchargement et vérification de l'empreinte, sans installation).
+    pub update_api: Option<String>,
 }
 
 fn usage() -> &'static str {
     "ferrocube-launcher [--game-dir DIR] [--page jouer|compte|serveurs|skin|options|journal]\n\
      \x20                  [--account-test create|login|change] [--autolaunch solo|N] [--screenshot F.png [--screenshot-delay S]]\n\
+     \x20                  [--update-api URL]\n\
      ferrocube-launcher --export-logo F.png [--scale N]"
 }
 
@@ -49,6 +54,7 @@ fn main() {
             "--page" => cli.page = Some(val()),
             "--autolaunch" => cli.autolaunch = Some(val()),
             "--account-test" => cli.account_test = Some(val()),
+            "--update-api" => cli.update_api = Some(val()),
             "--export-logo" => export = Some(val().into()),
             "--scale" => scale = val().parse().unwrap_or(2).clamp(1, 16),
             "--help" | "-h" => {

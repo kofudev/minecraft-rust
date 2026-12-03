@@ -20,6 +20,22 @@ Journal du jeu : en plus de la page **Journal**, le jeu écrit `logs/latest.log`
 (l'ancien devient `logs/previous.log`). Si un dossier `assets-1.16.5` est présent mais ne peut pas être
 chargé, l'écran titre l'affiche en rouge au lieu de passer sans rien dire aux ressources originales.
 
+## Mises à jour
+
+Au démarrage (réglage dans **Options › Mises à jour**, activé par défaut), le launcher interroge
+`https://api.github.com/repos/kofudev/minecraft-rust/releases/latest` (aucune donnée du joueur envoyée,
+agent `Ferrocube-Launcher/<version>`) et compare le numéro de version au sien.
+- **Installé** (`Ferrocube-Setup.exe`, désinstalleur `unins000.exe` à côté du launcher) : l'installateur de la
+  nouvelle version est téléchargé en arrière-plan dans `%TEMP%\ferrocube-mise-a-jour`, son SHA-256 est comparé à
+  `SHA256SUMS.txt` de la même version (refus et suppression s'il diffère, refus s'il n'y a pas d'empreinte),
+  puis une carte « Mise à jour prête » propose **Installer** (désactivé pendant une partie). L'installateur part en
+  silencieux (`/SILENT /SUPPRESSMSGBOXES /NORESTART /MAJ=1`), le launcher se ferme et l'installateur le rouvre.
+  Une installation dans Program Files demande l'accord administrateur de Windows.
+- **ZIP portable** : la carte signale la version et **Télécharger** ouvre sa page GitHub.
+- **Compilé depuis les sources** (`target/`) : pas de vérification automatique.
+Code : `crates/ferrocube-launcher/src/update.rs` (ureq + rustls, sha2). Test : `--update-api URL` remplace l'API
+GitHub, force la vérification et le téléchargement (sans installation) et écrit le résultat sur la sortie standard.
+
 ## Pages
 
 - **Jouer** (accueil) : image du jeu en plein cadre (capture originale, animée : dérive lente,

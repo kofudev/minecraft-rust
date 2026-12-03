@@ -23,6 +23,8 @@ Jouer
    - page Serveurs : « Rejoindre ».
 
 Les sauvegardes, réglages, skin et serveurs sont dans %APPDATA%\.ferrocube.
+Mises à jour : avec l'installateur, le launcher télécharge les nouvelles versions et propose « Installer »
+(empreinte SHA-256 vérifiée) ; en version portable, il signale la nouvelle version. Réglage : page Options.
 Journal du jeu (en cas de problème) : %APPDATA%\.ferrocube\logs\latest.log.
 Configuration requise : Windows 10 ou 11, 64 bits, carte graphique DirectX 12 ou Vulkan.
 

@@ -68,3 +68,4 @@ T066,P2,G5,worldgen,T049,Villages (structures 1.16.5),Génération testée,not-s
 T067,P1,G6,network-server,T060,Comptes depuis le launcher (créer/vérifier/changer),Test intégration + launcher réel,verified
 T068,P1,G7,release-engineer,,Version publiée v0.1.0 + site de téléchargement,ZIP testé hors dépôt + release GitHub,verified
 T069,P1,G7,ui-designer,T068,Launcher refait (accueil animé plein cadre) + journal du jeu et repli visible,Captures réelles + tests,verified
+T070,P1,G7,release-engineer,T069,Mises à jour automatiques du launcher (GitHub + SHA-256),Faux serveur + API réelle,verified

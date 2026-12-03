@@ -47,6 +47,8 @@ pub struct Config {
     /// Mots de passe retenus à la demande du joueur, clé `pseudo@adresse` (pseudo en minuscules).
     /// Enregistrés **en clair** dans ce fichier : l'écran Compte le dit avant de cocher la case.
     pub saved_passwords: std::collections::BTreeMap<String, String>,
+    /// Ne pas chercher de mise à jour au démarrage (réglage Options).
+    pub skip_update_check: bool,
 }
 
 /// Clé d'un mot de passe retenu (le serveur ignore la casse du pseudo).

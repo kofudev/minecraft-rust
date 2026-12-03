@@ -56,6 +56,10 @@ arboard = { version = "3", default-features = false }
 # sans les polices embarquées d'egui (licences OFL/UFL) ; sélecteur de fichiers natif (rfd, MIT).
 eframe = { version = "0.31.1", default-features = false, features = ["wgpu", "x11", "wayland"] }
 rfd = "0.17"
+# Mises à jour du launcher : HTTPS vers l'API GitHub (ureq + rustls/ring, MIT OR Apache-2.0, certificats
+# racine webpki-roots), empreinte SHA-256 de l'installateur téléchargé (sha2, MIT OR Apache-2.0).
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+sha2 = "0.10"
 
 [profile.dev]
 opt-level = 1

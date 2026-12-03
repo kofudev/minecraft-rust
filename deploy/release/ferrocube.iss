@@ -2,6 +2,7 @@
 ; Compilé par deploy/release/build-release.ps1 à partir de dist/Ferrocube :
 ;   ISCC.exe /DAppVersion=0.1.0 deploy/release/ferrocube.iss
 ; Installation par utilisateur par défaut (sans droits administrateur), raccourcis « Ferrocube » vers le launcher.
+; Mise à jour depuis le launcher : /SILENT /SUPPRESSMSGBOXES /NORESTART /MAJ=1 (relance le launcher ensuite).
 ; Les mondes, réglages et skins restent dans %APPDATA%\.ferrocube (non supprimés à la désinstallation).
 
 #ifndef AppVersion
@@ -59,3 +60,11 @@ Name: "{autodesktop}\Ferrocube"; Filename: "{app}\ferrocube-launcher.exe"; Worki
 
 [Run]
 Filename: "{app}\ferrocube-launcher.exe"; Description: "Lancer Ferrocube"; Flags: nowait postinstall skipifsilent
+; Mise à jour lancée par le launcher (/SILENT /MAJ=1) : on le rouvre une fois les fichiers remplacés.
+Filename: "{app}\ferrocube-launcher.exe"; Flags: nowait; Check: EstMiseAJour
+
+[Code]
+function EstMiseAJour: Boolean;
+begin
+  Result := ExpandConstant('{param:MAJ|0}') = '1';
+end;
