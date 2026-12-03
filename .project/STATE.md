@@ -70,3 +70,6 @@
   bibliothèque, prison, salles, portail aux cadres tournés vers le centre), visitée en spectateur (graine 1). Launcher
   refait de A à Z : barre latérale à icônes pixel, en-têtes illustrés, cartes en colonnes, états vides, chemins raccourcis.
   Version 0.1.2 préparée. Limite : pose « blocage » du bouclier non transmise aux autres joueurs (vue 3e personne).
+- 2026-12-03 (nuit, fin) : version **v0.1.2 publiée** (tag sur ea21425) : installateur, ZIP, serveur Linux, SHA256SUMS ;
+  `releases/latest/download/*` en 200, empreintes conformes. Launcher release vérifié (page Serveurs, serveur public « En ligne »).
+  Les launchers 0.1.1 installés proposent la mise à jour. Serveur du VPS et site inchangés (accord de Tomy requis).
