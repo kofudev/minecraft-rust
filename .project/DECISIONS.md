@@ -44,3 +44,8 @@
 
 ## ADR-008 Egg Pterodactyl sur ghcr.io/parkervcp/yolks:debian (2026-12-02)
 - `ghcr.io/pterodactyl/yolks:debian` est en Debian 10 (glibc 2.28) : un binaire compilé sous Debian 12 n'y démarre pas (vérifié). Image retenue : parkervcp/yolks:debian (Debian 13, glibc 2.41).
+
+## ADR-009 Shaders, statut réseau, mods Java (2026-12-03)
+- Packs de shaders : format propre (pack.json + post-traitement WGSL validé par naga), non compatible OptiFine/Iris (GLSL différé).
+- Ping de statut : en-tête magique 0xFFFFFFFE + réponse JSON, indépendant de PROTOCOL_VERSION, pour afficher « Version incompatible ».
+- Mods Java (Forge/Fabric, ex. Create) : non exécutables (ils appellent le code Java de Minecraft/Forge, non redistribuable ; runtime 100 % Rust). Alternative : import des ressources/données d'un .jar et portage natif d'un mod choisi.
