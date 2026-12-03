@@ -36,9 +36,9 @@ le plus fidèlement possible le comportement, la génération et l'interface de 
 
 | | |
 |---|---|
-| ![Survie, animaux et monstres](docs/visuel/apres-scene-armures.png) | ![L'End et ses piliers](docs/visuel/end-ile-piliers-cristaux.png) |
-| ![Pack de shaders Brume et rayons](docs/visuel/shader-brume-rayons-coucher.png) | ![Inventaire créatif](docs/visuel/creatif-onglet-inventaire.png) |
-| ![Launcher : création de compte](docs/visuel/launcher-compte.png) | ![Liste multijoueur](docs/visuel/multijoueur-liste.png) |
+| ![Survie, animaux et monstres](docs/visuel/mobs-couleurs-riches.jpg) | ![L'End et ses piliers](docs/visuel/end-ile-piliers-cristaux.png) |
+| ![Coucher de soleil en forêt, pack Brume et rayons](docs/visuel/foret-coucher-brume.jpg) | ![Forêt en plein jour, pack Couleurs riches](docs/visuel/foret-couleurs-riches.jpg) |
+| ![Launcher : accueil](docs/visuel/launcher.png) | ![Liste multijoueur](docs/visuel/multijoueur-liste.png) |
 | ![Tchat et coordonnées cliquables](docs/visuel/tchat-coordonnees.png) | ![Liste des joueurs (Tab)](docs/visuel/liste-tab.png) |
 
 Autres captures, avant/après : [`docs/visuel/`](docs/visuel/README.md). Premières captures (01/12, rendu logiciel) :
