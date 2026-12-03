@@ -11,6 +11,7 @@ pub mod blocks;
 pub mod brewing;
 pub mod crafting;
 pub mod enchanting;
+pub mod end;
 pub mod entity;
 pub mod explosion;
 pub mod fire;

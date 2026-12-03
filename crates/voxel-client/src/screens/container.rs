@@ -38,17 +38,20 @@ pub struct ContainerScreen {
 /// Nombre d'objets déposés par slot lors d'un glisser (`ScreenHandler.calculateStackSize`).
 /// Aperçu du joueur (zone 51x72 en (26, 8), `InventoryScreen.drawEntityOnScreen`) : rendu 3D logiciel
 /// du modèle joueur avec armure, orienté vers la souris, affiché comme texture GUI.
-pub fn draw_player_preview(ui: &mut Ui, ox: i32, oy: i32, inventory: &[ItemStack]) {
+pub fn draw_player_preview(ui: &mut Ui, x: i32, y: i32, bw: i32, inventory: &[ItemStack], skin: Option<&image::RgbaImage>) {
+    let bh = bw * 72 / 51;
     let k = ui.d.scale.max(1.0);
-    let (w, h) = ((51.0 * k).round() as u32, (72.0 * k).round() as u32);
+    let (w, h) = ((bw as f32 * k).round() as u32, (bh as f32 * k).round() as u32);
     let mut eq: [ItemStack; 6] = Default::default();
     for (slot, inv) in [(5usize, 5usize), (4, 6), (3, 7), (2, 8)] {
         eq[slot] = inventory.get(inv).cloned().unwrap_or_default();
     }
-    let (mx, my) = ((ox + 51 - ui.mouse.0) as f32, (oy + 75 - 50 - ui.mouse.1) as f32);
-    let img = crate::render::entity::render_player_preview(ui.assets, &eq, mx, my, w, h);
+    // Le regard suit la souris depuis les yeux (`drawEntityOnScreen`), ramené à l'échelle de survie.
+    let s = 51.0 / bw as f32;
+    let (mx, my) = ((x + bw / 2 - ui.mouse.0) as f32 * s, (y + bw * 17 / 51 - ui.mouse.1) as f32 * s);
+    let img = crate::render::entity::render_player_preview(ui.assets, skin, &eq, mx, my, w, h);
     let tex = ui.d.textures.set_custom("$player_preview", std::sync::Arc::new(img), false);
-    ui.d.rect_uv(tex, (ox + 26) as f32, (oy + 8) as f32, (ox + 77) as f32, (oy + 80) as f32, 0.0, 0.0, 1.0, 1.0, [255; 4]);
+    ui.d.rect_uv(tex, x as f32, y as f32, (x + bw) as f32, (y + bh) as f32, 0.0, 0.0, 1.0, 1.0, [255; 4]);
 }
 
 pub fn drag_amount(button: u8, carried: u8, slots: usize, max: u8) -> u8 {
@@ -205,7 +208,8 @@ impl Screen for ContainerScreen {
             ui.d.blit(tex, ox, oy, 0, 0, self.layout.w, self.layout.h);
         }
         if self.kind == WindowKind::PlayerInventory && self.window == 0 {
-            draw_player_preview(ui, ox, oy, &s.inventory);
+            let skin = s.world.local_name.as_ref().and_then(|n| s.world.skins.get(n));
+            draw_player_preview(ui, ox + 26, oy + 8, 51, &s.inventory, skin);
         }
         super::workstations::render_background(self.kind, ui, s, self.window, tex, ox, oy);
         if self.kind == WindowKind::PlayerInventory {

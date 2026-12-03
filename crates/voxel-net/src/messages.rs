@@ -400,6 +400,18 @@ pub enum S2C {
         start: u16,
         matches: Vec<String>,
     },
+    /// Barre de boss (`SUpdateBossInfoPacket`, protocole v6) : ajout / mise à jour, ou retrait si
+    /// `remove`. `color` : 0 rose, 1 bleu, 2 rouge, 3 vert, 4 jaune, 5 violet, 6 blanc ; `overlay` :
+    /// 0 pleine, 1..4 = 6/10/12/20 segments ; `flags` : 1 assombrir le ciel, 2 musique de boss, 4 brouillard.
+    BossBar {
+        id: u32,
+        name: String,
+        progress: f32,
+        color: u8,
+        overlay: u8,
+        flags: u8,
+        remove: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

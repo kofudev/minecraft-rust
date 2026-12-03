@@ -164,8 +164,13 @@ fn tick_inner(level: &mut Level, e: &mut Entity, a: &mut Arrow, others: &mut FxH
         if o.removed || (Some(*id) == a.shooter && a.ticks_in_air < 5) || a.pierced.contains(id) {
             continue;
         }
-        let EntityData::Mob(m) = &o.data else { continue };
-        if m.is_dead() {
+        let target = match &o.data {
+            EntityData::Mob(m) => !m.is_dead(),
+            // Parties du dragon et cristaux de l'End.
+            EntityData::End(_) => crate::end::is_attackable(o),
+            _ => false,
+        };
+        if !target {
             continue;
         }
         if let Some((t, _)) = o.aabb().inflate(0.3, 0.3, 0.3).clip_segment(from, to) {
@@ -192,6 +197,13 @@ fn tick_inner(level: &mut Level, e: &mut Entity, a: &mut Arrow, others: &mut FxH
             Hit::Player(p) => p.id,
         };
         let applied = match hit {
+            Hit::Mob(id) if others.get(&id).map(crate::end::is_attackable).unwrap_or(false) => crate::end::hurt(
+                level,
+                others,
+                id,
+                dmg as f32,
+                Src::Arrow { shooter: a.shooter, from: Some(a.origin), by_player: a.by_player },
+            ),
             Hit::Mob(id) => match others.get_mut(&id) {
                 Some(o) => {
                     if a.fire {

@@ -161,6 +161,7 @@ impl Hud {
                 );
             }
         }
+        render_boss_bars(ui, s);
         let icons = ui.tex("gui/icons");
         // Réticule (inversion des couleurs) et indicateur d'attaque.
         if !third_person && !show_debug {
@@ -520,6 +521,38 @@ pub fn coord_spans(text: &str) -> Vec<(usize, usize, String)> {
 }
 
 /// Liste des joueurs (`PlayerListHud`, touche Tab).
+/// Barres de boss (`BossOverlayGui`) : 182×5 depuis `gui/bars` (fond puis remplissage par couleur,
+/// graduations à v = 80), nom centré 9 px au-dessus, de 12 en 19 px jusqu'au tiers de l'écran.
+pub fn render_boss_bars(ui: &mut Ui, s: &Session) {
+    if s.boss_bars.is_empty() || !ui.assets.textures.contains_key("gui/bars") {
+        return;
+    }
+    let (w, h) = (ui.w(), ui.h());
+    let t = ui.tex("gui/bars");
+    let mut y = 12;
+    for b in &s.boss_bars {
+        let x = w / 2 - 91;
+        let c = b.color.min(6) as i32;
+        ui.d.blit(t, x, y, 0, c * 10, 182, 5);
+        if b.overlay > 0 {
+            ui.d.blit(t, x, y, 0, 80 + (b.overlay.min(4) as i32 - 1) * 10, 182, 5);
+        }
+        let i = (b.shown.clamp(0.0, 1.0) * 183.0) as i32;
+        if i > 0 {
+            ui.d.blit(t, x, y, 0, c * 10 + 5, i.min(182), 5);
+            if b.overlay > 0 {
+                ui.d.blit(t, x, y, 0, 80 + (b.overlay.min(4) as i32 - 1) * 10 + 5, i.min(182), 5);
+            }
+        }
+        let tw = ui.width(&b.name);
+        ui.text(&b.name, w / 2 - tw / 2, y - 9, 0xFFFF_FFFF);
+        y += 19;
+        if y >= h / 3 {
+            break;
+        }
+    }
+}
+
 pub fn render_player_list(ui: &mut Ui, s: &Session) {
     let w = ui.w();
     let mut names: Vec<(String, GameMode, Option<u32>)> =

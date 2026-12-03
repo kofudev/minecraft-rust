@@ -26,6 +26,8 @@ pub enum Opt {
     Sensitivity,
     Invert,
     Volume(Option<SoundCategory>),
+    /// Bouton vers l'écran des packs de shaders.
+    ShaderPacks,
 }
 
 fn on_off(b: bool) -> &'static str {
@@ -117,6 +119,7 @@ impl Opt {
             Opt::Volume(None) => percent("Volume général", s.master_volume),
             Opt::Volume(Some(SoundCategory::Music)) => percent("Musique", s.music_volume),
             Opt::Volume(Some(c)) => percent(category_label(c), s.sound_volumes.get(category_key(c)).copied().unwrap_or(1.0)),
+            Opt::ShaderPacks => "Packs de shaders...".into(),
         }
     }
     pub fn value(self, cx: &Cx) -> f64 {
@@ -195,6 +198,7 @@ impl Opt {
             Opt::Fullscreen => return Action::ToggleFullscreen,
             Opt::Shadows => s.entity_shadows = !s.entity_shadows,
             Opt::Invert => s.invert_mouse = !s.invert_mouse,
+            Opt::ShaderPacks => return Action::Push(Box::new(ShaderPacksScreen::new())),
             _ => {}
         }
         Action::SettingsChanged
@@ -235,6 +239,7 @@ impl OptionList {
                 Fullscreen,
                 Mipmap,
                 Shadows,
+                ShaderPacks,
             ],
             first_full: false,
             w: Widgets::default(),
@@ -640,6 +645,255 @@ impl Screen for ControlsScreen {
                     self.layout(cx);
                     Action::SettingsChanged
                 }
+            }
+            _ => Action::None,
+        }
+    }
+}
+
+/// Packs de shaders Ferrocube (Options vidéo) : liste, « Aucun », réglages du pack actif,
+/// recharger, ouvrir le dossier. Le choix est enregistré dans `options.json`.
+pub struct ShaderPacksScreen {
+    w: Widgets,
+    scroll: i32,
+    size: (i32, i32),
+    packs: Vec<crate::render::shaderpack::PackEntry>,
+    /// Erreur de validation hors GPU du pack choisi : (pack, message).
+    cpu_error: Option<(String, String)>,
+    /// Résultat de la dernière action (rechargement, ouverture du dossier).
+    message: Option<String>,
+}
+
+const SP_NONE: u32 = 0;
+const SP_PACK: u32 = 1;
+const SP_PARAM: u32 = 200;
+const SP_RELOAD: u32 = 990;
+const SP_OPEN: u32 = 991;
+const SP_DONE: u32 = 992;
+const SP_ROW: i32 = 24;
+
+impl ShaderPacksScreen {
+    pub fn new() -> Self {
+        ShaderPacksScreen { w: Widgets::default(), scroll: 0, size: (0, 0), packs: Vec::new(), cpu_error: None, message: None }
+    }
+    fn bottom(&self) -> i32 {
+        self.size.1 - 66
+    }
+    fn current<'a>(&'a self, cx: &Cx) -> Option<&'a crate::render::shaderpack::Manifest> {
+        let id = &cx.settings.shader_pack;
+        self.packs.iter().find(|p| &p.id == id).and_then(|p| p.manifest.as_ref().ok())
+    }
+    /// Relit le dossier et valide le pack choisi (analyse + validation naga, sans GPU).
+    fn rescan(&mut self, cx: &Cx) {
+        let dir = cx.paths.shaderpacks();
+        self.packs = crate::render::shaderpack::list_packs(&dir);
+        let id = cx.settings.shader_pack.clone();
+        self.cpu_error = if id.is_empty() { None } else { crate::render::shaderpack::load_pack(&dir, &id).err().map(|e| (id, e)) };
+    }
+    fn param_label(p: &crate::render::shaderpack::ParamDecl, v: f32) -> String {
+        if p.step >= 1.0 {
+            format!("{} : {}", p.label, v.round() as i32)
+        } else {
+            format!("{} : {:.2}", p.label, v)
+        }
+    }
+    fn param_value(cx: &Cx, p: &crate::render::shaderpack::ParamDecl) -> f32 {
+        let v = cx.settings.shader_params.get(&cx.settings.shader_pack).and_then(|m| m.get(&p.id)).copied();
+        p.snap(v.unwrap_or(p.default))
+    }
+    fn content_height(&self, cx: &Cx) -> i32 {
+        let mut rows = 1 + self.packs.len() as i32;
+        if let Some(m) = self.current(cx) {
+            if !m.params.is_empty() {
+                rows += 1 + (m.params.len() as i32 + 1) / 2;
+            }
+        }
+        rows * SP_ROW + 8
+    }
+    fn layout(&mut self, cx: &mut Cx) {
+        let (w, h) = self.size;
+        let (top, bottom) = (32, self.bottom());
+        let focus = self.w.focused_id();
+        self.w.clear();
+        let active = cx.settings.shader_pack.clone();
+        let mut y = top + 4 - self.scroll;
+        let vis = |y: i32| y >= top && y + 20 <= bottom;
+        let b = self.w.button(SP_NONE, w / 2 - 155, y, 310, 20, if active.is_empty() { "> Aucun <" } else { "Aucun" });
+        b.visible = vis(y);
+        if active.is_empty() {
+            b.color = Some(0xFFFF_FF55);
+        }
+        y += SP_ROW;
+        for (i, p) in self.packs.iter().enumerate() {
+            let (label, color) = match &p.manifest {
+                Ok(m) if p.id == active => (format!("> {} <", m.name), Some(0xFFFF_FF55)),
+                Ok(m) => (m.name.clone(), None),
+                Err(_) => (format!("{} (pack.json invalide)", p.id), Some(0xFFFF_5555)),
+            };
+            let b = self.w.button(SP_PACK + i as u32, w / 2 - 155, y, 310, 20, &label);
+            b.visible = vis(y);
+            b.color = color;
+            y += SP_ROW;
+        }
+        if let Some(m) = self.current(cx).cloned() {
+            if !m.params.is_empty() {
+                y += SP_ROW;
+                for (j, p) in m.params.iter().enumerate() {
+                    let (x, yy) = (w / 2 - 155 + (j as i32 % 2) * 160, y + (j as i32 / 2) * SP_ROW);
+                    let v = Self::param_value(cx, p);
+                    let t = ((v - p.min) / (p.max - p.min)) as f64;
+                    let s = self.w.slider(SP_PARAM + j as u32, x, yy, 150, &Self::param_label(p, v), t);
+                    s.visible = vis(yy);
+                }
+            }
+        }
+        self.w.button(SP_RELOAD, w / 2 - 155, h - 27, 100, 20, "Recharger");
+        self.w.button(SP_OPEN, w / 2 - 50, h - 27, 100, 20, "Ouvrir le dossier");
+        self.w.button(SP_DONE, w / 2 + 55, h - 27, 100, 20, "Terminé");
+        if let Some(f) = focus {
+            self.w.set_focus(f);
+        }
+    }
+    /// Lignes d'état : message d'action, erreur (rouge) ou description du pack actif.
+    fn status_lines(&self, cx: &Cx) -> Vec<(String, u32)> {
+        let mut out = Vec::new();
+        if let Some(m) = &self.message {
+            out.push((m.clone(), 0xFFFFFF));
+        }
+        let id = &cx.settings.shader_pack;
+        let gpu = crate::render::shaderpack::status();
+        if let Some((pid, e)) = self.cpu_error.as_ref().filter(|(pid, _)| pid == id) {
+            out.push((format!("Pack « {pid} » refusé : {e}"), 0xFF5555));
+        } else if let Some(e) = gpu.error.as_ref().filter(|_| &gpu.id == id) {
+            out.push((format!("Pack « {id} » refusé : {e}"), 0xFF5555));
+        } else if id.is_empty() {
+            out.push(("Aucun pack : rendu d'origine, aucune passe supplémentaire.".into(), 0xA0A0A0));
+        } else if let Some(m) = self.current(cx) {
+            let by = if m.author.is_empty() { String::new() } else { format!(" (par {})", m.author) };
+            out.push((format!("{}{by} : {}", m.name, m.description), 0xA0A0A0));
+        } else {
+            out.push((format!("Pack « {id} » introuvable dans le dossier shaderpacks."), 0xFF5555));
+        }
+        out
+    }
+}
+
+/// Coupe un texte en lignes de largeur `max` (pixels GUI).
+fn wrap(ui: &Ui, text: &str, max: i32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        if ui.width(&next) > max && !cur.is_empty() {
+            lines.push(std::mem::take(&mut cur));
+            cur = word.to_string();
+        } else {
+            cur = next;
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+impl Default for ShaderPacksScreen {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Screen for ShaderPacksScreen {
+    fn name(&self) -> &'static str {
+        "shader_packs"
+    }
+    fn init(&mut self, cx: &mut Cx, w: i32, h: i32) {
+        self.size = (w, h);
+        self.rescan(cx);
+        self.layout(cx);
+    }
+    fn widgets(&mut self) -> Option<&mut Widgets> {
+        Some(&mut self.w)
+    }
+    fn render(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        let (w, h) = (ui.w(), ui.h());
+        let bottom = self.bottom();
+        if cx.in_world() {
+            ui.ingame_darken();
+        } else {
+            super::worlds::draw_list_frame(ui, 32, bottom, self.scroll);
+        }
+        ui.centered("Packs de shaders", w / 2, 8, 0xFFFFFF);
+        ui.centered("Format Ferrocube (WGSL) : packs OptiFine/Iris non compatibles", w / 2, 19, 0xA0A0A0);
+        if let Some(m) = self.current(cx) {
+            if !m.params.is_empty() {
+                let y = 32 + 4 - self.scroll + (1 + self.packs.len() as i32) * SP_ROW + 6;
+                if y >= 32 && y + 9 <= bottom {
+                    ui.centered(&format!("Réglages : {}", m.name), w / 2, y, 0xFFFFFF);
+                }
+            }
+        }
+        super::worlds::draw_scrollbar(ui, w / 2 + 160, 32, bottom, self.scroll, self.content_height(cx));
+        let mut y = bottom + 4;
+        'outer: for (text, color) in self.status_lines(cx) {
+            for line in wrap(ui, &text, w - 20) {
+                if y + 9 > h - 30 {
+                    break 'outer;
+                }
+                ui.centered(&line, w / 2, y, color);
+                y += 10;
+            }
+        }
+        self.w.render(ui);
+    }
+    fn scroll(&mut self, cx: &mut Cx, _x: i32, _y: i32, delta: f64) -> Action {
+        let max = (self.content_height(cx) - (self.bottom() - 32)).max(0);
+        self.scroll = (self.scroll - (delta * 12.5) as i32).clamp(0, max);
+        self.layout(cx);
+        Action::None
+    }
+    fn on_widget(&mut self, cx: &mut Cx, ev: Event) -> Action {
+        use crate::render::shaderpack;
+        match ev {
+            Event::Click(SP_DONE) => Action::Pop,
+            Event::Click(SP_NONE) => {
+                cx.settings.shader_pack.clear();
+                self.cpu_error = None;
+                self.message = None;
+                self.layout(cx);
+                Action::SettingsChanged
+            }
+            Event::Click(SP_RELOAD) => {
+                self.rescan(cx);
+                shaderpack::request_reload();
+                self.message = Some(format!("Dossier relu : {} pack(s), pack actif recompilé.", self.packs.len()));
+                self.layout(cx);
+                Action::None
+            }
+            Event::Click(SP_OPEN) => {
+                let dir = cx.paths.shaderpacks();
+                self.message = Some(match shaderpack::open_folder(&dir) {
+                    Ok(()) => format!("Dossier ouvert : {}", dir.display()),
+                    Err(e) => format!("Impossible d'ouvrir {} : {e}", dir.display()),
+                });
+                Action::None
+            }
+            Event::Click(id) if (SP_PACK..SP_PARAM).contains(&id) => {
+                let Some(p) = self.packs.get((id - SP_PACK) as usize) else { return Action::None };
+                cx.settings.shader_pack = p.id.clone();
+                self.message = None;
+                self.rescan(cx);
+                self.layout(cx);
+                Action::SettingsChanged
+            }
+            Event::Slide(id, v) if (SP_PARAM..SP_RELOAD).contains(&id) => {
+                let Some(m) = self.current(cx).cloned() else { return Action::None };
+                let Some(p) = m.params.get((id - SP_PARAM) as usize) else { return Action::None };
+                let val = p.snap(p.min + v as f32 * (p.max - p.min));
+                let pack = cx.settings.shader_pack.clone();
+                cx.settings.shader_params.entry(pack).or_default().insert(p.id.clone(), val);
+                self.w.set_label(id, &Self::param_label(p, val));
+                Action::SettingsChanged
             }
             _ => Action::None,
         }

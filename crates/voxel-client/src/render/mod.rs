@@ -15,6 +15,8 @@ pub mod gpu;
 pub mod mesher;
 pub mod overlay;
 pub mod particles;
+pub mod postfx;
+pub mod shaderpack;
 pub mod sky;
 
 use crate::game::world::ClientWorld;
@@ -50,6 +52,10 @@ pub struct RenderSettings {
     /// Niveaux de mipmap 0..4.
     pub mipmap_levels: u32,
     pub entity_shadows: bool,
+    /// Pack de shaders actif (nom du dossier dans `shaderpacks/`, vide = aucun).
+    pub shader_pack: String,
+    /// Valeurs des paramètres du pack actif (identifiant -> valeur).
+    pub shader_params: std::collections::BTreeMap<String, f32>,
 }
 
 impl Default for RenderSettings {
@@ -64,6 +70,8 @@ impl Default for RenderSettings {
             view_bobbing: true,
             mipmap_levels: 4,
             entity_shadows: true,
+            shader_pack: String::new(),
+            shader_params: Default::default(),
         }
     }
 }
@@ -88,6 +96,8 @@ pub struct RenderView {
     /// Objet tenu en main principale (rendu à la première personne) et animation de coup.
     pub held_item: ItemStack,
     pub swing_progress: f32,
+    /// Main abaissée en première personne (0 = levée, 1 = en bas), `1 - equippedProgress`.
+    pub equip_progress: f32,
     /// Ticks (fractionnaires) d'utilisation continue de l'objet tenu (arc, arbalète...) ; < 0 = aucune.
     pub use_ticks: f32,
     /// Facteur de champ de vision (arc tendu : 1 - 0.15 × charge²).
@@ -122,6 +132,7 @@ impl Default for RenderView {
             breaking: None,
             held_item: ItemStack::EMPTY,
             swing_progress: 0.0,
+            equip_progress: 0.0,
             use_ticks: -1.0,
             fov_scale: 1.0,
             walk_dist: 0.0,
@@ -194,6 +205,16 @@ pub struct WorldRenderer {
     debug_underwater: bool,
     last_demo_tick: u64,
     last_log: Instant,
+    /// Post-traitement du pack de shaders actif (None = aucune passe, aucun coût).
+    post: Option<postfx::PostChain>,
+    /// Pack demandé lors du dernier chargement et génération de rechargement vue.
+    shader_id: Option<String>,
+    shader_gen: u64,
+    /// Pack imposé par `FERROCUBE_SHADERPACK` (captures, mesures).
+    shader_override: Option<String>,
+    post_frame: postfx::PostUniform,
+    /// `FERROCUBE_SHADERPACK_BENCH` : mesure isolée du coût GPU de la chaîne (journal).
+    shader_bench: bool,
 }
 
 const LIGHTMAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -272,7 +293,69 @@ impl WorldRenderer {
             debug_underwater: std::env::var("FERROCUBE_RENDER_UNDERWATER").is_ok(),
             last_demo_tick: u64::MAX,
             last_log: now,
+            post: None,
+            shader_id: None,
+            shader_gen: 0,
+            shader_override: shaderpack::env_override(),
+            post_frame: postfx::PostUniform::default(),
+            shader_bench: std::env::var_os("FERROCUBE_SHADERPACK_BENCH").is_some(),
         }
+    }
+
+    /// Charge le pack demandé si le choix a changé ou si un rechargement a été demandé.
+    fn update_shader_pack(&mut self, gfx: &Gfx, s: &RenderSettings) {
+        let wanted = self.shader_override.clone().unwrap_or_else(|| s.shader_pack.clone());
+        let gen = shaderpack::reload_generation();
+        if self.shader_id.as_deref() == Some(wanted.as_str()) && gen == self.shader_gen {
+            return;
+        }
+        self.shader_id = Some(wanted);
+        self.shader_gen = gen;
+        let _ = self.load_shader_pack(gfx);
+    }
+
+    /// (Re)charge le pack courant ; en cas d'échec, aucun post-traitement et l'erreur est publiée.
+    fn load_shader_pack(&mut self, gfx: &Gfx) -> Result<String, String> {
+        self.post = None;
+        let id = self.shader_id.clone().unwrap_or_default();
+        if id.is_empty() {
+            shaderpack::set_status(shaderpack::Status::default());
+            return Ok("Packs de shaders : aucun".into());
+        }
+        let res = shaderpack::packs_dir()
+            .ok_or_else(|| "dossier shaderpacks inconnu".to_string())
+            .and_then(|dir| shaderpack::load_pack(&dir, &id))
+            .and_then(|pack| postfx::PostChain::new(gfx, &pack));
+        match res {
+            Ok(chain) => {
+                let msg = format!("Pack de shaders « {} » chargé", chain.name);
+                log::info!("{msg}");
+                shaderpack::set_status(shaderpack::Status { id, name: chain.name.clone(), error: None });
+                self.post = Some(chain);
+                Ok(msg)
+            }
+            Err(e) => {
+                let msg = format!("Pack de shaders « {id} » refusé : {e}");
+                log::warn!("{msg}");
+                shaderpack::set_status(shaderpack::Status { id, name: String::new(), error: Some(e) });
+                Err(msg)
+            }
+        }
+    }
+
+    /// Rechargement à chaud (F3+T, bouton « Recharger ») : relit le dossier et recompile le pack actif.
+    pub fn reload_shader_pack(&mut self, gfx: &Gfx, paths: &crate::paths::GamePaths) -> Result<String, String> {
+        shaderpack::set_packs_dir(paths.shaderpacks());
+        self.shader_gen = shaderpack::request_reload();
+        if self.shader_id.is_none() {
+            self.shader_id = Some(self.shader_override.clone().unwrap_or_default());
+        }
+        self.load_shader_pack(gfx)
+    }
+
+    /// Nom du pack de shaders actif (écran F3).
+    pub fn shader_pack_name(&self) -> Option<&str> {
+        self.post.as_ref().map(|p| p.name.as_str())
     }
 
     fn terrain_gpu(gfx: &Gfx, g: &GpuCtx, atlas: &AtlasGpu, lightmap: &wgpu::TextureView) -> TerrainGpu {
@@ -510,6 +593,7 @@ impl WorldRenderer {
             self.rebuild_terrain_group(gfx);
         }
         self.applied = Some(s.clone());
+        self.update_shader_pack(gfx, s);
         self.dimension = view.dimension;
         self.chunks.opts = opts;
         let events = world.take_render_events();
@@ -589,6 +673,33 @@ impl WorldRenderer {
         gfx.queue.write_buffer(&self.g.globals_buffer, 0, bytemuck::bytes_of(&globals));
         // Lightmap (LightTexture) recalculée à chaque frame : jour/nuit sans remaillage.
         let sun = env::sun_brightness(env::celestial_angle(world.day_time, 1.0, dim), world.rain, world.thunder);
+        if let Some(post) = &self.post {
+            // Entrées des packs de shaders (même direction du soleil que `SkyRenderer`).
+            let sun_dir = (Mat4::from_rotation_y(-90f32.to_radians()) * Mat4::from_rotation_x((angle * 360.0).to_radians()))
+                .transform_vector3(Vec3::Y);
+            let dim_id = match dim {
+                Dimension::Overworld => 0.0,
+                Dimension::Nether => 1.0,
+                _ => 2.0,
+            };
+            let secs = self.ticks as f32 / 20.0 + self.tick_acc.as_secs_f32().min(0.05);
+            let flag = |b: bool| if b { 1.0 } else { 0.0 };
+            self.post_frame = postfx::PostUniform {
+                resolution: [0.0; 4],
+                scene_size: [0.0; 4],
+                time: [secs, self.frames as f32, (world.day_time % 24000) as f32 / 24000.0, env::moon_phase(world.day_time, dim) as f32],
+                camera_pos: [view.eye.x as f32, view.eye.y as f32, view.eye.z as f32, flag(view.eye_in_water)],
+                camera_dir: [cam.forward.x, cam.forward.y, cam.forward.z, flag(view.eye_in_lava)],
+                sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, angle],
+                world: [world.rain, world.thunder, dim_id, sun],
+                fog_color: globals.fog_color,
+                sky_color: globals.sky_color,
+                fog: fog_params,
+                view_proj: globals.view_proj,
+                inv_view_proj: globals.inv_view_proj,
+                params: post.param_values(&s.shader_params),
+            };
+        }
         let lm = env::lightmap(dim, sun, self.torch_flicker, s.brightness, view.night_vision);
         gfx.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -639,7 +750,16 @@ impl WorldRenderer {
             gfx.queue.write_buffer(&self.hand_globals, 0, bytemuck::bytes_of(&hg));
             let eb = BlockPos::from_vec(view.eye);
             let light = [world.block_light(eb) * 16, world.sky_light(eb) * 16];
-            self.entities.build_hand(&rot, &bob, &view.held_item, view.swing_progress, view.use_ticks, light, &self.tables);
+            self.entities.build_hand(
+                &rot,
+                &bob,
+                &view.held_item,
+                view.swing_progress,
+                view.equip_progress,
+                view.use_ticks,
+                light,
+                &self.tables,
+            );
         }
         self.entities.upload(gfx);
         self.camera = Some(cam);
@@ -655,10 +775,19 @@ impl WorldRenderer {
         _view: &RenderView,
     ) {
         let c = self.clear;
+        // Pack de shaders actif : le monde est dessiné dans une texture intermédiaire, puis
+        // post-traité vers `target`. Sans pack : rendu direct, aucune passe supplémentaire.
+        let use_post = self.camera.is_some() && self.post.is_some();
+        if use_post {
+            if let Some(p) = self.post.as_mut() {
+                p.ensure_size(gfx);
+            }
+        }
+        let scene_target = if use_post { self.post.as_ref().and_then(|p| p.scene_view()).unwrap_or(target) } else { target };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("monde"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
+                view: scene_target,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color { r: c[0] as f64, g: c[1] as f64, b: c[2] as f64, a: 1.0 }),
@@ -692,6 +821,26 @@ impl WorldRenderer {
         self.chunks.draw_layer(&mut pass, mesher::TRANSLUCENT);
         self.sky.draw_clouds(&mut pass, &self.g.globals);
         drop(pass);
+        if use_post {
+            // La main est dessinée après le post-traitement : la profondeur lue par le pack
+            // reste celle du monde (pas de brouillard ni de rayons appliqués à la main).
+            if let Some(p) = self.post.as_ref() {
+                if self.shader_bench && self.frames >= 600 && self.frames.is_multiple_of(300) {
+                    // Mesure : 200 exécutions de la chaîne seule, GPU vidé avant et après.
+                    let _ = gfx.device.poll(wgpu::Maintain::Wait);
+                    let t = Instant::now();
+                    let mut enc = gfx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("shaderpack bench") });
+                    for _ in 0..200 {
+                        p.run(gfx, &mut enc, &gfx.depth, target, &self.post_frame);
+                    }
+                    gfx.queue.submit(Some(enc.finish()));
+                    let _ = gfx.device.poll(wgpu::Maintain::Wait);
+                    let ms = t.elapsed().as_secs_f64() * 1000.0 / 200.0;
+                    log::info!("shaderpack bench {} {}x{} : {ms:.3} ms par image", p.id, gfx.size().0, gfx.size().1);
+                }
+                p.run(gfx, encoder, &gfx.depth, target, &self.post_frame);
+            }
+        }
         if self.draw_hand {
             // Vanilla efface la profondeur avant de dessiner la main.
             let mut hp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -720,8 +869,11 @@ impl WorldRenderer {
             let wall = self.last_log.elapsed().as_secs_f64() * 1000.0 / 30.0;
             self.last_log = Instant::now();
             log::debug!(
-                "rendu : frame {} ({wall:.1} ms/frame mur) visibles {} construites {} en attente {} draw calls {} quads {} maillage moyen {:.2} ms cpu {:.1} ms",
+                "rendu : frame {} ({wall:.2} ms/frame mur) {}x{} shaders {} visibles {} construites {} en attente {} draw calls {} quads {} maillage moyen {:.2} ms cpu {:.1} ms",
                 self.frames,
+                gfx.size().0,
+                gfx.size().1,
+                self.post.as_ref().map(|p| p.id.as_str()).unwrap_or("aucun"),
                 t.visible_sections,
                 t.built_sections,
                 t.pending + t.in_flight,

@@ -756,6 +756,26 @@ mod tests {
     }
 
     #[test]
+    fn right_click_equips_armor_into_an_empty_slot() {
+        let mut l = level();
+        let mut p = player(GameMode::Survival);
+        hold(&mut p, ItemStack::of("iron_chestplate", 1));
+        p.handle_use_item(&mut l, Hand::Main);
+        assert_eq!(p.inv.armor[2].name(), "iron_chestplate", "plastron équipé");
+        assert!(p.inv.main[0].is_empty(), "retiré de la main");
+        // Emplacement déjà occupé : rien ne change.
+        hold(&mut p, ItemStack::of("diamond_chestplate", 1));
+        p.handle_use_item(&mut l, Hand::Main);
+        assert_eq!(p.inv.armor[2].name(), "iron_chestplate");
+        assert_eq!(p.inv.main[0].name(), "diamond_chestplate");
+        // En visant un bloc (UseItemOn) : même effet, sans poser de bloc.
+        hold(&mut p, ItemStack::of("golden_boots", 1));
+        let below = voxel_core::BlockPos::from_vec(p.body.pos).down();
+        p.handle_use_item_on(&mut l, below, voxel_core::Direction::Up, glam::Vec3::new(0.5, 1.0, 0.5), Hand::Main, &[]);
+        assert_eq!(p.inv.armor[0].name(), "golden_boots");
+    }
+
+    #[test]
     fn spawn_egg_spawns_its_mob_on_the_clicked_face() {
         let mut l = level();
         let mut p = player(GameMode::Survival);

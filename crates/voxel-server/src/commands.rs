@@ -245,26 +245,70 @@ pub fn execute(server: &mut Server, sender: Option<usize>, line: &str) -> Vec<St
             server.send_weather();
             vec![format!("Météo : {}", args[1])]
         }
+        "clear" => {
+            // `/clear [cibles] [objet]` : vide l'inventaire (ou retire un objet) ; compte les objets retirés.
+            let who = match targets(server, args.get(1).copied()) {
+                Ok(t) => t,
+                Err(e) => return vec![e],
+            };
+            let filter = args.get(2).map(|n| n.strip_prefix("minecraft:").unwrap_or(n).to_string());
+            who.into_iter()
+                .map(|i| {
+                    let s = &mut server.sessions[i];
+                    let inv = &mut s.p.inv;
+                    let mut removed = 0u32;
+                    for st in inv.main.iter_mut().chain(inv.armor.iter_mut()).chain(std::iter::once(&mut inv.offhand)) {
+                        if !st.is_empty() && filter.as_deref().map(|f| st.name() == f).unwrap_or(true) {
+                            removed += st.count as u32;
+                            *st = ItemStack::EMPTY;
+                        }
+                    }
+                    s.p.send_inventory();
+                    if removed == 0 {
+                        format!("Aucun objet trouvé chez {}", s.p.name)
+                    } else {
+                        format!("{removed} objet(s) retiré(s) de l'inventaire de {}", s.p.name)
+                    }
+                })
+                .collect()
+        }
         "summon" => {
             // `/summon <entité> [x y z]` (créatures de ce jeu ; pas de NBT).
             let Some(kind_name) = args.get(1) else { return vec!["Usage : /summon <entité> [x y z]".into()] };
-            let Some(kind) = voxel_game::mob::MobKind::from_name(kind_name) else {
+            let kind_name = kind_name.strip_prefix("minecraft:").unwrap_or(kind_name);
+            let kind = voxel_game::mob::MobKind::from_name(kind_name);
+            if kind.is_none() && !matches!(kind_name, "end_crystal" | "ender_dragon") {
                 return vec![format!("Entité inconnue : {kind_name}")];
-            };
+            }
             let Some(i) = sender.filter(|&i| i < server.sessions.len()) else { return vec!["Commande réservée aux joueurs".into()] };
             let base = server.sessions[i].p.body.pos;
             let dim = server.sessions[i].p.dimension;
             let pos = if args.len() >= 5 {
                 match (coord(base.x, args[2]), coord(base.y, args[3]), coord(base.z, args[4])) {
-                    (Some(x), Some(y), Some(z)) if x.abs() < 3.0e7 && z.abs() < 3.0e7 && (-64.0..1024.0).contains(&y) => DVec3::new(x, y, z),
+                    (Some(x), Some(y), Some(z)) if x.abs() < 3.0e7 && z.abs() < 3.0e7 && (-64.0..1024.0).contains(&y) => {
+                        DVec3::new(x, y, z)
+                    }
                     _ => return vec!["Coordonnées invalides".into()],
                 }
             } else {
                 base
             };
             let Some(w) = server.worlds.get_mut(&dim) else { return vec!["Dimension non chargée".into()] };
-            voxel_game::mob::spawn_mob(&mut w.level, kind, pos, 0.0);
-            vec![format!("Nouvelle entité {} invoquée", kind.type_name())]
+            match kind {
+                Some(kind) => {
+                    voxel_game::mob::spawn_mob(&mut w.level, kind, pos, 0.0);
+                }
+                // Cristal de l'End, dragon (hors combat de l'End : non géré par le gestionnaire).
+                None => {
+                    voxel_game::end::summon(&mut w.level, kind_name, pos);
+                }
+            }
+            vec![format!("Nouvelle entité {kind_name} invoquée")]
+        }
+        "kill" if args.get(1).is_some_and(|a| a.starts_with("@e[type=") && a.contains("ender_dragon")) => {
+            let dim = sender.filter(|&i| i < server.sessions.len()).map(|i| server.sessions[i].p.dimension).unwrap_or(Dimension::End);
+            let n = server.worlds.get_mut(&dim).map(|w| voxel_game::end::kill_dragons(&mut w.level)).unwrap_or(0);
+            vec![format!("{n} entité(s) tuée(s)")]
         }
         "kill" => match targets(server, args.get(1).copied()) {
             Ok(t) => t

@@ -76,6 +76,8 @@ impl Default for ServerOptions {
 pub struct Control {
     pub stop: AtomicBool,
     pub(crate) logins: Sender<PendingLogin>,
+    /// Statut public (liste multijoueur), partagé avec l'écoute TCP.
+    pub(crate) status: crate::net::SharedStatus,
     pub console: Sender<String>,
     pub running: AtomicBool,
 }
@@ -150,6 +152,7 @@ pub struct Server {
     console_tx: Sender<String>,
     pub(crate) opts: ServerOptions,
     pub(crate) accounts: Arc<crate::accounts::Accounts>,
+    pub(crate) status: crate::net::SharedStatus,
     pub(crate) tick: u64,
     pub(crate) stop_requested: bool,
     pub stats: TickStats,
@@ -220,6 +223,9 @@ impl Server {
             stores.insert(dim, Arc::new(RegionStore::new(storage::dimension_dir(dir, dim))));
             let mut level = Level::new(dim, meta.seed);
             level.portals = crate::dimension::load_poi(dir, dim);
+            if dim == Dimension::End {
+                crate::dimension::load_fight(dir, &mut level, meta.seed);
+            }
             level.rules = meta.rules.clone();
             level.difficulty = meta.difficulty;
             level.time = meta.world_age;
@@ -291,6 +297,15 @@ impl Server {
             console,
             console_tx,
             accounts: Arc::new(crate::accounts::Accounts::load(opts.accounts_file.clone(), opts.require_password)),
+            status: Arc::new(std::sync::Mutex::new(voxel_net::status::ServerStatus {
+                motd: opts.motd.clone(),
+                online: 0,
+                max: opts.max_players as u32,
+                sample: Vec::new(),
+                protocol: voxel_net::PROTOCOL_VERSION,
+                version: format!("Ferrocube {} (Java 1.16.5)", env!("CARGO_PKG_VERSION")),
+                password: opts.require_password,
+            })),
             opts,
             tick: 0,
             stop_requested: false,
@@ -307,13 +322,14 @@ impl Server {
         Arc::new(Control {
             stop: AtomicBool::new(false),
             logins: self.logins_tx.clone(),
+            status: self.status.clone(),
             console: self.console_tx.clone(),
             running: AtomicBool::new(true),
         })
     }
 
     pub fn bind(&mut self, addr: std::net::SocketAddr) -> Result<std::net::SocketAddr, ServerError> {
-        let l = Listener::bind(addr, self.logins_tx.clone(), self.accounts.clone())
+        let l = Listener::bind(addr, self.logins_tx.clone(), self.accounts.clone(), self.status.clone())
             .map_err(|e| ServerError::Io(format!("bind {addr} : {e}")))?;
         let a = l.addr;
         self.listener = Some(l);
@@ -386,6 +402,7 @@ impl Server {
         self.process_messages();
         self.apply_plugin_actions();
         self.process_portals();
+        self.tick_end_fight();
         self.tick_time();
         self.manage_chunks();
         // Tick des niveaux habités.
@@ -1127,6 +1144,13 @@ impl Server {
     }
 
     fn keepalive(&mut self) {
+        // Statut public (liste multijoueur) rafraîchi chaque seconde.
+        if self.tick.is_multiple_of(20) {
+            if let Ok(mut st) = self.status.lock() {
+                st.online = self.sessions.len() as u32;
+                st.sample = self.sessions.iter().take(12).map(|s| s.p.name.clone()).collect();
+            }
+        }
         // Latences mises à jour : diffusées à tous (`PlayerListItem UPDATE_LATENCY`).
         let pings: Vec<(EntityId, u32)> =
             self.sessions.iter_mut().filter_map(|s| std::mem::take(&mut s.ping_dirty).then_some((s.p.id, s.ping_ms))).collect();
@@ -1176,6 +1200,9 @@ impl Server {
         let mut n = 0;
         for (dim, w) in self.worlds.iter_mut() {
             crate::dimension::save_poi(&self.dir, *dim, &w.level.portals);
+            if *dim == Dimension::End {
+                crate::dimension::save_fight(&self.dir, &w.level);
+            }
             let all: FxHashSet<ChunkPos> = w.level.chunks.keys().copied().collect();
             let mut ents = voxel_game::entity::save_chunk_entities(&w.level, &all);
             for c in w.level.chunks.values_mut() {

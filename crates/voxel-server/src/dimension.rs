@@ -2,14 +2,47 @@
 //! destination (jetons de chunk), recherche/création du portail, plateforme de l'End, `S2C::Respawn`
 //! puis flux de chunks de la nouvelle dimension. Persistance de l'index de portails (`poi.json`).
 //!
-//! Retour de l'End : le portail de sortie n'existe pas (pas de dragon) ; on revient par la mort
-//! (réapparition en Overworld) ou par `/dimension overworld`.
+//! Retour de l'End : portail de sortie (activé à la mort du dragon) vers le point d'apparition, ou
+//! la mort, ou `/dimension overworld`. Passerelles de l'End : téléportation dans la dimension après
+//! chargement des chunks de sortie. Combat du dragon : ticket des chunks -8..8 autour de l'origine
+//! et persistance (`DIM1/dragon_fight.json`).
 use crate::server::{respawn_point, Server};
 use std::path::Path;
 use voxel_core::glam::DVec3;
 use voxel_core::{BlockPos, ChunkPos, Dimension};
+use voxel_game::end::fight::{DragonFight, FightSave};
+use voxel_game::end::gateway::{self, Step as GwStep};
 use voxel_game::portal::{self, PortalIndex, PortalKind, PortalRect, PortalRequest};
+use voxel_game::Level;
 use voxel_net::{EntityId, S2C};
+
+/// Charge l'état du combat de l'End (absent ou illisible : combat neuf).
+pub fn load_fight(dir: &Path, level: &mut Level, seed: i64) {
+    let path = crate::storage::dimension_dir(dir, Dimension::End).join("dragon_fight.json");
+    let Ok(b) = std::fs::read(&path) else { return };
+    match serde_json::from_slice::<FightSave>(&b) {
+        Ok(s) if s.version <= voxel_game::end::fight::FIGHT_FORMAT_VERSION => {
+            level.end_fight = Some(Box::new(DragonFight::from_save(seed, &s)));
+        }
+        Ok(s) => log::error!("{} : format {} plus récent, ignoré", path.display(), s.version),
+        Err(e) => log::error!("{} illisible ({e}) : combat neuf", path.display()),
+    }
+}
+
+/// Sauvegarde l'état du combat de l'End.
+pub fn save_fight(dir: &Path, level: &Level) {
+    let Some(f) = &level.end_fight else { return };
+    let d = crate::storage::dimension_dir(dir, Dimension::End);
+    let _ = std::fs::create_dir_all(&d);
+    match serde_json::to_vec_pretty(&f.to_save()) {
+        Ok(data) => {
+            if let Err(e) = crate::storage::write_atomic(&d.join("dragon_fight.json"), &data) {
+                log::error!("dragon_fight.json : {e}");
+            }
+        }
+        Err(e) => log::error!("dragon_fight.json : {e}"),
+    }
+}
 
 /// Transfert en cours pour un joueur.
 pub struct Pending {
@@ -58,6 +91,15 @@ pub fn save_poi(dir: &Path, dim: Dimension, idx: &PortalIndex) {
 }
 
 impl Server {
+    /// Ticket `DRAGON` : garde chargés les chunks -8..8 de l'origine de l'End tant que des joueurs
+    /// sont dans la zone du combat.
+    pub(crate) fn tick_end_fight(&mut self) {
+        let wants = self.worlds.get(&Dimension::End).and_then(|w| w.level.end_fight.as_ref()).map(|f| f.wants_origin()).unwrap_or(false);
+        if wants {
+            self.want(Dimension::End, &DragonFight::origin_chunks());
+        }
+    }
+
     /// Prend les demandes des joueurs et fait avancer les transferts.
     pub(crate) fn process_portals(&mut self) {
         for s in &self.sessions {
@@ -106,6 +148,28 @@ impl Server {
             (p.dimension, p.body.pos, p.body.yaw, p.dead)
         };
         let dest = t.req.dest;
+        if let (PortalKind::Gateway(gw), false) = (t.req.kind, dead) {
+            let step = match self.worlds.get_mut(&src) {
+                Some(w) => gateway::teleport_step(&mut w.level, gw),
+                None => GwStep::Done(None),
+            };
+            return match step {
+                GwStep::Wait(cs) => {
+                    self.want(src, &cs);
+                    Step::Wait
+                }
+                GwStep::Done(at) => {
+                    let p = &mut self.sessions[si].p;
+                    p.portal.request = None;
+                    if let Some(at) = at {
+                        p.teleport(at);
+                        p.body.fall_distance = 0.0;
+                        log::info!("{} : passerelle {} {} {} -> {:.1} {:.1} {:.1}", p.name, gw.x, gw.y, gw.z, at.x, at.y, at.z);
+                    }
+                    Step::Done
+                }
+            };
+        }
         if dest == src && !dead {
             self.sessions[si].p.portal.request = None;
             return Step::Done;

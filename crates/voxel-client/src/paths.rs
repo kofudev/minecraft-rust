@@ -10,7 +10,15 @@ impl GamePaths {
     pub fn new(explicit: Option<PathBuf>) -> GamePaths {
         let root = explicit.or_else(|| std::env::var_os("FERROCUBE_DIR").map(PathBuf::from)).unwrap_or_else(default_root);
         let _ = std::fs::create_dir_all(&root);
-        GamePaths { root }
+        let paths = GamePaths { root };
+        // Packs de shaders : exemples copiés au premier lancement, dossier connu du rendu.
+        crate::render::shaderpack::install_builtin(&paths.shaderpacks());
+        crate::render::shaderpack::set_packs_dir(paths.shaderpacks());
+        paths
+    }
+    /// Packs de shaders Ferrocube (un dossier par pack, voir docs/SHADERS.md).
+    pub fn shaderpacks(&self) -> PathBuf {
+        self.root.join("shaderpacks")
     }
     pub fn saves(&self) -> PathBuf {
         self.root.join("saves")

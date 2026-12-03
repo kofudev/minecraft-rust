@@ -287,7 +287,7 @@ impl EntityRenderer {
                 textures.insert(name.clone(), g.texture_group(gfx, img, false, name));
             }
         }
-        for name in ["environment/rain", "environment/snow"] {
+        for name in ["environment/rain", "environment/snow", "entity/beacon_beam", "entity/end_crystal/end_crystal_beam"] {
             let tex = gfx.create_texture_rgba(name, assets.texture(name), 1);
             textures.insert(name.to_string(), g.group_for_view(gfx, &tex.create_view(&Default::default()), &g.nearest_repeat));
         }
@@ -389,11 +389,15 @@ impl EntityRenderer {
                 continue;
             }
             let pos = e.render_pos(pt);
-            if pos.distance_squared(eye) > 128.0 * 128.0 {
+            // Dragon (`ignoreFrustumCheck`) et cristaux (rayons) : visibles de plus loin, boîte large.
+            let big = matches!(&e.kind, EntityKind::Typed { type_name } if type_name == "ender_dragon" || type_name == "end_crystal");
+            let max = if big { 256.0 } else { 128.0 };
+            if pos.distance_squared(eye) > max * max {
                 continue;
             }
             let rel = (pos - eye).as_vec3();
-            if !cam.aabb_visible(rel - Vec3::new(1.5, 0.5, 1.5), rel + Vec3::new(1.5, 3.5, 1.5)) {
+            let half = if big { Vec3::new(10.0, 6.0, 10.0) } else { Vec3::new(1.5, 0.5, 1.5) };
+            if !cam.aabb_visible(rel - half, rel + Vec3::new(half.x, if big { 10.0 } else { 3.5 }, half.z)) {
                 continue;
             }
             self.rendered += 1;
@@ -442,6 +446,18 @@ impl EntityRenderer {
                             * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
                         let tnt = voxel_core::registry().default_state("tnt");
                         self.block_model(tables, tnt, BlockPos::from_vec(pos), &m, light, false);
+                    } else if t == "ender_dragon" {
+                        self.dragon(world, e, eye, rel, pt, light);
+                        shadow = 0.0;
+                    } else if t == "end_crystal" {
+                        self.end_crystal(e, rel, pt, light);
+                    } else if t == "dragon_fireball" {
+                        // `DragonFireballRenderer` : billboard ×2, pleine luminosité.
+                        self.billboard(cam, "entity/enderdragon/dragon_fireball", rel, 2.0, [240, 240]);
+                        shadow = 0.0;
+                    } else if t.starts_with("ender_dragon_part") || t == "area_effect_cloud" {
+                        // Boîtes de visée du dragon ; nuage : particules seulement.
+                        shadow = 0.0;
                     } else if model_for(t).is_some() {
                         shadow = self.living(e, t, rel, pt, light, tables);
                         if let Some(n) = &e.meta.custom_name {
@@ -473,6 +489,7 @@ impl EntityRenderer {
             }
         }
         self.enchant_books(world, cam);
+        self.gateway_beams(world, eye, pt);
     }
 
     /// `EnchantmentTableTileEntityRenderer` : livre flottant au-dessus de chaque table d'enchantement
@@ -1144,6 +1161,7 @@ impl EntityRenderer {
         bob: &Mat4,
         held: &ItemStack,
         swing: f32,
+        equip: f32,
         use_ticks: f32,
         light: [u8; 2],
         tables: &BlockTables,
@@ -1160,7 +1178,7 @@ impl EntityRenderer {
             let f5 = (swing * swing * PI).sin();
             let f6 = (sq * PI).sin();
             let m = *bob
-                * Mat4::from_translation(Vec3::new(f2 + 0.64000005, f3 - 0.6, f4 - 0.71999997))
+                * Mat4::from_translation(Vec3::new(f2 + 0.64000005, f3 - 0.6 - equip * 0.6, f4 - 0.71999997))
                 * Mat4::from_rotation_y(deg(45.0))
                 * Mat4::from_rotation_y(deg(f6 * 70.0))
                 * Mat4::from_rotation_z(deg(f5 * -20.0))
@@ -1220,10 +1238,10 @@ impl EntityRenderer {
             }
             base =
                 base * Mat4::from_translation(Vec3::new(0.0, 0.0, power * 0.04)) * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + power * 0.2));
-            *bob * Mat4::from_translation(Vec3::new(0.56, -0.52, -0.72)) * base * Mat4::from_rotation_y(deg(-45.0))
+            *bob * Mat4::from_translation(Vec3::new(0.56, -0.52 - equip * 0.6, -0.72)) * base * Mat4::from_rotation_y(deg(-45.0))
         } else {
             *bob * Mat4::from_translation(Vec3::new(f5, f6, f10))
-                * Mat4::from_translation(Vec3::new(0.56, -0.52, -0.72))
+                * Mat4::from_translation(Vec3::new(0.56, -0.52 - equip * 0.6, -0.72))
                 * Mat4::from_rotation_y(deg(45.0 + s1 * -20.0))
                 * Mat4::from_rotation_z(deg(s2 * -20.0))
                 * Mat4::from_rotation_x(deg(s2 * -80.0))
@@ -1535,7 +1553,15 @@ fn raster_quads(
 /// Aperçu 3D du joueur de l'inventaire (`InventoryScreen.drawEntityOnScreen`) rasterisé sur le CPU :
 /// modèle `player` + armure, suit la souris. `mx`, `my` = décalage vanilla de la souris
 /// (`guiLeft + 51 - mouseX`, `guiTop + 75 - 50 - mouseY`). Image `w` x `h` (zone 51x72 mise à l'échelle).
-pub fn render_player_preview(assets: &Assets, equipment: &[ItemStack; 6], mx: f32, my: f32, w: u32, h: u32) -> image::RgbaImage {
+pub fn render_player_preview(
+    assets: &Assets,
+    skin: Option<&image::RgbaImage>,
+    equipment: &[ItemStack; 6],
+    mx: f32,
+    my: f32,
+    w: u32,
+    h: u32,
+) -> image::RgbaImage {
     const SS: u32 = 2;
     let (bw, bh) = (w * SS, h * SS);
     let mut buf = image::RgbaImage::new(bw, bh);
@@ -1554,7 +1580,9 @@ pub fn render_player_preview(assets: &Assets, equipment: &[ItemStack; 6], mx: f3
     let tex_of = |name: &str| assets.textures.get(name).unwrap_or_else(|| assets.texture("entity/steve"));
     let mut m = model_for("player").expect("modèle joueur");
     animate(&mut m, "player", &a);
-    raster_quads(&mut buf, &mut depth, &model_quads(&m, &root, false), tex_of("entity/steve"), [1.0; 3], &view, origin, scale, false);
+    // Skin du joueur si elle est connue (skin.png), sinon la skin par défaut.
+    let body = skin.unwrap_or_else(|| tex_of("entity/steve"));
+    raster_quads(&mut buf, &mut depth, &model_quads(&m, &root, false), body, [1.0; 3], &view, origin, scale, false);
     for slot in [5u8, 4, 3, 2] {
         let stack = &equipment[slot as usize];
         let Some(mat) = (!stack.is_empty()).then(|| armor_material(stack.name(), slot)).flatten() else { continue };
@@ -1600,6 +1628,401 @@ pub fn render_player_preview(assets: &Assets, equipment: &[ItemStack; 6], mx: f3
         }
     }
     out
+}
+
+// ------------------------------------------------------------------ End : dragon, cristaux, faisceaux
+
+/// `java.util.Random` (rayons de la mort du dragon, graine 432).
+struct JRand(i64);
+
+impl JRand {
+    fn new(seed: i64) -> Self {
+        JRand((seed ^ 0x5DEECE66D) & ((1 << 48) - 1))
+    }
+    fn next_float(&mut self) -> f32 {
+        self.0 = (self.0.wrapping_mul(0x5DEECE66D).wrapping_add(0xB)) & ((1 << 48) - 1);
+        ((self.0 >> (48 - 24)) as i32) as f32 / (1 << 24) as f32
+    }
+}
+
+/// `MathHelper.rotWrap` (double -> float, degrés).
+fn rot_wrap(a: f64) -> f32 {
+    wrap_deg(a as f32)
+}
+
+const DEG: f32 = PI / 180.0;
+
+/// Parties du dragon par groupe de rendu.
+const DRAGON_HEAD: &[&str] = &["head", "jaw"];
+const DRAGON_LIMBS: &[&str] = &[
+    "left_wing",
+    "left_wing_tip",
+    "left_front_leg",
+    "left_front_leg_tip",
+    "left_front_foot",
+    "left_hind_leg",
+    "left_hind_leg_tip",
+    "left_hind_foot",
+    "right_wing",
+    "right_wing_tip",
+    "right_front_leg",
+    "right_front_leg_tip",
+    "right_front_foot",
+    "right_hind_leg",
+    "right_hind_leg_tip",
+    "right_hind_foot",
+];
+
+fn set_part(m: &mut EntityModel, name: &str, pivot: Option<Vec3>, rot: Vec3) {
+    if let Some(p) = m.part_mut(name) {
+        if let Some(pv) = pivot {
+            p.pivot = pv;
+        }
+        p.rot = rot;
+    }
+}
+
+impl EntityRenderer {
+    /// Émet les parties `names` (et seulement elles) du modèle, avec la couche de base et les yeux.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_group(&mut self, m: &mut EntityModel, names: &[&str], root: &Mat4, light: [u8; 2], hurt: bool, fade: f32, eyes: Option<&str>) {
+        for p in m.parts.iter_mut() {
+            p.visible = names.contains(&p.name);
+        }
+        if fade < 1.0 {
+            self.emit_model_ex(m, root, m.texture, [1.0, 1.0, 1.0, fade], light, hurt, false, true);
+            self.emit_model_ex(m, root, "entity/enderdragon/dragon_exploding", [1.0, 1.0, 1.0, 1.0 - fade], [240, 240], false, false, true);
+        } else {
+            self.emit_model_ex(m, root, m.texture, [1.0; 4], light, hurt, false, false);
+        }
+        if let Some(t) = eyes {
+            self.emit_model_ex(m, root, t, [1.0; 4], [240, 240], false, false, true);
+        }
+    }
+
+    /// `EnderDragonRenderer.render` + `DragonModel.render` : cou (5 vertèbres) et queue (12) suivant
+    /// le tampon de positions, tête et mâchoire, corps incliné, ailes et pattes animées, yeux
+    /// émissifs, rayons de la mort, faisceau de soin vers le cristal.
+    fn dragon(&mut self, world: &ClientWorld, e: &ClientEntity, eye: DVec3, rel: Vec3, pt: f32, light: [u8; 2]) {
+        use voxel_game::end::dragon::{head_part_y_offset, movement_offsets};
+        use voxel_game::end::phase::PhaseType;
+        let Some(a) = e.dragon.as_deref() else { return };
+        if a.ring_index < 0 {
+            return;
+        }
+        let phase = PhaseType::from_id(e.meta.variant as i32).unwrap_or(PhaseType::HoldingPattern);
+        let dead = e.meta.health <= 0.0 && e.meta.max_health > 0.0;
+        let mo = |o: i32| movement_offsets(&a.ring, a.ring_index, o, pt, dead);
+        let pos = e.render_pos(pt);
+        // Sommet du portail (colonne 0,0) pour l'inclinaison de la tête à l'atterrissage/décollage.
+        let top = (0..256).rev().find(|y| !registry().is_air(world.get(BlockPos::new(0, *y, 0)))).map(|y| y + 1).unwrap_or(0);
+        let podium = (DVec3::new(0.5, top as f64 + 0.5, 0.5).distance(pos)) as f32;
+        let hy = |i: i32, x: [f64; 2], y: [f64; 2]| head_part_y_offset(phase, podium, i, x, y);
+        let f = mo(7)[0] as f32;
+        let f1 = (mo(5)[1] - mo(10)[1]) as f32;
+        let base = Mat4::from_translation(rel)
+            * Mat4::from_rotation_y((-f).to_radians())
+            * Mat4::from_rotation_x((f1 * 10.0).to_radians())
+            * Mat4::from_translation(Vec3::new(0.0, 0.0, 1.0))
+            * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0))
+            * Mat4::from_translation(Vec3::new(0.0, -1.501, 0.0));
+        let hurt = e.hurt_ticks > 0;
+        let death = a.death_ticks as f32;
+        let fade = if dead { (1.0 - death / 200.0).clamp(0.0, 1.0) } else { 1.0 };
+        let eyes = Some("entity/enderdragon/dragon_eyes");
+        let mut m = super::entity_models::dragon_model();
+        let anim = a.prev_anim_time + (a.anim_time - a.prev_anim_time) * pt;
+        let tau = 2.0 * PI;
+        set_part(&mut m, "jaw", None, Vec3::new(((anim * tau).sin() + 1.0) * 0.2, 0.0, 0.0));
+        let mut g1 = (anim * tau - 1.0).sin() + 1.0;
+        g1 = (g1 * g1 + g1 * 2.0) * 0.05;
+        let root = base * Mat4::from_translation(Vec3::new(0.0, g1 - 2.0, -3.0)) * Mat4::from_rotation_x((g1 * 2.0).to_radians());
+        let (mut f2, mut f3, mut f4) = (0.0f32, 20.0f32, -12.0f32);
+        let a6 = mo(6);
+        let f6 = rot_wrap(mo(5)[0] - mo(10)[0]);
+        let f7 = rot_wrap(mo(5)[0] + (f6 / 2.0) as f64);
+        let f8 = anim * tau;
+        for i in 0..5 {
+            let a1 = mo(5 - i);
+            let f9 = (i as f32 * 0.45 + f8).cos() * 0.15;
+            let ry = rot_wrap(a1[0] - a6[0]) * DEG * 1.5;
+            let rx = f9 + hy(i, a6, a1) * DEG * 1.5 * 5.0;
+            let rz = -rot_wrap(a1[0] - f7 as f64) * DEG * 1.5;
+            set_part(&mut m, "spine", Some(Vec3::new(f2, f3, f4)), Vec3::new(rx, ry, rz));
+            f3 += rx.sin() * 10.0;
+            f4 -= ry.cos() * rx.cos() * 10.0;
+            f2 -= ry.sin() * rx.cos() * 10.0;
+            self.emit_group(&mut m, &["spine"], &root, light, hurt, fade, eyes);
+        }
+        let a2 = mo(0);
+        let head_rot =
+            Vec3::new(wrap_deg(hy(6, a6, a2)) * DEG * 1.5 * 5.0, rot_wrap(a2[0] - a6[0]) * DEG, -rot_wrap(a2[0] - f7 as f64) * DEG);
+        set_part(&mut m, "head", Some(Vec3::new(f2, f3, f4)), head_rot);
+        self.emit_group(&mut m, DRAGON_HEAD, &root, light, hurt, fade, eyes);
+        let body = root
+            * Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0))
+            * Mat4::from_rotation_z((-f6 * 1.5).to_radians())
+            * Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0));
+        self.emit_group(&mut m, &["body"], &body, light, hurt, fade, eyes);
+        let w = Vec3::new(0.125 - f8.cos() * 0.2, -0.25, -(f8.sin() + 0.125) * 0.8);
+        let tip = ((f8 + 2.0).sin() + 0.5) * 0.75;
+        set_part(&mut m, "left_wing", None, w);
+        set_part(&mut m, "left_wing_tip", None, Vec3::new(0.0, 0.0, tip));
+        set_part(&mut m, "right_wing", None, Vec3::new(w.x, -w.y, -w.z));
+        set_part(&mut m, "right_wing_tip", None, Vec3::new(0.0, 0.0, -tip));
+        for s in ["left", "right"] {
+            for (p, x) in [
+                ("hind_leg", 1.0 + g1 * 0.1),
+                ("hind_leg_tip", 0.5 + g1 * 0.1),
+                ("hind_foot", 0.75 + g1 * 0.1),
+                ("front_leg", 1.3 + g1 * 0.1),
+                ("front_leg_tip", -0.5 - g1 * 0.1),
+                ("front_foot", 0.75 + g1 * 0.1),
+            ] {
+                set_part(&mut m, &format!("{s}_{p}"), None, Vec3::new(x, 0.0, 0.0));
+            }
+        }
+        self.emit_group(&mut m, DRAGON_LIMBS, &body, light, hurt, fade, eyes);
+        // Queue : 12 vertèbres retournées de 180°.
+        let (mut f2, mut f3, mut f4) = (0.0f32, 10.0f32, 60.0f32);
+        let mut f11 = 0.0f32;
+        let a11 = mo(11);
+        for k in 0..12 {
+            let a2 = mo(12 + k);
+            f11 += (k as f32 * 0.45 + f8).sin() * 0.05;
+            let ry = (rot_wrap(a2[0] - a11[0]) * 1.5 + 180.0) * DEG;
+            let rx = f11 + (a2[1] - a11[1]) as f32 * DEG * 1.5 * 5.0;
+            let rz = rot_wrap(a2[0] - f7 as f64) * DEG * 1.5;
+            set_part(&mut m, "spine", Some(Vec3::new(f2, f3, f4)), Vec3::new(rx, ry, rz));
+            f3 += rx.sin() * 10.0;
+            f4 -= ry.cos() * rx.cos() * 10.0;
+            f2 -= ry.sin() * rx.cos() * 10.0;
+            self.emit_group(&mut m, &["spine"], &root, light, hurt, fade, eyes);
+        }
+        if dead {
+            self.death_rays(&base, death + pt);
+        }
+        // Faisceau de soin (`closestEnderCrystal`, identifiant dans `flags`).
+        if e.meta.flags != 0 {
+            if let Some(c) = world.entities.get(&e.meta.flags) {
+                let cp = c.render_pos(pt) + DVec3::new(0.0, crystal_bob(c, pt) as f64, 0.0);
+                let from = pos + DVec3::new(0.0, 2.0, 0.0);
+                let to = cp + DVec3::new(0.0, 2.0, 0.0);
+                self.crystal_beam((from - eye).as_vec3(), (to - eye).as_vec3(), e.age as f32 + pt, light);
+            }
+        }
+    }
+
+    /// Rayons lumineux de la mort du dragon (`RenderType.getLightning`).
+    fn death_rays(&mut self, base: &Mat4, t: f32) {
+        let f5 = t / 200.0;
+        let f7 = (if f5 > 0.8 { (f5 - 0.8) / 0.2 } else { 0.0 }).min(1.0);
+        let mut r = JRand::new(432);
+        let mut m = *base * Mat4::from_translation(Vec3::new(0.0, -1.0, -2.0));
+        let n = ((f5 + f5 * f5) / 2.0 * 60.0) as i32;
+        let alpha = 1.0 - f7;
+        for _ in 0..n {
+            for (axis, extra) in [(0, 0.0), (1, 0.0), (2, 0.0), (0, 0.0), (1, 0.0), (2, f5 * 90.0)] {
+                let a = (r.next_float() * 360.0 + extra).to_radians();
+                m *= match axis {
+                    0 => Mat4::from_rotation_x(a),
+                    1 => Mat4::from_rotation_y(a),
+                    _ => Mat4::from_rotation_z(a),
+                };
+            }
+            let f3 = r.next_float() * 20.0 + 5.0 + f7 * 10.0;
+            let f4 = r.next_float() * 2.0 + 1.0 + f7 * 2.0;
+            let c = m.transform_point3(Vec3::ZERO);
+            let pa = m.transform_point3(Vec3::new(-0.866 * f4, f3, -0.5 * f4));
+            let pb = m.transform_point3(Vec3::new(0.866 * f4, f3, -0.5 * f4));
+            let pc = m.transform_point3(Vec3::new(0.0, f3, f4));
+            let white = [1.0, 1.0, 1.0, alpha];
+            let pink = [1.0, 0.0, 1.0, 0.0];
+            for (p, q) in [(pa, pb), (pb, pc), (pc, pa)] {
+                let v = [
+                    ev(c, [0.0, 0.0], white, Vec3::ZERO, [240, 240], false),
+                    ev(p, [0.0, 0.0], pink, Vec3::ZERO, [240, 240], false),
+                    ev(q, [0.0, 0.0], pink, Vec3::ZERO, [240, 240], false),
+                    ev(q, [0.0, 0.0], pink, Vec3::ZERO, [240, 240], false),
+                ];
+                self.batch.quad(true, "misc/white", v);
+            }
+        }
+    }
+
+    /// Rayon de soin (`EnderCrystalRenderer.func_229059_a_`) : 8 facettes, noir côté dragon.
+    fn crystal_beam(&mut self, from: Vec3, to: Vec3, t: f32, light: [u8; 2]) {
+        let d = to - from;
+        let len = d.length();
+        if len < 1e-3 {
+            return;
+        }
+        let fwd = d / len;
+        let side = if fwd.y.abs() > 0.99 { Vec3::X } else { fwd.cross(Vec3::Y).normalize() };
+        let up = side.cross(fwd);
+        let v0 = -t * 0.01;
+        let v1 = len / 32.0 - t * 0.01;
+        let ring = |j: i32, r: f32, base: Vec3| {
+            let a = j as f32 * PI * 2.0 / 8.0;
+            base + side * (a.sin() * 0.75 * r) + up * (a.cos() * 0.75 * r)
+        };
+        for j in 1..=8 {
+            let (u0, u1) = ((j - 1) as f32 / 8.0, j as f32 / 8.0);
+            let n = Vec3::ZERO;
+            let q = [
+                ev(ring(j - 1, 0.2, from), [u0, v0], [0.0, 0.0, 0.0, 1.0], n, light, false),
+                ev(ring(j - 1, 1.0, to), [u0, v1], [1.0; 4], n, light, false),
+                ev(ring(j, 1.0, to), [u1, v1], [1.0; 4], n, light, false),
+                ev(ring(j, 0.2, from), [u1, v0], [0.0, 0.0, 0.0, 1.0], n, light, false),
+            ];
+            self.batch.quad(false, "entity/end_crystal/end_crystal_beam", q);
+        }
+    }
+
+    /// `EnderCrystalRenderer.render` : socle, deux cubes de verre et cœur en rotation.
+    fn end_crystal(&mut self, e: &ClientEntity, rel: Vec3, pt: f32, light: [u8; 2]) {
+        let mut m = super::entity_models::crystal_model();
+        let bob = crystal_bob(e, pt);
+        let rot = (crystal_rotation(e) + pt) * 3.0;
+        let base = Mat4::from_translation(rel) * Mat4::from_scale(Vec3::splat(2.0)) * Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0));
+        let tex = m.texture;
+        let only = |m: &mut EntityModel, n: &str| {
+            for p in m.parts.iter_mut() {
+                p.visible = p.name == n;
+            }
+        };
+        if e.meta.variant & 1 != 0 {
+            only(&mut m, "base");
+            self.emit_model(&m, &base, tex, [1.0; 3], light, false, false);
+        }
+        let s45 = std::f32::consts::FRAC_1_SQRT_2;
+        let tilt = Mat4::from_axis_angle(Vec3::new(s45, 0.0, s45), 60f32.to_radians());
+        let mut mm = base * Mat4::from_rotation_y(rot.to_radians()) * Mat4::from_translation(Vec3::new(0.0, 1.5 + bob / 2.0, 0.0)) * tilt;
+        only(&mut m, "glass");
+        self.emit_model(&m, &mm, tex, [1.0; 3], light, false, false);
+        mm = mm * Mat4::from_scale(Vec3::splat(0.875)) * tilt * Mat4::from_rotation_y(rot.to_radians());
+        self.emit_model(&m, &mm, tex, [1.0; 3], light, false, false);
+        mm = mm * Mat4::from_scale(Vec3::splat(0.875)) * tilt * Mat4::from_rotation_y(rot.to_radians());
+        only(&mut m, "cube");
+        self.emit_model(&m, &mm, tex, [1.0; 3], light, false, false);
+    }
+
+    /// Billboard d'une texture d'entité face à la caméra (côté `side`).
+    fn billboard(&mut self, cam: &Camera, tex: &str, c: Vec3, side: f32, light: [u8; 2]) {
+        let c = c + Vec3::new(0.0, side * 0.25, 0.0);
+        let at = |x: f32, y: f32| c + cam.right * (x * side) + cam.up * (y * side);
+        let w = [1.0; 4];
+        let n = -cam.forward;
+        self.batch.quad(
+            false,
+            tex,
+            [
+                ev(at(-0.5, -0.5), [0.0, 1.0], w, n, light, false),
+                ev(at(0.5, -0.5), [1.0, 1.0], w, n, light, false),
+                ev(at(0.5, 0.5), [1.0, 0.0], w, n, light, false),
+                ev(at(-0.5, 0.5), [0.0, 0.0], w, n, light, false),
+            ],
+        );
+    }
+
+    /// `EndGatewayTileEntityRenderer` : faisceau magenta à l'apparition (200 ticks, jusqu'au ciel),
+    /// violet à la recharge (40 ticks, 50 blocs), vers le haut et vers le bas.
+    fn gateway_beams(&mut self, world: &ClientWorld, eye: DVec3, pt: f32) {
+        let now = world.client_ticks;
+        let list: Vec<_> = world.gateway_beams.iter().map(|(p, v)| (*p, *v)).collect();
+        for (p, (spawn, cool)) in list {
+            let spawning = spawn.filter(|s| now.saturating_sub(*s) < 200);
+            let cooling = cool.filter(|c| now.saturating_sub(*c) < 40);
+            let (f, d0, col) = if let Some(s) = spawning {
+                (((now - s) as f32 + pt) / 200.0, 256.0 - p.y as f32, [0.780, 0.306, 0.741])
+            } else if let Some(c) = cooling {
+                let left = 40.0 - (now - c) as f32;
+                (1.0 - ((left - pt) / 40.0).clamp(0.0, 1.0), 50.0, [0.537, 0.196, 0.722])
+            } else {
+                continue;
+            };
+            let f = (f.clamp(0.0, 1.0) * PI).sin();
+            let i = (f * d0).floor() as i32;
+            if i <= 0 {
+                continue;
+            }
+            let base = (DVec3::new(p.x as f64, p.y as f64, p.z as f64) - eye).as_vec3();
+            self.beam_segment(base, pt, f, now, i, col);
+            self.beam_segment(base, pt, f, now, -i, col);
+        }
+    }
+
+    /// `BeaconTileEntityRenderer.renderBeamSegment` (rayon 0.15, halo 0.175).
+    fn beam_segment(&mut self, base: Vec3, pt: f32, scale: f32, time: u64, height: i32, col: [f32; 3]) {
+        let (r, glow) = (0.15f32, 0.175f32);
+        let origin = base + Vec3::new(0.5, 0.0, 0.5);
+        let f = (time % 40) as f32 + pt;
+        let f1 = if height < 0 { f } else { -f };
+        let f2 = (f1 * 0.2 - (f1 * 0.1).floor()).rem_euclid(1.0);
+        let f17 = -1.0 + f2;
+        let (y0, y1) = (0.0f32, height as f32);
+        let rot = Mat4::from_translation(origin) * Mat4::from_rotation_y((f * 2.25 - 45.0).to_radians());
+        let inner = [(0.0, r), (r, 0.0), (-r, 0.0), (0.0, -r)];
+        let v_top = height as f32 * scale * (0.5 / r) + f17;
+        self.beam_part(&rot, [col[0], col[1], col[2], 1.0], y0, y1, inner, v_top, f17, false);
+        let outer = [(-glow, -glow), (glow, -glow), (-glow, glow), (glow, glow)];
+        let v_top = height as f32 * scale + f17;
+        self.beam_part(&Mat4::from_translation(origin), [col[0], col[1], col[2], 0.125], y0, y1, outer, v_top, f17, true);
+    }
+
+    /// `renderPart` : 4 faces du prisme (x1,z1)…(x4,z4).
+    #[allow(clippy::too_many_arguments)]
+    fn beam_part(&mut self, m: &Mat4, c: [f32; 4], y0: f32, y1: f32, p: [(f32, f32); 4], v1: f32, v2: f32, translucent: bool) {
+        let [a, b, cc, d] = p;
+        for (s, t) in [(a, b), (d, cc), (b, d), (cc, a)] {
+            let at = |x: f32, y: f32, z: f32| m.transform_point3(Vec3::new(x, y, z));
+            let q = [
+                ev(at(s.0, y1, s.1), [1.0, v1], c, Vec3::ZERO, [240, 240], false),
+                ev(at(s.0, y0, s.1), [1.0, v2], c, Vec3::ZERO, [240, 240], false),
+                ev(at(t.0, y0, t.1), [0.0, v2], c, Vec3::ZERO, [240, 240], false),
+                ev(at(t.0, y1, t.1), [0.0, v1], c, Vec3::ZERO, [240, 240], false),
+            ];
+            self.batch.quad(translucent, "entity/beacon_beam", q);
+        }
+    }
+}
+
+/// Rotation interne du cristal (`innerRotation`, aléatoire à la création côté client).
+fn crystal_rotation(e: &ClientEntity) -> f32 {
+    (e.id.wrapping_mul(2_654_435_761) % 100_000) as f32 + e.age as f32
+}
+
+/// `EnderCrystalRenderer.func_229051_a_` : flottement vertical.
+fn crystal_bob(e: &ClientEntity, pt: f32) -> f32 {
+    let f = crystal_rotation(e) + pt;
+    let f1 = (f * 0.2).sin() / 2.0 + 0.5;
+    (f1 * f1 + f1) * 0.4 - 1.4
+}
+
+/// Icône d'inventaire d'un coffre (`ItemStackTileEntityRenderer` + `ChestTileEntityRenderer` 1.16.5) :
+/// cuve (0,19) 14x10x14, couvercle (0,0) 14x5x14 pivot (0,9,1), loquet (0,0) 2x4x1 pivot (0,8,0),
+/// texture 64x64, orientation GUI du modèle d'objet (`display.gui` : rotation 30/45, échelle 0,625).
+pub fn render_chest_icon(tex: &image::RgbaImage, size: u32) -> image::RgbaImage {
+    use super::entity_models::Cube;
+    const SS: u32 = 4;
+    let n = size * SS;
+    let mut buf = image::RgbaImage::new(n, n);
+    let mut depth = vec![f32::INFINITY; (n * n) as usize];
+    let cube = |u: f32, v: f32, o: [f32; 3], s: [f32; 3]| Cube { u, v, o, s, grow: 0.0, mirror: false };
+    let center = Mat4::from_translation(Vec3::splat(-0.5));
+    let mut quads = Vec::new();
+    emit_cube(&mut quads, &center, &cube(0.0, 19.0, [1.0, 0.0, 1.0], [14.0, 10.0, 14.0]), 64.0, 64.0);
+    let lid = center * Mat4::from_translation(Vec3::new(0.0, 9.0 / 16.0, 1.0 / 16.0));
+    emit_cube(&mut quads, &lid, &cube(0.0, 0.0, [1.0, 0.0, 0.0], [14.0, 5.0, 14.0]), 64.0, 64.0);
+    let latch = center * Mat4::from_translation(Vec3::new(0.0, 8.0 / 16.0, 0.0));
+    emit_cube(&mut quads, &latch, &cube(0.0, 0.0, [7.0, -1.0, 15.0], [2.0, 4.0, 1.0]), 64.0, 64.0);
+    // Écran : y vers le bas ; vue de 3/4 de dessus avec la face avant (loquet, +Z) vers la gauche.
+    let view = Mat4::from_scale(Vec3::new(1.0, -1.0, -1.0))
+        * Mat4::from_rotation_x(30f32.to_radians())
+        * Mat4::from_rotation_y(225f32.to_radians());
+    let origin = Vec3::new(n as f32 / 2.0, n as f32 / 2.0, 0.0);
+    raster_quads(&mut buf, &mut depth, &quads, tex, [1.0; 3], &view, origin, n as f32 * 0.625, false);
+    image::imageops::resize(&buf, size, size, image::imageops::FilterType::Triangle)
 }
 
 #[cfg(test)]

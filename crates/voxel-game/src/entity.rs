@@ -44,6 +44,8 @@ pub enum EntityData {
     Tnt {
         fuse: i32,
     },
+    /// Entités de l'End (dragon et parties, cristaux, boules de feu du dragon, nuages), `crate::end`.
+    End(crate::end::EndEntity),
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +77,7 @@ impl Entity {
             EntityData::Arrow(_) => (0.5, 0.5),
             EntityData::Thrown(_) => (0.25, 0.25),
             EntityData::Tnt { .. } => (0.98, 0.98),
+            EntityData::End(x) => x.size(),
         }
     }
     pub fn aabb(&self) -> Aabb {
@@ -97,6 +100,7 @@ impl Entity {
             EntityData::Tnt { fuse } => {
                 (EntityKind::Typed { type_name: "tnt".to_string() }, EntityMeta { variant: (*fuse).max(0) as u32, ..Default::default() })
             }
+            EntityData::End(x) => x.spawn_kind(),
         };
         EntitySpawn { id: self.id, kind, pos: self.pos, vel: self.vel, yaw: self.yaw, pitch: self.pitch, head_yaw: self.head_yaw, meta }
     }
@@ -115,6 +119,7 @@ impl Entity {
             EntityData::Arrow(_) | EntityData::Thrown(_) => 64.0,
             EntityData::Item { .. } | EntityData::XpOrb { .. } => 96.0,
             EntityData::FallingBlock { .. } | EntityData::Tnt { .. } => 160.0,
+            EntityData::End(x) => x.tracking_range(),
         }
     }
 }
@@ -228,6 +233,7 @@ pub fn tick_entities(level: &mut Level) {
             EntityData::Arrow(_) => crate::projectile::tick_arrow(level, &mut e, &mut map),
             EntityData::Thrown(_) => crate::throwable::tick_thrown(level, &mut e, &mut map),
             EntityData::Tnt { .. } => crate::explosion::tick_tnt(level, &mut e, &mut map),
+            EntityData::End(_) => crate::end::tick(level, &mut e, &mut map),
         }
         if (e.pos - before.0).length_squared() > 1e-8 || e.yaw != before.1 || e.pitch != before.2 || e.head_yaw != before.3 {
             e.moved = true;
@@ -235,7 +241,7 @@ pub fn tick_entities(level: &mut Level) {
         if e.moved {
             e.move_ticks = 3;
         }
-        if e.pos.y < -64.0 && !matches!(e.data, EntityData::Mob(_)) {
+        if e.pos.y < -64.0 && !matches!(e.data, EntityData::Mob(_) | EntityData::End(crate::end::EndEntity::Dragon(_))) {
             e.removed = true;
         }
         map.insert(*id, e);
@@ -487,6 +493,8 @@ pub struct SavedEntity {
     pub xp: u16,
     pub mob: Option<SavedMob>,
     pub arrow: Option<SavedArrow>,
+    /// Dragon de l'Ender, cristal de l'End.
+    pub end: Option<crate::end::SavedEnd>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -571,6 +579,11 @@ fn save_one(e: &Entity) -> Option<SavedEntity> {
             s.kind = "tnt".into();
             s.age = *fuse;
         }
+        EntityData::End(x) => {
+            let (kind, data) = crate::end::save(x)?;
+            s.kind = kind;
+            s.end = Some(data);
+        }
         // Projectiles lancés : éphémères, non sauvegardés.
         EntityData::FallingBlock { .. } | EntityData::Thrown(_) => return None,
     }
@@ -641,6 +654,13 @@ pub fn load_chunk_entities(level: &mut Level, data: &[u8]) -> usize {
                     crit: false,
                     ..Default::default()
                 }))
+            }
+            "end_crystal" | "ender_dragon" => {
+                let yaw = if s.yaw.is_finite() { s.yaw } else { 0.0 };
+                if crate::end::load(level, &s.kind, s.end, pos, yaw).is_some() {
+                    n += 1;
+                }
+                continue;
             }
             name => {
                 let Some(kind) = crate::mob::MobKind::from_name(name) else { continue };

@@ -132,8 +132,13 @@ impl IntegratedServer {
             return Ok(l.addr);
         }
         let addr = SocketAddr::from(([0, 0, 0, 0], port));
-        let l = net::Listener::bind(addr, self.control.logins.clone(), std::sync::Arc::new(accounts::Accounts::open_access()))
-            .map_err(|e| ServerError::Io(format!("bind {addr} : {e}")))?;
+        let l = net::Listener::bind(
+            addr,
+            self.control.logins.clone(),
+            std::sync::Arc::new(accounts::Accounts::open_access()),
+            self.control.status.clone(),
+        )
+        .map_err(|e| ServerError::Io(format!("bind {addr} : {e}")))?;
         let a = l.addr;
         *g = Some(l);
         Ok(a)

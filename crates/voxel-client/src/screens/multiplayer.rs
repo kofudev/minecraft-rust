@@ -41,6 +41,37 @@ const REFRESH: u32 = 5;
 const CANCEL: u32 = 6;
 const ROW_H: i32 = 36;
 
+/// Résultat du ping d'un serveur de la liste (`ServerPinger`).
+#[derive(Clone, Debug)]
+enum Ping {
+    Pending,
+    Ok(voxel_net::status::ServerStatus, u32),
+    Err(String),
+}
+
+/// Lance le ping de chaque adresse en arrière-plan (3 s au plus) ; résultats (index, adresse, ping).
+fn ping_all(servers: &[ServerEntry]) -> crossbeam_channel::Receiver<(usize, String, Ping)> {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    for (i, s) in servers.iter().enumerate().take(64) {
+        let (tx, addr) = (tx.clone(), s.address.clone());
+        let _ = std::thread::Builder::new().name("ping-serveur".into()).spawn(move || {
+            let res = match crate::bridge::parse_address(&addr) {
+                Ok((host, port)) => match voxel_net::status::query_status((host.as_str(), port), std::time::Duration::from_secs(3)) {
+                    Ok((st, ms)) => Ping::Ok(st, ms),
+                    // Réponse illisible : serveur Ferrocube trop ancien (sans ping de statut) ou autre service.
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidData || e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                        Ping::Err("Version incompatible (serveur plus ancien) ou autre service".into())
+                    }
+                    Err(_) => Ping::Err("Impossible de joindre le serveur".into()),
+                },
+                Err(e) => Ping::Err(e),
+            };
+            let _ = tx.send((i, addr, res));
+        });
+    }
+    rx
+}
+
 pub struct ServerList {
     w: Widgets,
     servers: Vec<ServerEntry>,
@@ -48,6 +79,8 @@ pub struct ServerList {
     scroll: i32,
     size: (i32, i32),
     last_click: (u64, Option<usize>),
+    pings: Vec<Ping>,
+    ping_rx: Option<crossbeam_channel::Receiver<(usize, String, Ping)>>,
 }
 
 impl ServerList {
@@ -59,7 +92,13 @@ impl ServerList {
             scroll: 0,
             size: (0, 0),
             last_click: (0, None),
+            pings: Vec::new(),
+            ping_rx: None,
         }
+    }
+    fn refresh_pings(&mut self) {
+        self.pings = vec![Ping::Pending; self.servers.len()];
+        self.ping_rx = Some(ping_all(&self.servers));
     }
     fn update(&mut self) {
         let sel = self.selected.is_some();
@@ -81,7 +120,11 @@ impl Screen for ServerList {
     }
     fn init(&mut self, cx: &mut Cx, w: i32, h: i32) {
         self.size = (w, h);
-        self.servers = load_servers(&cx.paths.servers());
+        let fresh = load_servers(&cx.paths.servers());
+        if fresh != self.servers || self.ping_rx.is_none() {
+            self.servers = fresh;
+            self.refresh_pings();
+        }
         if self.selected.map(|i| i >= self.servers.len()).unwrap_or(false) {
             self.selected = None;
         }
@@ -104,6 +147,16 @@ impl Screen for ServerList {
     fn render(&mut self, ui: &mut Ui, _cx: &mut Cx) {
         let (w, h) = (ui.w(), ui.h());
         let (top, bottom) = (32, h - 64);
+        if let Some(rx) = &self.ping_rx {
+            while let Ok((i, addr, p)) = rx.try_recv() {
+                // Ignore un résultat périmé (liste modifiée entre-temps).
+                if self.servers.get(i).map(|s| s.address == addr).unwrap_or(false) {
+                    if let Some(slot) = self.pings.get_mut(i) {
+                        *slot = p;
+                    }
+                }
+            }
+        }
         draw_list_frame(ui, top, bottom, self.scroll);
         let x = w / 2 - 152;
         ui.d.push_scissor(0, top, w, bottom);
@@ -123,7 +176,48 @@ impl Screen for ServerList {
                 ui.fill(x, y, x + 32, y + 32, 0xFF20_2020);
             }
             ui.text_flat(&s.name, x + 35, y + 1, 0xFFFF_FFFF);
-            ui.text_flat(&s.address, x + 35, y + 12, 0xFF80_8080);
+            // Ligne 2 : message du jour ; à droite : joueurs et latence (`ServerListEntryNormal`).
+            match self.pings.get(i).unwrap_or(&Ping::Pending) {
+                Ping::Pending => {
+                    ui.text_flat("Recherche du serveur...", x + 35, y + 12, 0xFF80_8080);
+                }
+                Ping::Err(e) => {
+                    ui.text_flat(&format!("§4{e}"), x + 35, y + 12, 0xFFFF_FFFF);
+                    ui.text_flat("§4x", x + 291, y + 1, 0xFFFF_FFFF);
+                }
+                Ping::Ok(st, ms) => {
+                    let compatible = st.protocol == voxel_net::PROTOCOL_VERSION;
+                    let motd: String = st.motd.chars().take(60).collect();
+                    ui.text_flat(&motd, x + 35, y + 12, 0xFF80_8080);
+                    if !compatible {
+                        let v = format!("§cVersion incompatible : {}", st.version);
+                        ui.text_flat(&v, x + 35, y + 23, 0xFFFF_FFFF);
+                    } else if st.password {
+                        ui.text_flat("§8Compte avec mot de passe", x + 35, y + 23, 0xFFFF_FFFF);
+                    }
+                    let count = format!("§7{}§8/§7{}", st.online, st.max);
+                    let cw = ui.width(&count);
+                    ui.text_flat(&count, x + 300 - cw - 15, y + 1, 0xFFFF_FFFF);
+                    let bars = if !compatible {
+                        0
+                    } else if *ms < 150 {
+                        5
+                    } else if *ms < 300 {
+                        4
+                    } else if *ms < 600 {
+                        3
+                    } else if *ms < 1000 {
+                        2
+                    } else {
+                        1
+                    };
+                    for b in 0..5 {
+                        let bx = x + 289 + b * 2;
+                        let col = if b < bars { 0xFF20_E020 } else { 0xFF30_3030 };
+                        ui.fill(bx, y + 8 - (2 + b), bx + 1, y + 8, col);
+                    }
+                }
+            }
         }
         ui.d.pop_scissor();
         draw_scrollbar(ui, w / 2 + 156, top, bottom, self.scroll, self.servers.len() as i32 * ROW_H + 4);
@@ -195,6 +289,7 @@ impl Screen for ServerList {
             }
             Event::Click(REFRESH) => {
                 self.servers = load_servers(&path);
+                self.refresh_pings();
                 self.selected = None;
                 self.update();
                 Action::None

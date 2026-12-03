@@ -100,6 +100,9 @@ pub(crate) fn local_pair() -> (ClientLink, Conn) {
     (ClientLink::local(c2s_tx, s2c_rx), Conn { tx: s2c_tx, rx: c2s_rx, remote: None, reason: Arc::new(Mutex::new(None)), _stream: None })
 }
 
+/// Statut public du serveur (liste multijoueur), mis à jour par le thread de simulation.
+pub type SharedStatus = Arc<Mutex<voxel_net::status::ServerStatus>>;
+
 /// Contenu utile d'un `Hello` accepté.
 pub(crate) struct HelloInfo {
     pub username: String,
@@ -149,13 +152,18 @@ pub(crate) struct Listener {
 }
 
 impl Listener {
-    pub fn bind(addr: SocketAddr, logins: Sender<PendingLogin>, accounts: Arc<crate::accounts::Accounts>) -> std::io::Result<Self> {
+    pub fn bind(
+        addr: SocketAddr,
+        logins: Sender<PendingLogin>,
+        accounts: Arc<crate::accounts::Accounts>,
+        status: SharedStatus,
+    ) -> std::io::Result<Self> {
         let l = TcpListener::bind(addr)?;
         l.set_nonblocking(true)?;
         let addr = l.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
-        let thread = std::thread::Builder::new().name("tcp-accept".into()).spawn(move || accept_loop(l, logins, s, accounts))?;
+        let thread = std::thread::Builder::new().name("tcp-accept".into()).spawn(move || accept_loop(l, logins, s, accounts, status))?;
         log::info!("Écoute TCP sur {addr}");
         Ok(Self { addr, stop, thread: Some(thread) })
     }
@@ -198,7 +206,13 @@ impl Read for DeadlineReader<'_> {
     }
 }
 
-fn accept_loop(l: TcpListener, logins: Sender<PendingLogin>, stop: Arc<AtomicBool>, accounts: Arc<crate::accounts::Accounts>) {
+fn accept_loop(
+    l: TcpListener,
+    logins: Sender<PendingLogin>,
+    stop: Arc<AtomicBool>,
+    accounts: Arc<crate::accounts::Accounts>,
+    status: SharedStatus,
+) {
     while !stop.load(Ordering::Relaxed) {
         match l.accept() {
             Ok((mut stream, addr)) => {
@@ -213,9 +227,10 @@ fn accept_loop(l: TcpListener, logins: Sender<PendingLogin>, stop: Arc<AtomicBoo
                 }
                 let tx = logins.clone();
                 let acc = accounts.clone();
+                let st = status.clone();
                 let spawned = std::thread::Builder::new().name(format!("conn-{addr}")).spawn(move || {
                     let _slot = ConnSlot;
-                    handle_connection(stream, addr, tx, &acc)
+                    handle_connection(stream, addr, tx, &acc, &st)
                 });
                 if spawned.is_err() {
                     OPEN_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
@@ -241,7 +256,13 @@ fn refuse(stream: &mut TcpStream, reason: &str) {
 }
 
 /// Handshake puis boucle de lecture (le thread devient le lecteur de la connexion).
-fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<PendingLogin>, accounts: &crate::accounts::Accounts) {
+fn handle_connection(
+    mut stream: TcpStream,
+    addr: SocketAddr,
+    logins: Sender<PendingLogin>,
+    accounts: &crate::accounts::Accounts,
+    status: &SharedStatus,
+) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
@@ -251,6 +272,14 @@ fn handle_connection(mut stream: TcpStream, addr: SocketAddr, logins: Sender<Pen
         MAX_C2S_FRAME_SIZE,
     ) {
         Ok(m) => m,
+        // Ping de la liste multijoueur : statut JSON indépendant de la version du protocole.
+        Err(FrameError::TooLarge(n)) if n == voxel_net::status::STATUS_MAGIC as usize => {
+            let st = status.lock().map(|s| s.clone()).ok();
+            if let Some(st) = st {
+                let _ = voxel_net::status::write_status(&mut stream, &st);
+            }
+            return graceful_close(stream);
+        }
         Err(FrameError::TooLarge(n)) => return refuse(&mut stream, &format!("Trame trop grande ({n} octets)")),
         Err(e) => return refuse(&mut stream, &format!("Handshake invalide : {e}")),
     };

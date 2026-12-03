@@ -101,6 +101,8 @@ pub struct Level {
     pub portals: crate::portal::PortalIndex,
     /// Garde externe (plugins serveur) consultée avant qu'un joueur casse ou pose un bloc.
     pub block_guard: Option<Box<dyn BlockGuard>>,
+    /// Combat contre le dragon (End uniquement, `DragonFightManager`).
+    pub end_fight: Option<Box<crate::end::fight::DragonFight>>,
 }
 
 /// Décision externe sur la casse / la pose d'un bloc par un joueur (événements annulables des plugins).
@@ -149,6 +151,7 @@ impl Level {
             mobs: crate::spawn::MobWorldState::default(),
             portals: Default::default(),
             block_guard: None,
+            end_fight: (dimension == Dimension::End).then(|| Box::new(crate::end::fight::DragonFight::new(seed))),
         }
     }
 
@@ -462,6 +465,10 @@ impl Level {
         }
         crate::spawn::tick(self, ticking);
         crate::redstone::tick(self);
+        if let Some(mut f) = self.end_fight.take() {
+            f.tick(self);
+            self.end_fight = Some(f);
+        }
         crate::entity::tick_entities(self);
     }
 

@@ -109,16 +109,19 @@ fn dimension_transfers_portals_and_end_platform() {
     assert!(c.go("the_nether"));
     assert!((c.pos - nether_pos).length() < 0.01, "portail retrouvé : {:?} vs {:?}", c.pos, nether_pos);
 
-    // End : plateforme d'obsidienne 5x5 en (100,48,0) avec air au-dessus.
+    // End : plateforme d'obsidienne 5x5 en (100,49,0) pour un joueur (`ServerPlayerEntity.func_242110_a`),
+    // 3 blocs d'air au-dessus, arrivée en (100.5, 50, 0.5).
     assert!(c.go("the_end"));
     assert_eq!(c.dim, Dimension::End);
     assert!((c.pos.x - 100.5).abs() < 0.01 && (c.pos.z - 0.5).abs() < 0.01);
-    assert!(c.wait(30, |c| c.block(BlockPos::new(98, 48, -2)).is_some() && c.block(BlockPos::new(102, 48, 2)).is_some()));
+    assert!(c.wait(30, |c| c.block(BlockPos::new(98, 49, -2)).is_some() && c.block(BlockPos::new(102, 49, 2)).is_some()));
     let obs = registry().default_state("obsidian");
     for x in 98..=102 {
         for z in -2..=2 {
-            assert_eq!(c.block(BlockPos::new(x, 48, z)), Some(obs), "{x},{z}");
-            assert_eq!(c.block(BlockPos::new(x, 49, z)), Some(0));
+            assert_eq!(c.block(BlockPos::new(x, 49, z)), Some(obs), "{x},{z}");
+            for y in 50..=52 {
+                assert_eq!(c.block(BlockPos::new(x, y, z)), Some(0));
+            }
         }
     }
     // Retour par /dimension overworld puis mort dans le Nether -> réapparition en Overworld.

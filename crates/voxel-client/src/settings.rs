@@ -35,6 +35,10 @@ pub struct Settings {
     pub last_server: String,
     /// Difficulté proposée à la création d'un monde.
     pub default_difficulty: String,
+    /// Pack de shaders actif (dossier dans `shaderpacks/`, vide = aucun).
+    pub shader_pack: String,
+    /// Réglages des packs de shaders : pack -> paramètre -> valeur.
+    pub shader_params: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f32>>,
 }
 
 impl Default for Settings {
@@ -65,6 +69,8 @@ impl Default for Settings {
             attack_indicator: 1,
             last_server: String::new(),
             default_difficulty: "normal".into(),
+            shader_pack: String::new(),
+            shader_params: Default::default(),
         }
     }
 }
@@ -97,6 +103,8 @@ impl Settings {
             view_bobbing: self.view_bobbing,
             mipmap_levels: self.mipmap_levels.min(4),
             entity_shadows: self.entity_shadows,
+            shader_pack: self.shader_pack.clone(),
+            shader_params: self.shader_params.get(&self.shader_pack).cloned().unwrap_or_default(),
         }
     }
 }

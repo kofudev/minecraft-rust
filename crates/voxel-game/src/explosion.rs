@@ -132,8 +132,12 @@ pub fn explode(
         ((((d10 * d10 + d10) / 2.0 * 7.0 * f2 + 1.0) as i32) as f32, d10)
     };
     // Entités du niveau.
-    let ids: Vec<EntityId> =
+    let mut ids: Vec<EntityId> =
         others.iter().filter(|(id, e)| Some(**id) != exploder && !e.removed && e.aabb().intersects(&area)).map(|(id, _)| *id).collect();
+    ids.sort_unstable();
+    // Entités de l'End touchées (cristaux, parties du dragon) : traitées après la boucle (elles
+    // modifient d'autres entités de la carte).
+    let mut end_hits: Vec<(EntityId, f32)> = Vec::new();
     for id in ids {
         let Some(e) = others.get_mut(&id) else { continue };
         let dn = e.pos.distance(pos) / f2;
@@ -158,10 +162,19 @@ pub fn explode(
             }
             // `ItemEntity.health` = 5.
             EntityData::Item { .. } | EntityData::XpOrb { .. } if dmg >= 5.0 => e.removed = true,
+            EntityData::End(_) => {
+                if crate::end::is_attackable(e) {
+                    end_hits.push((id, dmg));
+                }
+                continue;
+            }
             _ => {}
         }
         e.vel += d * d10;
         e.moved = true;
+    }
+    for (id, dmg) in end_hits {
+        crate::end::hurt(level, others, id, dmg, Src::Explosion { from: Some(pos) });
     }
     // Joueurs.
     let mut knock: FxHashMap<EntityId, DVec3> = FxHashMap::default();

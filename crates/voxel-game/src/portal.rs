@@ -38,6 +38,7 @@ struct Ids {
     portal: BlockId,
     end_frame: BlockId,
     end_portal: BlockId,
+    end_gateway: BlockId,
 }
 
 fn ids() -> &'static Ids {
@@ -52,6 +53,7 @@ fn ids() -> &'static Ids {
             portal: id("nether_portal"),
             end_frame: id("end_portal_frame"),
             end_portal: id("end_portal"),
+            end_gateway: id("end_gateway"),
         }
     })
 }
@@ -344,23 +346,18 @@ fn end_ring_complete<W: BlockGetter + ?Sized>(w: &W, origin: BlockPos) -> bool {
     })
 }
 
-/// `ServerWorld.func_241121_a_` : plateforme d'obsidienne 5x5 en (100,48,0), air au-dessus.
+/// Arrivée d'un joueur dans l'End (`ServerPlayerEntity.func_242110_a`) : obsidienne en (100, 49, 0)
+/// ±2 et 3 blocs d'air au-dessus, posés sans butin (`setBlockState`) ; le joueur arrive en
+/// (100.5, 50, 0.5). (`ServerWorld.func_241121_a_`, une couche plus bas, ne concerne que les autres
+/// entités.)
 pub fn make_end_platform(level: &mut Level) {
-    let (cx, cy, cz) = (END_SPAWN.x, END_SPAWN.y - 2, END_SPAWN.z);
-    for x in cx - 2..=cx + 2 {
-        for z in cz - 2..=cz + 2 {
-            for y in cy + 1..=cy + 3 {
-                let p = BlockPos::new(x, y, z);
-                if !registry().is_air(level.get(p)) {
-                    level.destroy_block(p, true, None);
-                }
-            }
-        }
-    }
     let obs = registry().default_state("obsidian");
-    for x in cx - 2..=cx + 2 {
-        for z in cz - 2..=cz + 2 {
-            level.set_block(BlockPos::new(x, cy, z), obs, UPDATE_NEIGHBORS);
+    for i in -2..=2 {
+        for j in -2..=2 {
+            for k in -1..3 {
+                let s = if k == -1 { obs } else { voxel_core::registry::AIR };
+                level.set_block(END_SPAWN.offset(j, k, i), s, UPDATE_NEIGHBORS);
+            }
         }
     }
 }
@@ -661,6 +658,8 @@ pub enum PortalKind {
     Respawn,
     /// Commande `/dimension` : comme un portail, sans en exiger un.
     Command,
+    /// Passerelle de l'End (`EndGatewayTileEntity`) touchée en cette position : même dimension.
+    Gateway(BlockPos),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -697,6 +696,9 @@ fn touching(level: &Level, bb: &Aabb) -> Option<(PortalKind, Axis)> {
                     (PortalKind::Nether, a, portal_box(a))
                 } else if is_end_portal(s) {
                     (PortalKind::End, Axis::X, (0.0, 0.0, 0.0, 1.0, 0.75, 1.0))
+                } else if bid(s) == ids().end_gateway {
+                    // `getEntitiesWithinAABB(new AxisAlignedBB(pos))` : cube entier.
+                    (PortalKind::Gateway(p), Axis::X, (0.0, 0.0, 0.0, 1.0, 1.0, 1.0))
                 } else {
                     continue;
                 };
@@ -737,6 +739,10 @@ pub fn tick_player(p: &mut PlayerState, level: &Level) {
         }
         Some((PortalKind::End, _)) if st.request.is_none() && st.cooldown <= 0 => {
             st.request = Some(PortalRequest { dest: destination(p.dimension, PortalKind::End), kind: PortalKind::End, axis: Axis::X });
+            st.cooldown = PLAYER_COOLDOWN;
+        }
+        Some((PortalKind::Gateway(g), _)) if st.request.is_none() && st.cooldown <= 0 => {
+            st.request = Some(PortalRequest { dest: p.dimension, kind: PortalKind::Gateway(g), axis: Axis::X });
             st.cooldown = PLAYER_COOLDOWN;
         }
         _ => {}
@@ -943,13 +949,13 @@ mod tests {
                 l.insert_chunk(Box::new(Chunk::new(ChunkPos::new(cx, cz))));
             }
         }
-        // Un bloc gênant au-dessus de la plateforme est détruit.
+        // Un bloc gênant au-dessus de la plateforme est remplacé par de l'air.
         l.set_block(BlockPos::new(100, 50, 0), registry().default_state("stone"), 0);
         make_end_platform(&mut l);
         for x in 98..=102 {
             for z in -2..=2 {
-                assert!(is_obsidian(l.get(BlockPos::new(x, 48, z))), "{x},{z}");
-                for y in 49..=51 {
+                assert!(is_obsidian(l.get(BlockPos::new(x, 49, z))), "{x},{z}");
+                for y in 50..=52 {
                     assert!(registry().is_air(l.get(BlockPos::new(x, y, z))));
                 }
             }

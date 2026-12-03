@@ -81,8 +81,33 @@ fn place_spike(w: &mut dyn TreeWorld, s: &Spike) {
     w.set_block(BlockPos::new(s.x, s.height, s.z), c.bedrock);
 }
 
+/// `EndGatewayFeature` (passerelle générée des hautes terres : sortie exacte (100, 50, 0), sans
+/// données de bloc ; le jeu reconnaît une passerelle sans données comme telle).
+pub fn end_gateway(w: &mut dyn TreeWorld, pos: BlockPos) {
+    let c = b();
+    let gw = st("end_gateway");
+    for y in pos.y - 2..=pos.y + 2 {
+        for z in pos.z - 1..=pos.z + 1 {
+            for x in pos.x - 1..=pos.x + 1 {
+                let (fx, fy, fz) = (x == pos.x, y == pos.y, z == pos.z);
+                let f3 = (y - pos.y).abs() == 2;
+                let s = if fx && fy && fz {
+                    gw
+                } else if fy {
+                    0
+                } else if (f3 && fx && fz) || ((fx || fz) && !f3) {
+                    c.bedrock
+                } else {
+                    0
+                };
+                w.set_block(BlockPos::new(x, y, z), s);
+            }
+        }
+    }
+}
+
 /// `EndIslandFeature`.
-fn end_island(w: &mut dyn TreeWorld, r: &mut JavaRandom, pos: BlockPos) {
+pub fn end_island(w: &mut dyn TreeWorld, r: &mut JavaRandom, pos: BlockPos) {
     let es = b().end_stone;
     let mut f = (r.next_int_bounded(3) + 4) as f32;
     let mut i = 0;
@@ -220,6 +245,19 @@ pub fn decorate(w: &mut GenRegion, seed: i64) {
             }
         }
         END_HIGHLANDS => {
+            // SURFACE_STRUCTURES (4) : `Biome.generateFeatures` numérote d'abord les 13 structures
+            // enregistrées à cette étape (avant-poste, manoir, temples, igloo, portail en ruine, épave,
+            // cabane, monument, ruines, cité de l'End, village, bastion), puis END_GATEWAY (1/700).
+            r.set_feature_seed(dseed, 13, 4);
+            if r.next_int_bounded(700) == 0 {
+                let x = origin.x + r.next_int_bounded(16);
+                let z = origin.z + r.next_int_bounded(16);
+                let k = height(w, Heightmap::MotionBlocking, x, z);
+                if k > 0 {
+                    let y = k + 3 + r.next_int_bounded(7);
+                    end_gateway(w, BlockPos::new(x, y, z));
+                }
+            }
             r.set_feature_seed(dseed, 0, 8);
             let n = r.next_int_bounded(5);
             for _ in 0..n {

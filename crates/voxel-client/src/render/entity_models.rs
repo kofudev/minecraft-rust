@@ -1167,6 +1167,127 @@ fn biped_angles(m: &mut EntityModel, t: &str, a: &Anim) {
     }
 }
 
+/// `EnderDragonRenderer.DragonModel` 1.16.5 (texture 256×256). Le cou et la queue réutilisent la
+/// partie `spine` (rendue 5 + 12 fois par `EntityRenderer::dragon`) ; les ailes, pattes et pieds
+/// sont des enfants. Les côtés gauche (`left_*`) sont en miroir.
+pub fn dragon_model() -> EntityModel {
+    let z = -16.0;
+    let mut parts = vec![
+        Part::new("head", [0.0, 0.0, 0.0])
+            .cube(176.0, 44.0, [-6.0, -1.0, -8.0 + z], [12.0, 5.0, 16.0], 0.0)
+            .cube(112.0, 30.0, [-8.0, -8.0, 6.0 + z], [16.0, 16.0, 16.0], 0.0)
+            .mcube(0.0, 0.0, [-5.0, -12.0, 12.0 + z], [2.0, 4.0, 6.0], 0.0)
+            .mcube(112.0, 0.0, [-5.0, -3.0, -6.0 + z], [2.0, 2.0, 4.0], 0.0)
+            .cube(0.0, 0.0, [3.0, -12.0, 12.0 + z], [2.0, 4.0, 6.0], 0.0)
+            .cube(112.0, 0.0, [3.0, -3.0, -6.0 + z], [2.0, 2.0, 4.0], 0.0),
+        Part::new("jaw", [0.0, 4.0, 8.0 + z]).child("head").cube(176.0, 65.0, [-6.0, 0.0, -16.0], [12.0, 4.0, 16.0], 0.0),
+        Part::new("spine", [0.0, 0.0, 0.0]).cube(192.0, 104.0, [-5.0, -5.0, -5.0], [10.0, 10.0, 10.0], 0.0).cube(
+            48.0,
+            0.0,
+            [-1.0, -9.0, -3.0],
+            [2.0, 4.0, 6.0],
+            0.0,
+        ),
+        Part::new("body", [0.0, 4.0, 8.0])
+            .cube(0.0, 0.0, [-12.0, 0.0, -16.0], [24.0, 24.0, 64.0], 0.0)
+            .cube(220.0, 53.0, [-1.0, -6.0, -10.0], [2.0, 6.0, 12.0], 0.0)
+            .cube(220.0, 53.0, [-1.0, -6.0, 10.0], [2.0, 6.0, 12.0], 0.0)
+            .cube(220.0, 53.0, [-1.0, -6.0, 30.0], [2.0, 6.0, 12.0], 0.0),
+    ];
+    for (side, s) in [("left", 1.0f32), ("right", -1.0)] {
+        let n = |p: &str| -> &'static str {
+            match (side, p) {
+                ("left", "wing") => "left_wing",
+                ("left", "wing_tip") => "left_wing_tip",
+                ("left", "front_leg") => "left_front_leg",
+                ("left", "front_leg_tip") => "left_front_leg_tip",
+                ("left", "front_foot") => "left_front_foot",
+                ("left", "hind_leg") => "left_hind_leg",
+                ("left", "hind_leg_tip") => "left_hind_leg_tip",
+                ("left", "hind_foot") => "left_hind_foot",
+                ("right", "wing") => "right_wing",
+                ("right", "wing_tip") => "right_wing_tip",
+                ("right", "front_leg") => "right_front_leg",
+                ("right", "front_leg_tip") => "right_front_leg_tip",
+                ("right", "front_foot") => "right_front_foot",
+                ("right", "hind_leg") => "right_hind_leg",
+                ("right", "hind_leg_tip") => "right_hind_leg_tip",
+                _ => "right_hind_foot",
+            }
+        };
+        let left = s > 0.0;
+        let bx = if left { 0.0 } else { -56.0 };
+        let mut wing = Part::new(n("wing"), [12.0 * s, 5.0, 2.0]);
+        let mut tip = Part::new(n("wing_tip"), [56.0 * s, 0.0, 0.0]).child(n("wing"));
+        if left {
+            wing =
+                wing.mcube(112.0, 88.0, [bx, -4.0, -4.0], [56.0, 8.0, 8.0], 0.0).mcube(-56.0, 88.0, [bx, 0.0, 2.0], [56.0, 0.0, 56.0], 0.0);
+            tip = tip.mcube(112.0, 136.0, [bx, -2.0, -2.0], [56.0, 4.0, 4.0], 0.0).mcube(
+                -56.0,
+                144.0,
+                [bx, 0.0, 2.0],
+                [56.0, 0.0, 56.0],
+                0.0,
+            );
+        } else {
+            wing =
+                wing.cube(112.0, 88.0, [bx, -4.0, -4.0], [56.0, 8.0, 8.0], 0.0).cube(-56.0, 88.0, [bx, 0.0, 2.0], [56.0, 0.0, 56.0], 0.0);
+            tip =
+                tip.cube(112.0, 136.0, [bx, -2.0, -2.0], [56.0, 4.0, 4.0], 0.0).cube(-56.0, 144.0, [bx, 0.0, 2.0], [56.0, 0.0, 56.0], 0.0);
+        }
+        parts.push(wing);
+        parts.push(tip);
+        parts.push(Part::new(n("front_leg"), [12.0 * s, 20.0, 2.0]).cube(112.0, 104.0, [-4.0, -4.0, -4.0], [8.0, 24.0, 8.0], 0.0));
+        parts.push(Part::new(n("front_leg_tip"), [0.0, 20.0, -1.0]).child(n("front_leg")).cube(
+            226.0,
+            138.0,
+            [-3.0, -1.0, -3.0],
+            [6.0, 24.0, 6.0],
+            0.0,
+        ));
+        parts.push(Part::new(n("front_foot"), [0.0, 23.0, 0.0]).child(n("front_leg_tip")).cube(
+            144.0,
+            104.0,
+            [-4.0, 0.0, -12.0],
+            [8.0, 4.0, 16.0],
+            0.0,
+        ));
+        parts.push(Part::new(n("hind_leg"), [16.0 * s, 16.0, 42.0]).cube(0.0, 0.0, [-8.0, -4.0, -8.0], [16.0, 32.0, 16.0], 0.0));
+        parts.push(Part::new(n("hind_leg_tip"), [0.0, 32.0, -4.0]).child(n("hind_leg")).cube(
+            196.0,
+            0.0,
+            [-6.0, -2.0, 0.0],
+            [12.0, 32.0, 12.0],
+            0.0,
+        ));
+        parts.push(Part::new(n("hind_foot"), [0.0, 31.0, 4.0]).child(n("hind_leg_tip")).cube(
+            112.0,
+            0.0,
+            [-9.0, 0.0, -20.0],
+            [18.0, 6.0, 24.0],
+            0.0,
+        ));
+    }
+    EntityModel { texture: "entity/enderdragon/dragon", tex_w: 256.0, tex_h: 256.0, parts, baby: BIPED_BABY, death_rot: 0.0, shadow: 0.5 }
+}
+
+/// `EnderCrystalRenderer` (texture 64×32) : verre (0,0), cœur (32,0), socle (0,16).
+pub fn crystal_model() -> EntityModel {
+    EntityModel {
+        texture: "entity/end_crystal/end_crystal",
+        tex_w: 64.0,
+        tex_h: 32.0,
+        parts: vec![
+            Part::new("glass", [0.0, 0.0, 0.0]).cube(0.0, 0.0, [-4.0, -4.0, -4.0], [8.0, 8.0, 8.0], 0.0),
+            Part::new("cube", [0.0, 0.0, 0.0]).cube(32.0, 0.0, [-4.0, -4.0, -4.0], [8.0, 8.0, 8.0], 0.0),
+            Part::new("base", [0.0, 0.0, 0.0]).cube(0.0, 16.0, [-6.0, 0.0, -6.0], [12.0, 4.0, 12.0], 0.0),
+        ],
+        baby: BIPED_BABY,
+        death_rot: 0.0,
+        shadow: 0.5,
+    }
+}
+
 /// Sommet émis par `emit_cube` (espace monde relatif à la caméra).
 #[derive(Clone, Copy, Debug)]
 pub struct CubeVertex {

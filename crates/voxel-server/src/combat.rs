@@ -30,6 +30,48 @@ pub fn attack(level: &mut Level, p: &mut PlayerState, id: EntityId) {
     let crit = strength > 0.9 && p.body.fall_distance > 0.0 && !p.body.on_ground && !p.body.in_water && !p.body.sprinting;
     let knock_bonus = if p.body.sprinting && strength > 0.9 { 1.0 } else { 0.0 };
     let yaw = p.body.yaw.to_radians();
+    // Parties du dragon et cristaux de l'End : entités non vivantes (pas de bonus d'enchantement ni de
+    // recul) ; l'usure de l'arme ne vaut que pour les parties (la cible devient le dragon).
+    if let Some(e) = level.entities.map.get(&id).filter(|e| voxel_game::end::is_attackable(e)) {
+        if e.pos.distance_squared(eye) > 36.0 && e.aabb().center().distance_squared(eye) > 36.0 {
+            return;
+        }
+        let part = matches!(&e.data, EntityData::End(voxel_game::end::EndEntity::Part { .. }));
+        let pos = e.pos;
+        let mut dmg = base * (0.2 + strength * strength * 0.8);
+        if crit {
+            dmg *= 1.5;
+        }
+        let applied = voxel_game::end::player_attack(level, id, dmg, p.id, p.body.pos);
+        p.attack_ticks = 0;
+        if !applied {
+            level.play_sound(pos, "entity.player.attack.nodamage", SoundCategory::Players, 1.0, 1.0, None);
+            return;
+        }
+        let snd = if crit {
+            "entity.player.attack.crit"
+        } else if knock_bonus > 0.0 {
+            "entity.player.attack.knockback"
+        } else if strength > 0.9 {
+            "entity.player.attack.strong"
+        } else {
+            "entity.player.attack.weak"
+        };
+        level.play_sound(pos, snd, SoundCategory::Players, 1.0, 1.0, None);
+        p.add_exhaustion(0.1);
+        if part && held.is_damageable() && p.mode != GameMode::Creative {
+            let wear = if matches!(items::tool_of(held.item), Some((items::ToolKind::Sword, _))) { 1 } else { 2 };
+            let h = p.inv.held_mut();
+            let wear = voxel_game::enchanting::damage_after_unbreaking(h, wear, &mut level.rng);
+            h.damage = h.damage.saturating_add(wear);
+            if h.damage >= h.max_damage() {
+                *h = voxel_core::ItemStack::EMPTY;
+                level.play_sound(p.body.pos, "entity.item.break", SoundCategory::Players, 0.8, 0.8, None);
+            }
+            p.send_inventory();
+        }
+        return;
+    }
     let Some(mut e) = level.entities.map.remove(&id) else { return };
     if e.pos.distance_squared(eye) > 36.0 || !matches!(&e.data, EntityData::Mob(m) if !m.is_dead()) {
         level.entities.map.insert(id, e);

@@ -6,6 +6,7 @@
 
 pub mod frame;
 pub mod messages;
+pub mod status;
 
 pub use frame::{
     decode_frame, decode_frame_limited, encode_frame, read_frame, read_frame_limited, write_frame, FrameError, MAX_C2S_FRAME_SIZE,
@@ -14,7 +15,7 @@ pub use frame::{
 pub use messages::*;
 
 /// Version du protocole interne. Toute modification incompatible des messages l'incrémente.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 /// Préfixe des raisons de déconnexion liées au compte (mot de passe requis ou refusé) : le client
 /// le reconnaît pour afficher la saisie du mot de passe.
 pub const AUTH_PREFIX: &str = "[compte] ";

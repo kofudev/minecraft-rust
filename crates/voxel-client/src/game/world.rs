@@ -6,7 +6,7 @@ use glam::DVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 use voxel_core::chunk::section_index;
-use voxel_core::{BlockGetter, BlockPos, BlockStateId, Chunk, ChunkPos, Dimension, ItemStack, SectionPos};
+use voxel_core::{registry, BlockGetter, BlockPos, BlockStateId, Chunk, ChunkPos, Dimension, ItemStack, SectionPos};
 use voxel_net::{EntityId, EntityKind, EntityMeta};
 
 /// Évènement destiné au moteur de rendu.
@@ -56,6 +56,26 @@ pub struct ClientEntity {
     pub target_yaw: f32,
     pub target_pitch: f32,
     pub target_head_yaw: f32,
+    /// État d'animation propre au dragon de l'Ender (tampon de positions, battements d'ailes).
+    pub dragon: Option<Box<DragonAnim>>,
+}
+
+/// Côté client du dragon (`EnderDragonEntity.livingTick` sur le client) : tampon circulaire de
+/// (lacet, y) des 64 derniers ticks, phase d'animation des ailes, ticks de mort.
+#[derive(Clone, Debug)]
+pub struct DragonAnim {
+    pub ring: [[f64; 2]; 64],
+    pub ring_index: i32,
+    pub anim_time: f32,
+    pub prev_anim_time: f32,
+    pub death_ticks: i32,
+    pub growl_time: i32,
+}
+
+impl Default for DragonAnim {
+    fn default() -> Self {
+        DragonAnim { ring: [[0.0; 2]; 64], ring_index: -1, anim_time: 0.0, prev_anim_time: 0.0, death_ticks: 0, growl_time: 100 }
+    }
 }
 
 impl ClientEntity {
@@ -88,6 +108,7 @@ impl ClientEntity {
             target_yaw: yaw,
             target_pitch: pitch,
             target_head_yaw: head_yaw,
+            dragon: None,
         }
     }
     /// Position interpolée pour le rendu (`partial` ∈ [0,1]).
@@ -116,6 +137,11 @@ pub struct ClientWorld {
     pub local_name: Option<String>,
     /// Évènements de bloc (coffre qui s'ouvre...) à consommer par le rendu : (pos, type, paramètre).
     pub block_events: Vec<(BlockPos, u8, u8)>,
+    /// Faisceaux des passerelles de l'End : (âge du monde à l'apparition, à la recharge) par position
+    /// (`EndGatewayTileEntity.isSpawning` 200 ticks, `isCoolingDown` 40 ticks).
+    pub gateway_beams: FxHashMap<BlockPos, (Option<u64>, Option<u64>)>,
+    /// Ticks client écoulés (horloge des faisceaux, avancée par `Session::tick_world`).
+    pub client_ticks: u64,
     events: Vec<RenderEvent>,
     dirty: FxHashSet<SectionPos>,
 }
@@ -136,6 +162,8 @@ impl ClientWorld {
             skins_new: Vec::new(),
             local_name: None,
             block_events: Vec::new(),
+            gateway_beams: FxHashMap::default(),
+            client_ticks: 0,
             events: Vec::new(),
             dirty: FxHashSet::default(),
         }
@@ -189,6 +217,7 @@ impl ClientWorld {
         self.break_progress.clear();
         self.block_entities.clear();
         self.block_events.clear();
+        self.gateway_beams.clear();
     }
 
     /// Marque la section contenant `pos` et ses voisines touchées comme sales.
@@ -226,6 +255,12 @@ impl ClientWorld {
         }
         Arc::make_mut(c).set_at(pos, state);
         self.mark_dirty_around(pos);
+        // Passerelle qui apparaît en jeu : faisceau d'apparition (200 ticks).
+        if registry().block_of(state).name == "end_gateway" {
+            self.gateway_beams.insert(pos, (Some(self.client_ticks), None));
+        } else if registry().block_of(old).name == "end_gateway" {
+            self.gateway_beams.remove(&pos);
+        }
     }
 
     /// Remplace la lumière d'une section (nibbles 2048 octets chacun).

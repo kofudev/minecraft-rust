@@ -664,6 +664,11 @@ impl Screen for CreativeScreen {
         }
         let bg = ui.tex(self.tab.texture());
         ui.d.blit(bg, ox, oy, 0, 0, W, H);
+        if self.tab == Tab::Inventory {
+            // `CreativeScreen` : joueur dessiné en (88, 45), échelle 20 (zone de 34 px de large).
+            let skin = s.world.local_name.as_ref().and_then(|n| s.world.skins.get(n));
+            super::container::draw_player_preview(ui, ox + 71, oy + 1, 34, &s.inventory, skin);
+        }
         if self.tab == Tab::Search {
             self.search.render(ui, ox + 82, oy + 6, 80, 9, true, self.blink, 0xFFFF_FFFF);
         }

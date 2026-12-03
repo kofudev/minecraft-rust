@@ -628,8 +628,10 @@ impl Client {
             eye_in_lava: p.eye_in_lava,
             target: p.target_block().map(|h| h.pos),
             breaking: p.breaking(),
-            held_item: s.held().clone(),
+            // Objet affiché par la main : celui en cours d'équipement (change une fois la main en bas).
+            held_item: p.equip_stack.clone(),
             swing_progress: p.swing_progress(partial),
+            equip_progress: 1.0 - p.equip_progress(partial),
             use_ticks: if p.use_active && s.using_stack().is_some() { p.use_ticks as f32 + partial } else { -1.0 },
             fov_scale: {
                 // `FOVModifier` : arc tendu, 1 - 0.15 × min(1, t/20)².
@@ -862,7 +864,11 @@ impl Client {
             }
             KeyCode::KeyG => {
                 self.chunk_borders = !self.chunk_borders;
-                self.debug_message(if self.chunk_borders { "Bordures des tronçons : affichées" } else { "Bordures des tronçons : masquées" });
+                self.debug_message(if self.chunk_borders {
+                    "Bordures des tronçons : affichées"
+                } else {
+                    "Bordures des tronçons : masquées"
+                });
             }
             KeyCode::KeyH => {
                 let on = !crate::gui::item::advanced_tooltips();
@@ -875,7 +881,8 @@ impl Client {
                 match s.player.target_block() {
                     Some(h) => {
                         let state = voxel_core::BlockGetter::get(&s.world, h.pos);
-                        let cmd = format!("/setblock {} {} {} {}", h.pos.x, h.pos.y, h.pos.z, voxel_core::registry().state_to_string(state));
+                        let cmd =
+                            format!("/setblock {} {} {} {}", h.pos.x, h.pos.y, h.pos.z, voxel_core::registry().state_to_string(state));
                         crate::gui::widgets::clipboard_set(&cmd);
                         self.debug_message("Données du bloc visé copiées dans le presse-papiers");
                     }
@@ -935,7 +942,9 @@ impl Client {
                 self.gui = GuiRenderer::new(&self.gfx, assets.clone());
                 self.assets = assets;
                 // F3+T : rechargement des packs de shaders (agent shaders)
+                let shaders = self.renderer.reload_shader_pack(&self.gfx, &self.paths).unwrap_or_else(|e| e);
                 self.debug_message("Ressources rechargées");
+                self.debug_message(&shaders);
             }
             KeyCode::F4 => {
                 // Sélecteur de mode de jeu (1.16) : F4 fait défiler, appliqué au relâchement de F3.
@@ -1508,7 +1517,7 @@ impl Client {
         }
         surface.present();
         // Limite d'images par seconde (menus : 60 comme vanilla).
-        let limit = if self.session.is_none() { 60 } else { self.settings.max_fps };
+        let limit = if self.session.is_none() && self.test_world.is_none() { 60 } else { self.settings.max_fps };
         if !self.settings.vsync && limit < 260 {
             let target = Duration::from_secs_f64(1.0 / limit.max(10) as f64);
             let spent = now.elapsed();

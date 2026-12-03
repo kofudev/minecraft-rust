@@ -57,6 +57,14 @@ pub const NAMES: &[&str] = &[
     "wolf/wolf_collar",
     "silverfish",
     "enchanting_table_book",
+    "enderdragon/dragon",
+    "enderdragon/dragon_eyes",
+    "enderdragon/dragon_exploding",
+    "enderdragon/dragon_fireball",
+    "end_crystal/end_crystal",
+    "end_crystal/end_crystal_beam",
+    "beacon_beam",
+    "end_gateway_beam",
     "armor/leather_layer_1",
     "armor/leather_layer_2",
     "armor/leather_layer_1_overlay",
@@ -917,11 +925,159 @@ pub fn generate(name: &str) -> RgbaImage {
             }
             img
         }
+        "enderdragon/dragon" => dragon(r, false),
+        "enderdragon/dragon_eyes" => dragon(r, true),
+        "enderdragon/dragon_exploding" => {
+            // Dissolution de la mort : bruit d'alpha (seuil croissant) sur fond clair.
+            let mut img = new_img(256, 256);
+            for y in 0..256 {
+                for x in 0..256 {
+                    let a = (r.f() * 255.0) as u8;
+                    img.put(x, y, [250, 225, 255, a.max(1)]);
+                }
+            }
+            img
+        }
+        "enderdragon/dragon_fireball" => {
+            // Boule de souffle : disque violet lumineux, cœur clair.
+            let mut img = new_img(16, 16);
+            for y in 0..16 {
+                for x in 0..16 {
+                    let d = (((x as f32 - 7.5).powi(2) + (y as f32 - 7.5).powi(2)).sqrt()) / 7.5;
+                    if d <= 1.0 {
+                        let c = mix(rgb(0xF8D0FF), rgb(0x8A1CB0), d);
+                        img.put(x, y, shade(c, 0.9 + r.f() * 0.2));
+                    }
+                }
+            }
+            img
+        }
+        "end_crystal/end_crystal" => crystal(r),
+        "end_crystal/end_crystal_beam" | "beacon_beam" | "end_gateway_beam" => {
+            // Faisceau répété verticalement : stries claires.
+            let mut img = new_img(16, 16);
+            let base = if name.contains("crystal") { rgb(0xF080F0) } else { gray(235) };
+            for x in 0..16 {
+                let k = 0.6 + ((x * 7 + 3) % 5) as f32 * 0.1;
+                for y in 0..16 {
+                    let s = k + ((y + x * 3) % 8) as f32 * 0.03 + r.f() * 0.05;
+                    let mut c = shade(base, s);
+                    c[3] = if name.contains("crystal") { 255 } else { (150.0 + 100.0 * (s - 0.6)) as u8 };
+                    img.put(x, y, c);
+                }
+            }
+            img
+        }
         _ => {
             // Entité sans dessin dédié : peau bruitée colorée selon le nom (64x32).
             noise_tex(r, 64, 32, super::blocks::hashed_color(name), 0.8, 1.15, 4)
         }
     }
+}
+
+/// Dragon de l'Ender (dessin original, 256×256) aux UV du `DragonModel` 1.16.5 : corps (0,0) 24×24×64,
+/// crêtes (220,53), tête (112,30), lèvre (176,44), mâchoire (176,65), narines (112,0), vertèbre
+/// (192,104), ailes (112,88) / (112,136) et membranes (0,88)/(56,88), (0,144)/(56,144), pattes
+/// (112,104), (226,138), (144,104), (0,0), (196,0), (112,0). `eyes` : yeux seuls (le reste transparent).
+fn dragon(r: &mut Rng, eyes: bool) -> RgbaImage {
+    let mut img = new_img(256, 256);
+    let eye = rgb(0xE040F0);
+    if eyes {
+        // Yeux sur les flancs avant de la tête (16×16×16 en (112,30)) : droite (bord u+d), gauche (bord u+d+w).
+        for (x0, dir) in [(112 + 16 - 5, 0), (112 + 16 + 16, 0)] {
+            let _ = dir;
+            for y in 30 + 16 + 4..30 + 16 + 6 {
+                for x in x0..x0 + 5 {
+                    img.put(x, y, if y == 30 + 16 + 4 { shade(eye, 1.3) } else { eye });
+                }
+            }
+        }
+        return img;
+    }
+    let hide = rgb(0x1C1722);
+    let scale = |r: &mut Rng, x: i32, y: i32| {
+        let ring = (x % 4 == 0) || ((y + (x / 4) * 2) % 4 == 0);
+        shade(hide, if ring { 0.75 } else { 1.0 + r.f() * 0.18 })
+    };
+    // Pattes arrière (0,0) puis corps (0,0) qui le recouvre en partie (UV partagées comme en vanilla).
+    paint_box(&mut img, 0, 0, 16, 32, 16, |_, x, y| scale(r, x, y));
+    paint_box(&mut img, 0, 0, 24, 24, 64, |f, x, y| match f {
+        Face::Bottom => shade(rgb(0x2E2834), 1.0 + ((x + y) % 3) as f32 * 0.05),
+        _ => scale(r, x, y),
+    });
+    // Crêtes dorsales.
+    paint_box(&mut img, 220, 53, 2, 6, 12, |_, _, y| shade(rgb(0x5A5266), 1.15 - y as f32 * 0.05));
+    paint_box(&mut img, 48, 0, 2, 4, 6, |_, _, y| shade(rgb(0x5A5266), 1.1 - y as f32 * 0.05));
+    paint_box(&mut img, 0, 0, 2, 4, 6, |_, _, y| shade(rgb(0x5A5266), 1.1 - y as f32 * 0.05));
+    // Tête, lèvre, mâchoire, narines.
+    paint_box(&mut img, 112, 30, 16, 16, 16, |f, x, y| match f {
+        Face::Top => shade(hide, 1.1 + r.f() * 0.1),
+        _ => scale(r, x, y),
+    });
+    paint_box(
+        &mut img,
+        176,
+        44,
+        12,
+        5,
+        16,
+        |f, x, _| if f == Face::Bottom { rgb(0x3A2232) } else { shade(hide, 1.05 + (x % 3) as f32 * 0.04) },
+    );
+    paint_box(&mut img, 176, 65, 12, 4, 16, |f, x, y| match f {
+        Face::Top => rgb(0x3A2232),
+        _ => shade(hide, 0.95 + ((x + y) % 3) as f32 * 0.05),
+    });
+    paint_box(&mut img, 112, 0, 2, 2, 4, |_, _, _| rgb(0x0A080C));
+    // Yeux (repris en émissif par la couche `dragon_eyes`).
+    for x0 in [112 + 16 - 5, 112 + 16 + 16] {
+        img.rect(x0, 30 + 16 + 4, 5, 2, rgb(0x8A2A9A));
+    }
+    // Vertèbres du cou et de la queue.
+    paint_box(&mut img, 192, 104, 10, 10, 10, |_, x, y| scale(r, x + 1, y));
+    // Ailes : os puis membranes (dessus / dessous) veinées.
+    for (u, v, w, h, d) in [(112, 88, 56, 8, 8), (112, 136, 56, 4, 4)] {
+        paint_box(&mut img, u, v, w, h, d, |_, x, _| shade(rgb(0x2A2430), 1.0 + ((x / 7) % 2) as f32 * 0.1));
+    }
+    for (u, v) in [(0, 88), (56, 88), (0, 144), (56, 144)] {
+        for y in 0..56 {
+            for x in 0..56 {
+                let vein = (x + y / 3) % 14 == 0 || y % 19 == 0;
+                let c = if vein { rgb(0x3E3446) } else { shade(rgb(0x241D2C), 0.92 + r.f() * 0.12) };
+                img.put(u + x, v + y, c);
+            }
+        }
+    }
+    // Pattes avant, griffes.
+    paint_box(&mut img, 112, 104, 8, 24, 8, |_, x, y| scale(r, x, y));
+    paint_box(&mut img, 226, 138, 6, 24, 6, |_, x, y| scale(r, x, y + 1));
+    paint_box(&mut img, 144, 104, 8, 4, 16, |f, x, _| if f == Face::Front && x % 2 == 0 { rgb(0xB8B0C0) } else { shade(hide, 0.9) });
+    paint_box(&mut img, 196, 0, 12, 32, 12, |_, x, y| scale(r, x, y));
+    paint_box(&mut img, 112, 0, 18, 6, 24, |f, x, _| if f == Face::Front && x % 3 == 0 { rgb(0xB8B0C0) } else { shade(hide, 0.9) });
+    // Les narines sont peintes en dernier (le pied arrière partage la zone (112,0)).
+    paint_box(&mut img, 112, 0, 2, 2, 4, |_, _, _| rgb(0x0A080C));
+    img
+}
+
+/// Cristal de l'End (64×32) : verre (0,0) 8×8×8 en cadre clair transparent, cœur (32,0) rose,
+/// socle (0,16) 12×4×12 façon bedrock.
+fn crystal(r: &mut Rng) -> RgbaImage {
+    let mut img = new_img(64, 32);
+    paint_box(&mut img, 0, 0, 8, 8, 8, |_, x, y| {
+        let edge = x == 0 || y == 0 || x == 7 || y == 7;
+        if edge {
+            rgb(0xEDE4F8)
+        } else if (x + y) % 5 == 0 {
+            [230, 210, 250, 120]
+        } else {
+            CLEAR
+        }
+    });
+    paint_box(&mut img, 32, 0, 8, 8, 8, |_, x, y| {
+        let c = if (x == 3 || x == 4) && (y == 3 || y == 4) { rgb(0xFFE0FF) } else { rgb(0xD040C8) };
+        shade(c, 0.85 + ((x * 3 + y * 5) % 4) as f32 * 0.07)
+    });
+    paint_box(&mut img, 0, 16, 12, 4, 12, |_, _, _| gray((60.0 + r.f() * 60.0) as u8));
+    img
 }
 
 #[cfg(test)]

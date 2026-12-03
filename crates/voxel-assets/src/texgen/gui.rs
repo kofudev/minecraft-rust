@@ -9,6 +9,7 @@ use super::*;
 pub const NAMES: &[&str] = &[
     "widgets",
     "icons",
+    "bars",
     "options_background",
     "container/inventory",
     "container/crafting_table",
@@ -31,6 +32,7 @@ pub fn generate(name: &str) -> Option<RgbaImage> {
     Some(match name {
         "widgets" => widgets(),
         "icons" => icons(),
+        "bars" => bars(),
         "options_background" => options_background(),
         "container/inventory" => inventory(),
         "container/crafting_table" => crafting_table(),
@@ -52,6 +54,42 @@ pub fn generate(name: &str) -> Option<RgbaImage> {
 }
 
 // ---------------------------------------------------------------- style
+
+/// Barres de boss (`BossOverlayGui` : 182×5, ligne `couleur × 10` = fond, `+5` = remplissage ;
+/// graduations 6/10/12/20 à v = 80 + i×10). Dessin original : biseau clair, cœur saturé.
+fn bars() -> RgbaImage {
+    let mut img = new_img(256, 256);
+    // Rose, bleu, rouge, vert, jaune, violet, blanc (ordre `BossInfo.Color`).
+    const COLORS: [u32; 7] = [0xEC00B8, 0x00B7EC, 0xEC3500, 0x1DEC00, 0xE9EC00, 0x7B00EC, 0xE0E0E0];
+    for (i, col) in COLORS.iter().enumerate() {
+        let c = rgb(*col);
+        let v = i as i32 * 10;
+        for x in 0..182 {
+            let edge = x == 0 || x == 181;
+            for y in 0..5 {
+                let shade_k = match y {
+                    0 => 1.25,
+                    4 => 0.7,
+                    _ => 1.0,
+                };
+                let bg = if edge || y == 0 || y == 4 { shade(c, 0.22) } else { shade(c, 0.35) };
+                img.put(x, v + y, bg);
+                img.put(x, v + 5 + y, if edge { shade(c, 0.6) } else { shade(c, shade_k) });
+            }
+        }
+    }
+    for (i, n) in [6, 10, 12, 20].iter().enumerate() {
+        let v = 80 + i as i32 * 10;
+        for k in 1..*n {
+            let x = k * 182 / n;
+            for y in 1..4 {
+                img.put(x, v + y, [0, 0, 0, 140]);
+                img.put(x, v + 5 + y, [255, 255, 255, 120]);
+            }
+        }
+    }
+    img
+}
 
 const BG: C = rgb(0xC4C2BE);
 const HI: C = rgb(0xFAFAF7);

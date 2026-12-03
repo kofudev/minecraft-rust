@@ -805,6 +805,11 @@ impl PlayerState {
                 self.handle_use_item(level, hand);
                 true
             }
+            // Armure / élytres visant un bloc : comme le client vanilla, on enchaîne avec `UseItem` (équipement).
+            _ if crate::items::armor_slot_of(stack.item).is_some() && registry().item_to_block(stack.item).is_none() => {
+                self.handle_use_item(level, hand);
+                true
+            }
             "bone_meal" => self.use_bone_meal(level, pos, hand),
             n if n.ends_with("_spawn_egg") => self.use_spawn_egg(level, pos, face, hand, n),
             "flint_and_steel" => self.ignite(level, pos, face),
@@ -1020,6 +1025,29 @@ impl PlayerState {
         if stack.is_empty() {
             return;
         }
+        // `ArmorItem` / `ElytraItem.onItemRightClick` : s'équipe si l'emplacement est vide (la citrouille
+        // et les têtes sont des blocs : elles se posent, elles ne s'équipent pas au clic).
+        if let Some(slot) = crate::items::armor_slot_of(stack.item).filter(|_| registry().item_to_block(stack.item).is_none()) {
+            if self.inv.armor[slot].is_empty() {
+                self.inv.armor[slot] = stack.clone();
+                *self.inv.hand_mut(hand) = ItemStack::EMPTY;
+                let n = stack.name();
+                let sound = match n.split('_').next().unwrap_or("") {
+                    _ if n == "elytra" => "item.armor.equip_elytra",
+                    "leather" => "item.armor.equip_leather",
+                    "chainmail" => "item.armor.equip_chain",
+                    "iron" => "item.armor.equip_iron",
+                    "golden" => "item.armor.equip_gold",
+                    "diamond" => "item.armor.equip_diamond",
+                    "netherite" => "item.armor.equip_netherite",
+                    "turtle" => "item.armor.equip_turtle",
+                    _ => "item.armor.equip_generic",
+                };
+                level.play_sound(self.body.pos, sound, SoundCategory::Players, 1.0, 1.0, None);
+                self.send_inventory();
+            }
+            return;
+        }
         if matches!(stack.name(), "potion" | "milk_bucket") {
             self.using = Some(Using { hand, ticks_left: 32, item: stack.item });
             return;
@@ -1115,6 +1143,16 @@ impl PlayerState {
             }
             let pitch = level.rng.next_f32() * 0.1 + 0.9;
             level.play_sound(self.body.pos, "entity.player.burp", SoundCategory::Players, 0.5, pitch, None);
+            if cur.name() == "chorus_fruit" {
+                // `ChorusFruitItem.onItemUseFinish` : 16 essais à ±8 blocs.
+                let from = self.body.pos;
+                if let Some(to) = crate::end::gateway::chorus_teleport(level, from, 0.6, 1.8) {
+                    level.play_sound(from, "item.chorus_fruit.teleport", SoundCategory::Players, 1.0, 1.0, None);
+                    self.teleport(to);
+                    self.body.fall_distance = 0.0;
+                    level.play_sound(to, "item.chorus_fruit.teleport", SoundCategory::Players, 1.0, 1.0, None);
+                }
+            }
             if !self.creative() {
                 let name = cur.name().to_string();
                 let st = self.inv.hand_mut(u.hand);

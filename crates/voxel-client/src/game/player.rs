@@ -59,6 +59,11 @@ pub struct LocalPlayer {
     /// Clic droit maintenu sur un objet « utilisé » (arc, bouclier...) : ticks écoulés depuis le début.
     pub use_active: bool,
     pub use_ticks: u32,
+    /// Main levée en première personne (`equippedProgressMainHand`, 1 = levée) et objet affiché :
+    /// la main descend au changement d'objet et après une attaque, selon la recharge.
+    pub equip: f32,
+    pub prev_equip: f32,
+    pub equip_stack: ItemStack,
     /// Balancement du bras : ticks écoulés (None = immobile).
     swing_ticks: Option<u8>,
     prev_swing: f32,
@@ -103,6 +108,9 @@ impl LocalPlayer {
             use_cooldown: 0,
             use_active: false,
             use_ticks: 0,
+            equip: 0.0,
+            prev_equip: 0.0,
+            equip_stack: ItemStack::EMPTY,
             swing_ticks: None,
             anim_seed: 0x9E37_79B9_7F4A_7C15,
             prev_swing: 0.0,
@@ -176,6 +184,26 @@ impl LocalPlayer {
             d += 1.0;
         }
         self.prev_swing + d * partial
+    }
+
+    /// `FirstPersonRenderer.tick` (main principale) : la main suit `recharge³` tant que l'objet est le même,
+    /// sinon elle descend (0,4 par tick au plus) et l'objet affiché change une fois en bas (< 0,1).
+    pub fn tick_equip(&mut self, held: &ItemStack) {
+        self.prev_equip = self.equip;
+        if self.equip_stack == *held {
+            self.equip_stack = held.clone();
+        }
+        let f = self.attack_cooldown(held, 1.0);
+        let target = if self.equip_stack == *held { f * f * f } else { 0.0 };
+        self.equip += (target - self.equip).clamp(-0.4, 0.4);
+        if self.equip < 0.1 {
+            self.equip_stack = held.clone();
+        }
+    }
+
+    /// Main levée interpolée pour le rendu (1 = levée).
+    pub fn equip_progress(&self, partial: f32) -> f32 {
+        self.prev_equip + (self.equip - self.prev_equip) * partial
     }
 
     /// Progression de recharge de l'attaque (indicateur 1.9+), vitesse selon l'objet tenu.
@@ -313,9 +341,9 @@ pub fn attack_speed(item: &str) -> f32 {
 pub fn entity_size(kind: &voxel_net::EntityKind) -> (f64, f64) {
     match kind {
         voxel_net::EntityKind::Player { .. } => (0.6, 1.8),
-        voxel_net::EntityKind::Typed { type_name } => {
-            registry().entity_by_name(type_name).map(|d| (d.width as f64, d.height as f64)).unwrap_or((0.6, 1.8))
-        }
+        voxel_net::EntityKind::Typed { type_name } => voxel_game::end::part_size(type_name)
+            .or_else(|| registry().entity_by_name(type_name).map(|d| (d.width as f64, d.height as f64)))
+            .unwrap_or((0.6, 1.8)),
         voxel_net::EntityKind::Item { .. } => (0.25, 0.25),
         voxel_net::EntityKind::FallingBlock { .. } => (0.98, 0.98),
         voxel_net::EntityKind::ExperienceOrb { .. } => (0.5, 0.5),

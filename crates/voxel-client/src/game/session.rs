@@ -65,6 +65,18 @@ pub enum SessionEvent {
     },
 }
 
+/// Barre de boss affichée (`ClientBossInfo`) : progression interpolée vers la valeur reçue.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BossBar {
+    pub id: u32,
+    pub name: String,
+    pub progress: f32,
+    pub shown: f32,
+    pub color: u8,
+    pub overlay: u8,
+    pub flags: u8,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TitleState {
     pub title: String,
@@ -106,6 +118,8 @@ pub struct Session {
     pub tab_result: Option<(u32, u16, Vec<String>)>,
     pub action_bar: Option<(String, i32)>,
     pub title: Option<TitleState>,
+    /// Barres de boss (ordre d'arrivée).
+    pub boss_bars: Vec<BossBar>,
     pub players: BTreeMap<EntityId, (String, GameMode)>,
     /// Latence des joueurs (ms) pour la liste Tab.
     pub pings: BTreeMap<EntityId, u32>,
@@ -153,6 +167,7 @@ impl Session {
             tab_result: None,
             action_bar: None,
             title: None,
+            boss_bars: Vec::new(),
             players: BTreeMap::new(),
             pings: BTreeMap::new(),
             effects: BTreeMap::new(),
@@ -452,7 +467,28 @@ impl Session {
                     self.world.break_progress.insert(pos, (breaker, stage));
                 }
             }
-            S2C::BlockEvent { pos, kind, param } => self.world.block_events.push((pos, kind, param)),
+            S2C::BlockEvent { pos, kind, param } => {
+                // Passerelle de l'End : recharge de 40 ticks (faisceau violet).
+                if kind == 1 && voxel_core::registry().block_of(voxel_core::BlockGetter::get(&self.world, pos)).name == "end_gateway" {
+                    let age = self.world.client_ticks;
+                    self.world.gateway_beams.entry(pos).or_insert((None, None)).1 = Some(age);
+                }
+                self.world.block_events.push((pos, kind, param))
+            }
+            S2C::BossBar { id, name, progress, color, overlay, flags, remove } => {
+                if remove {
+                    self.boss_bars.retain(|b| b.id != id);
+                } else if let Some(b) = self.boss_bars.iter_mut().find(|b| b.id == id) {
+                    b.name = name;
+                    b.progress = progress.clamp(0.0, 1.0);
+                    b.color = color;
+                    b.overlay = overlay;
+                    b.flags = flags;
+                } else {
+                    let p = progress.clamp(0.0, 1.0);
+                    self.boss_bars.push(BossBar { id, name, progress: p, shown: p, color, overlay, flags });
+                }
+            }
             S2C::Explosion { pos, power, knockback, destroyed } => {
                 for p in destroyed {
                     self.world.set_block(p, voxel_core::registry::AIR);
@@ -472,6 +508,7 @@ impl Session {
             }
             S2C::Respawn { dimension, mode } => {
                 self.world.clear();
+                self.boss_bars.clear();
                 self.world.dimension = dimension;
                 self.game_mode = mode;
                 self.player.set_mode(mode);
@@ -506,6 +543,8 @@ impl Session {
     /// Tick client (20 Hz) : animations, interpolation des entités, minuteries.
     pub fn tick_world(&mut self) {
         self.ticks += 1;
+        let held = self.held().clone();
+        self.player.tick_equip(&held);
         if let Some((_, r)) = &mut self.action_bar {
             *r -= 1;
             if *r <= 0 {
@@ -583,6 +622,83 @@ impl Session {
         for id in dead_items {
             self.world.entities.remove(&id);
         }
+        for b in &mut self.boss_bars {
+            // `ClientBossInfo.getPercent` : rattrapage progressif.
+            b.shown += (b.progress - b.shown) * 0.25;
+        }
+        self.world.client_ticks += 1;
+        self.tick_dragons();
+    }
+
+    /// Côté client du dragon : tampon circulaire, battements d'ailes (son), mort (explosions).
+    fn tick_dragons(&mut self) {
+        use voxel_game::end::phase::PhaseType;
+        let mut fx: Vec<SessionEvent> = Vec::new();
+        let tick = self.ticks;
+        for e in self.world.entities.values_mut() {
+            let voxel_net::EntityKind::Typed { type_name } = &e.kind else { continue };
+            if type_name != "ender_dragon" {
+                continue;
+            }
+            let d = e.dragon.get_or_insert_with(Default::default);
+            let phase = PhaseType::from_id(e.meta.variant as i32).unwrap_or(PhaseType::HoldingPattern);
+            let mut h = (e.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ tick.wrapping_mul(0xC2B2_AE3D_27D4_EB4F) | 1;
+            let mut rnd = move || {
+                h ^= h << 13;
+                h ^= h >> 7;
+                h ^= h << 17;
+                (h >> 40) as f32 / (1u64 << 24) as f32
+            };
+            let flap_before = (d.anim_time * std::f32::consts::TAU).cos();
+            d.prev_anim_time = d.anim_time;
+            if e.meta.health <= 0.0 && e.meta.max_health > 0.0 {
+                d.death_ticks += 1;
+                // `onDeathUpdate` : gerbes d'explosion de 180 à 200 ticks ; explosions continues.
+                let at = e.pos + DVec3::new((rnd() as f64 - 0.5) * 8.0, 2.0 + (rnd() as f64 - 0.5) * 4.0, (rnd() as f64 - 0.5) * 8.0);
+                let big = (180..=200).contains(&d.death_ticks);
+                fx.push(SessionEvent::Particles {
+                    kind: if big { ParticleKind::LargeSmoke } else { ParticleKind::Explosion },
+                    pos: at,
+                    spread: glam::Vec3::splat(if big { 2.0 } else { 0.5 }),
+                    speed: 0.0,
+                    count: if big { 8 } else { 1 },
+                });
+                continue;
+            }
+            let v = e.pos - e.prev_pos;
+            let mut f9 = 0.2 / ((v.x * v.x + v.z * v.z).sqrt() as f32 * 10.0 + 1.0);
+            f9 *= 2f64.powf(v.y) as f32;
+            d.anim_time += if phase.stationary() { 0.1 } else { f9 };
+            if d.ring_index < 0 {
+                for r in d.ring.iter_mut() {
+                    *r = [e.yaw as f64, e.pos.y];
+                }
+            }
+            d.ring_index = (d.ring_index + 1) & 63;
+            d.ring[d.ring_index as usize] = [e.yaw as f64, e.pos.y];
+            let flap = (d.anim_time * std::f32::consts::TAU).cos();
+            if flap_before <= -0.3 && flap >= -0.3 {
+                fx.push(SessionEvent::Sound {
+                    name: "entity.ender_dragon.flap".into(),
+                    pos: e.pos,
+                    volume: 5.0,
+                    pitch: 0.8 + rnd() * 0.3,
+                    category: SoundCategory::Hostile,
+                });
+            }
+            d.growl_time -= 1;
+            if !phase.stationary() && d.growl_time < 0 {
+                fx.push(SessionEvent::Sound {
+                    name: "entity.ender_dragon.growl".into(),
+                    pos: e.pos,
+                    volume: 2.5,
+                    pitch: 0.8 + rnd() * 0.3,
+                    category: SoundCategory::Hostile,
+                });
+                d.growl_time = 200 + (rnd() * 200.0) as i32;
+            }
+        }
+        self.events.extend(fx);
     }
 
     /// Ferme proprement la connexion.
