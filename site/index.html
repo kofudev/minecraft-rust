@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ferrocube : jeu de construction voxel natif en Rust</title>
+<meta name="description" content="Ferrocube est un jeu de construction voxel natif écrit en Rust, fidèle à Java 1.16.5 : solo, multijoueur, launcher, skins, shaders. Téléchargement gratuit pour Windows.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" href="img/cube.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#"><img src="img/logo.png" alt="Ferrocube" width="290" height="64"></a>
+  <nav>
+    <a href="#telecharger">Télécharger</a>
+    <a href="#serveur">Serveur</a>
+    <a href="#jeu">Le jeu</a>
+    <a href="https://github.com/kofudev/minecraft-rust">Code source</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <img class="hero-bg" src="img/coucher.jpg" alt="" width="1280" height="720">
+  <div class="hero-text">
+    <h1>Construire, miner, survivre.<br>En natif, sans Java.</h1>
+    <p>Ferrocube est un jeu de construction voxel écrit entièrement en Rust, qui suit au plus près les règles de Java 1.16.5 : survie, créatif, Nether, End et dragon, multijoueur avec comptes, skins et packs de shaders.</p>
+    <div class="actions" id="telecharger">
+      <a class="btn primary" href="https://github.com/kofudev/minecraft-rust/releases/latest/download/Ferrocube-windows-x64.zip">Télécharger pour Windows</a>
+      <a class="btn" href="https://github.com/kofudev/minecraft-rust/releases/latest">Toutes les versions</a>
+    </div>
+    <p class="small">Windows 10 ou 11, 64 bits, carte graphique compatible DirectX 12 ou Vulkan. Gratuit, sans compte Microsoft.</p>
+  </div>
+</section>
+
+<section class="steps">
+  <h2>Installer et jouer</h2>
+  <ol>
+    <li><strong>Décompressez</strong> le fichier ZIP dans un dossier de votre choix.</li>
+    <li>Lancez <code>ferrocube-launcher.exe</code>. Windows peut afficher « Windows a protégé votre ordinateur » : le jeu n'est pas signé. Cliquez sur « Informations complémentaires » puis « Exécuter quand même ».</li>
+    <li>Choisissez votre <strong>pseudo</strong> et, si vous voulez, votre <strong>skin</strong> (PNG 64x64).</li>
+    <li>« Jouer en solo » ouvre le jeu ; pour le multijoueur, voir ci-dessous.</li>
+  </ol>
+</section>
+
+<section class="server" id="serveur">
+  <div>
+    <h2>Le serveur Ferrocube</h2>
+    <p>Un serveur public tourne en permanence. Dans le launcher :</p>
+    <ol>
+      <li>page <strong>Serveurs</strong> : ajoutez l'adresse ci-contre ;</li>
+      <li>page <strong>Compte</strong> : créez votre compte (pseudo et mot de passe) sur ce serveur ;</li>
+      <li>page <strong>Jouer</strong> : « Rejoindre ».</li>
+    </ol>
+    <p class="small">Chaque serveur garde ses propres comptes. Le mot de passe circule sans chiffrement : choisissez-en un que vous n'utilisez nulle part ailleurs.</p>
+  </div>
+  <div class="address">
+    <span class="label">Adresse du serveur</span>
+    <code>play.ferrocube.varelia.fr:57014</code>
+    <span class="label">Version</span>
+    <span>Ferrocube 0.1 (protocole 6)</span>
+  </div>
+</section>
+
+<section class="features" id="jeu">
+  <h2>Ce qu'il y a dans le jeu</h2>
+  <div class="grid">
+    <article><h3>Survie et créatif</h3><p>Minage, artisanat, fourneaux, enchantements, potions, faim, XP, armures, monstres et animaux, cycle jour/nuit, météo.</p></article>
+    <article><h3>Trois dimensions</h3><p>Overworld, Nether avec ses forteresses, et l'End : piliers, cristaux, dragon, portail de sortie et passerelles.</p></article>
+    <article><h3>Multijoueur</h3><p>Serveur dédié autoritaire, comptes avec mot de passe, skins partagées, tchat avec coordonnées cliquables, liste Tab avec ping.</p></article>
+    <article><h3>Launcher</h3><p>Pseudo, skin, liste de serveurs, création de compte, journal du jeu. Une application native, sans navigateur intégré.</p></article>
+    <article><h3>Shaders</h3><p>Packs de post-traitement en WGSL : couleurs riches, brume et rayons de soleil, halo. Rechargement à chaud avec F3+T.</p></article>
+    <article><h3>Plugins et mods</h3><p>Plugins serveur en Rhai dans un bac à sable, mods de recettes en données. Le serveur s'héberge aussi sous Pterodactyl.</p></article>
+  </div>
+</section>
+
+<section class="gallery">
+  <h2>Captures</h2>
+  <div class="shots">
+    <figure><img src="img/mobs.jpg" alt="Joueur en armure de diamant au milieu d'animaux et de monstres" loading="lazy" width="1280" height="720"><figcaption>Survie, animaux et monstres</figcaption></figure>
+    <figure><img src="img/end.jpg" alt="Île de l'End avec ses piliers d'obsidienne et leurs cristaux" loading="lazy" width="1280" height="720"><figcaption>L'End et ses piliers</figcaption></figure>
+    <figure><img src="img/couleurs.jpg" alt="Forêt de sapins au coucher du soleil avec le pack Couleurs riches" loading="lazy" width="1280" height="720"><figcaption>Pack de shaders « Couleurs riches »</figcaption></figure>
+    <figure><img src="img/launcher.jpg" alt="Page Compte du launcher Ferrocube" loading="lazy" width="1300" height="850"><figcaption>Le launcher : créer son compte</figcaption></figure>
+  </div>
+</section>
+
+<section class="host">
+  <h2>Héberger son propre serveur</h2>
+  <p>Le serveur dédié tourne sous Linux et Windows, sans carte graphique. Téléchargez <a href="https://github.com/kofudev/minecraft-rust/releases/latest/download/ferrocube-server-linux-x64.tar.gz">le serveur Linux</a> ou utilisez celui du ZIP Windows (<code>ferrocube-server.exe</code>). Un egg Pterodactyl et une image Docker sont fournis dans le dépôt (<a href="https://github.com/kofudev/minecraft-rust/blob/main/docs/HOSTING.md">guide d'hébergement</a>).</p>
+</section>
+</main>
+
+<footer>
+  <p>Ferrocube est un projet de Tomy (kofudev), sous licence MIT ou Apache-2.0. Toutes les textures, sons et modèles fournis sont originaux.</p>
+  <p>Ferrocube n'est pas un produit officiel Minecraft et n'est ni approuvé ni associé à Mojang ou Microsoft. Minecraft est une marque de Mojang Synergies AB.</p>
+  <p><a href="https://github.com/kofudev/minecraft-rust">GitHub</a> · <a href="https://github.com/kofudev/minecraft-rust/releases">Versions</a> · <a href="https://github.com/kofudev/minecraft-rust/issues">Signaler un problème</a></p>
+</footer>
+</body>
+</html>

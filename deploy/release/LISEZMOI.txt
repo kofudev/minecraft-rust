@@ -1,0 +1,39 @@
+FERROCUBE
+=========
+
+Jeu de construction voxel natif, écrit en Rust, fidèle à Java 1.16.5.
+Site : https://ferrocube.varelia.fr   Code source : https://github.com/kofudev/minecraft-rust
+
+Contenu
+-------
+ferrocube-launcher.exe   Le launcher : pseudo, skin, serveurs, compte, lancement du jeu. Commencez ici.
+ferrocube.exe            Le jeu (le launcher le trouve à côté de lui).
+ferrocube-server.exe     Serveur dédié pour héberger une partie (facultatif).
+
+Jouer
+-----
+1. Lancez ferrocube-launcher.exe. Si Windows affiche « Windows a protégé votre ordinateur »
+   (le programme n'est pas signé), cliquez sur « Informations complémentaires » puis
+   « Exécuter quand même ».
+2. Choisissez un pseudo (3 à 16 caractères : lettres, chiffres, _).
+3. « Jouer en solo », ou, pour le multijoueur :
+   - page Serveurs : ajoutez l'adresse du serveur (ex. play.ferrocube.varelia.fr:57014) ;
+   - page Compte : créez votre compte sur ce serveur ;
+   - page Jouer : « Rejoindre ».
+
+Les sauvegardes, réglages, skin et serveurs sont dans %APPDATA%\.ferrocube.
+Configuration requise : Windows 10 ou 11, 64 bits, carte graphique DirectX 12 ou Vulkan.
+
+Héberger un serveur
+-------------------
+Dans un dossier vide : ferrocube-server.exe --dir .
+Le premier lancement crée server.properties (port, nom du monde, mot de passe exigé...).
+Tapez « stop » pour sauvegarder et arrêter. Guide complet : docs/HOSTING.md du dépôt.
+
+Mentions
+--------
+Ferrocube est un projet de Tomy (kofudev), sous licence MIT ou Apache-2.0 (au choix).
+Les textures, sons et modèles fournis sont originaux.
+Ferrocube n'est pas un produit officiel Minecraft et n'est ni approuvé ni associé à Mojang
+ou Microsoft. Minecraft est une marque de Mojang Synergies AB.
+Bibliothèques tierces : voir BIBLIOTHEQUES-TIERCES.txt.

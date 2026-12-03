@@ -1,0 +1,87 @@
+/* Site de téléchargement de Ferrocube : statique, sans script ni ressource externe. */
+:root {
+  --bg: #111317;
+  --panel: #1a1d22;
+  --panel-hi: #22262d;
+  --line: #2e333b;
+  --text: #e9e6e1;
+  --muted: #a7a39c;
+  --rust: #d06a2f;
+  --rust-hi: #e57d3f;
+  --iron: #c9cdd2;
+  --radius: 10px;
+  font-family: "Segoe UI", system-ui, -apple-system, "Noto Sans", "DejaVu Sans", sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.55; font-size: 17px; }
+a { color: var(--rust-hi); }
+a:hover { color: #f19a63; }
+code { font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace; background: var(--panel-hi); padding: .1em .4em; border-radius: 4px; font-size: .92em; }
+h1, h2, h3 { line-height: 1.2; margin: 0 0 .6em; }
+h2 { font-size: 1.7rem; }
+h3 { font-size: 1.1rem; color: var(--iron); }
+img { max-width: 100%; height: auto; display: block; }
+.small { font-size: .9rem; color: var(--muted); }
+
+.top {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  padding: .7rem clamp(1rem, 4vw, 3rem);
+  background: rgba(17, 19, 23, .94); border-bottom: 1px solid var(--line);
+}
+.brand img { width: 200px; image-rendering: pixelated; }
+nav { display: flex; gap: 1.4rem; flex-wrap: wrap; }
+nav a { color: var(--muted); text-decoration: none; font-weight: 600; }
+nav a:hover { color: var(--text); }
+
+main > section { padding: 3.5rem clamp(1rem, 6vw, 5rem); max-width: 1200px; margin: 0 auto; }
+
+.hero { position: relative; max-width: none !important; min-height: 78vh; display: flex; align-items: flex-end; overflow: hidden; }
+.hero-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+.hero::after {
+  content: ""; position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, rgba(17,19,23,.88) 0%, rgba(17,19,23,.6) 45%, rgba(17,19,23,.1) 80%),
+    linear-gradient(180deg, rgba(17,19,23,0) 55%, var(--bg) 100%);
+}
+@media (max-width: 760px) { .hero::after { background: linear-gradient(180deg, rgba(17,19,23,.55) 0%, rgba(17,19,23,.85) 60%, var(--bg) 100%); } }
+.hero-text { position: relative; z-index: 1; max-width: 720px; }
+.hero h1 { font-size: clamp(2rem, 5vw, 3.3rem); text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+.hero p { font-size: 1.1rem; text-shadow: 0 1px 8px rgba(0,0,0,.7); }
+.actions { display: flex; gap: .8rem; flex-wrap: wrap; margin: 1.4rem 0 .6rem; scroll-margin-top: 6rem; }
+.btn {
+  display: inline-block; padding: .85rem 1.4rem; border-radius: 8px; font-weight: 700; text-decoration: none;
+  color: var(--text); background: var(--panel-hi); border: 1px solid var(--line);
+}
+.btn:hover { background: #2b3038; color: var(--text); }
+.btn.primary { background: var(--rust); border-color: var(--rust); color: #fff; }
+.btn.primary:hover { background: var(--rust-hi); color: #fff; }
+
+.steps ol, .server ol { padding-left: 1.3rem; }
+.steps li, .server li { margin-bottom: .5rem; }
+
+.server { display: grid; grid-template-columns: 1.4fr 1fr; gap: 2.5rem; align-items: start; scroll-margin-top: 4rem; }
+.address { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--rust); border-radius: var(--radius); padding: 1.4rem; display: grid; gap: .35rem; }
+.address code { font-size: 1.15rem; padding: .5rem .7rem; margin-bottom: .8rem; user-select: all; word-break: break-all; }
+.label { font-size: .8rem; color: var(--muted); font-weight: 600; }
+
+.features { scroll-margin-top: 4rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; }
+.grid article { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.2rem 1.3rem; }
+.grid p { margin: 0; color: var(--muted); }
+
+.shots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
+figure { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+figure img { image-rendering: pixelated; aspect-ratio: 16 / 9; object-fit: cover; width: 100%; }
+figcaption { padding: .6rem .9rem; color: var(--muted); font-size: .92rem; }
+
+footer { border-top: 1px solid var(--line); padding: 2rem clamp(1rem, 6vw, 5rem); color: var(--muted); font-size: .9rem; text-align: center; }
+footer p { margin: .4rem auto; max-width: 900px; }
+
+@media (max-width: 760px) {
+  .server, .shots { grid-template-columns: 1fr; }
+  nav { gap: .9rem; }
+  .brand img { width: 160px; }
+  .hero { min-height: 70vh; }
+}
