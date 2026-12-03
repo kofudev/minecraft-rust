@@ -2,7 +2,8 @@
 # Usage (racine du dépôt, Docker Desktop lancé pour le serveur Linux) :
 #   powershell -NoProfile -ExecutionPolicy Bypass -File deploy/release/build-release.ps1 [-Jobs 2] [-SkipLinux]
 # Produit dans dist/ :
-#   Ferrocube-windows-x64.zip           jeu + launcher + serveur Windows, LISEZMOI, licences
+#   Ferrocube-Setup.exe                 installateur Windows (Inno Setup 6), raccourci « Ferrocube » vers le launcher
+#   Ferrocube-windows-x64.zip           version portable : jeu + launcher + serveur Windows, LISEZMOI, licences
 #   ferrocube-server-linux-x64.tar.gz   serveur dédié Linux (glibc de Debian 12 ou plus récente)
 #   SHA256SUMS.txt
 # Aucune ressource Mojang : les textures, sons et modèles sont générés ou embarqués depuis le dépôt.
@@ -43,6 +44,16 @@ foreach ($p in ($meta.packages | Where-Object { $ours -notcontains $_.name } | S
 $lines | Set-Content -Encoding utf8 (Join-Path $stage 'BIBLIOTHEQUES-TIERCES.txt')
 
 Compress-Archive -Path $stage -DestinationPath (Join-Path $dist 'Ferrocube-windows-x64.zip') -CompressionLevel Optimal
+
+# Installateur Windows (Inno Setup 6 : Program Files ou installation par utilisateur).
+$iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($iscc) {
+    & $iscc /Q "/DAppVersion=$version" deploy/release/ferrocube.iss
+    if ($LASTEXITCODE -ne 0) { throw 'Inno Setup a échoué' }
+} else {
+    Write-Warning 'Inno Setup 6 introuvable : pas d''installateur (Ferrocube-Setup.exe).'
+}
 
 if (-not $SkipLinux) {
     Write-Host 'Serveur Linux : compilation sous Docker (Debian 12)'

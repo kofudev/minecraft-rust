@@ -12,7 +12,8 @@ ferrocube-server.exe     Serveur dédié pour héberger une partie (facultatif).
 
 Jouer
 -----
-1. Lancez ferrocube-launcher.exe. Si Windows affiche « Windows a protégé votre ordinateur »
+1. Lancez ferrocube-launcher.exe (ou « Ferrocube » dans le menu Démarrer si vous avez utilisé
+   l'installateur Ferrocube-Setup.exe). Si Windows affiche « Windows a protégé votre ordinateur »
    (le programme n'est pas signé), cliquez sur « Informations complémentaires » puis
    « Exécuter quand même ».
 2. Choisissez un pseudo (3 à 16 caractères : lettres, chiffres, _).
