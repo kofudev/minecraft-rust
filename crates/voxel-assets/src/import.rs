@@ -288,15 +288,38 @@ pub fn decode_png(bytes: &[u8]) -> Option<RgbaImage> {
     reader.decode().ok().map(|i| i.to_rgba8())
 }
 
+/// Vérifie que `base` est un dossier lisible. Sous Windows, juste après l'installation d'une nouvelle version, le
+/// dossier importé (souvent une jonction) a déjà été vu illisible pendant un court instant alors qu'il était intact
+/// quelques secondes plus tard : on réessaie pendant 2 s environ, puis l'erreur garde la raison donnée par le système.
+fn wait_for_dir(base: &Path, root: &Path) -> Result<(), ImportError> {
+    let mut last = String::new();
+    for attempt in 0..8 {
+        match std::fs::metadata(base) {
+            Ok(m) if m.is_dir() => {
+                if attempt > 0 {
+                    log::warn!("import : {} lisible après {attempt} nouvel(s) essai(s) ({last})", base.display());
+                }
+                return Ok(());
+            }
+            Ok(_) => return Err(ImportError::Missing(format!("{} : {} n'est pas un dossier", root.display(), base.display()))),
+            // Absent pour de bon (pas de dossier assets/minecraft) : inutile d'attendre.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(root).is_err() => {
+                return Err(ImportError::Missing(format!("{} : {e}", root.display())));
+            }
+            Err(e) => last = format!("{} : {e}", base.display()),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Err(ImportError::Missing(format!("{} ({last})", root.display())))
+}
+
 /// Charge un pack extrait (`root/assets/minecraft/...`) : textures (nom relatif à
 /// `textures/` sans extension), `.png.mcmeta`, `blockstates/*.json`, `models/**/*.json`,
 /// `sounds.json` + `sounds/**.ogg` (entrées `stream` et références `event` ignorées).
 /// Les fichiers illisibles sont ignorés (journalisés) ; erreur si rien d'exploitable.
 pub fn load_pack(root: &Path) -> Result<RawPack, ImportError> {
     let base = root.join("assets").join("minecraft");
-    if !base.is_dir() {
-        return Err(ImportError::Missing(root.display().to_string()));
-    }
+    wait_for_dir(&base, root)?;
     let mut budget = MAX_WALK;
     // 32 Mpx (128 Mio RGBA) : un pack vanilla 1.16.5 en utilise une petite fraction.
     let mut pixel_budget: u64 = 32 << 20;
@@ -501,6 +524,26 @@ mod tests {
             z.write_all(d).unwrap();
         }
         z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn dossier_importe_absent_ou_fichier() {
+        let dir = std::env::temp_dir().join(format!("ferrocube-attente-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Racine absente : refus immédiat, raison du système incluse.
+        let t = std::time::Instant::now();
+        let e = load_pack(&dir).err().expect("refus");
+        assert!(t.elapsed().as_millis() < 200, "attente inutile");
+        assert!(matches!(e, ImportError::Missing(ref m) if m.contains(&dir.display().to_string())), "{e}");
+        // assets/minecraft est un fichier : refus, sans attendre.
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("assets").join("minecraft"), b"x").unwrap();
+        assert!(matches!(load_pack(&dir), Err(ImportError::Missing(m)) if m.contains("pas un dossier")));
+        // Dossier présent : accepté.
+        std::fs::remove_file(dir.join("assets").join("minecraft")).unwrap();
+        std::fs::create_dir_all(dir.join("assets").join("minecraft")).unwrap();
+        assert!(wait_for_dir(&dir.join("assets").join("minecraft"), &dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

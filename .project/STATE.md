@@ -73,3 +73,9 @@
 - 2026-12-03 (nuit, fin) : version **v0.1.2 publiée** (tag sur ea21425) : installateur, ZIP, serveur Linux, SHA256SUMS ;
   `releases/latest/download/*` en 200, empreintes conformes. Launcher release vérifié (page Serveurs, serveur public « En ligne »).
   Les launchers 0.1.1 installés proposent la mise à jour. Serveur du VPS et site inchangés (accord de Tomy requis).
+- 2026-12-04 (nuit) : plainte de Tomy « textures et sons plus les bons » après la mise à jour 0.1.2 : `logs/latest.log`
+  montre « pack importé ignoré : dossier introuvable ou invalide » au premier lancement juste après l'installation (22 h 01),
+  alors que la jonction `assets-1.16.5` et sa cible sont intactes ; relancé ensuite, le jeu installé charge bien le pack
+  (2048 textures, 949 sons). Même symptôme qu'à 12 h 57 (aussi juste après une installation). Cause exacte non prouvée.
+  Correctif local (non poussé) : nouvel essai pendant ~2 s et raison du système dans le message. Premier chargement après
+  installation très lent (100 s, puis 17 s ; analyse antivirus probable, non prouvée).
