@@ -45,8 +45,16 @@ Compress-Archive -Path $stage -DestinationPath (Join-Path $dist 'Ferrocube-windo
 if (-not $SkipLinux) {
     Write-Host 'Serveur Linux : compilation sous Docker (Debian 12)'
     $tag = "ferrocube-server:$commit"
-    git archive --format=tar HEAD | docker build -f deploy/docker/Dockerfile --build-arg JOBS=$Jobs -t $tag -
+    # Contexte = sources du commit seulement (pas target/ ni dist/). Pas de tube vers docker : Windows
+    # PowerShell 5 transforme un flux binaire en texte.
+    $ctx = Join-Path $dist 'contexte'
+    New-Item -ItemType Directory -Force $ctx | Out-Null
+    git archive --format=tar -o (Join-Path $dist 'sources.tar') HEAD
+    tar -xf (Join-Path $dist 'sources.tar') -C $ctx
+    if ($LASTEXITCODE -ne 0) { throw 'extraction des sources impossible' }
+    docker build -f (Join-Path $ctx 'deploy/docker/Dockerfile') --build-arg JOBS=$Jobs -t $tag $ctx
     if ($LASTEXITCODE -ne 0) { throw 'docker build a échoué' }
+    Remove-Item -Recurse -Force $ctx, (Join-Path $dist 'sources.tar')
     $lin = Join-Path $dist 'linux'
     New-Item -ItemType Directory -Force $lin | Out-Null
     docker rm -f fc-release-extract 2>$null | Out-Null

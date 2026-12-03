@@ -9,19 +9,38 @@ le plus fidèlement possible le comportement, la génération et l'interface de 
 - Rendu 3D voxel natif (wgpu) : lumière lisse et AO vanilla, lightmap jour/nuit, eau/lave, ciel, nuages,
   entités, particules, météo.
 - Survie et créatif, inventaires vanilla (clics, craft 2x2/3x3, four, coffres, créatif), santé/faim.
-- Serveur **autoritaire** : solo via serveur intégré, multijoueur LAN via serveur dédié `ferrocube-server`.
+- Serveur **autoritaire** : solo via serveur intégré, multijoueur via serveur dédié `ferrocube-server`
+  (comptes avec mot de passe, skins, tchat, liste Tab avec ping, plugins Rhai, egg Pterodactyl).
+- **Launcher** natif : pseudo, skin, serveurs, création de compte, journal du jeu.
+- Packs de **shaders** (post-traitement WGSL), l'End avec son dragon, enchantements, potions, alambic.
 - Sauvegardes persistantes, options persistées, interface fidèle (écrans, HUD, F3, chat).
+
+## Télécharger et jouer
+
+- **Windows** : [Ferrocube-windows-x64.zip](https://github.com/kofudev/minecraft-rust/releases/latest/download/Ferrocube-windows-x64.zip)
+  (jeu, launcher et serveur). Décompressez, lancez `ferrocube-launcher.exe`. Le programme n'est pas signé :
+  si Windows le bloque, « Informations complémentaires » puis « Exécuter quand même ».
+- **Serveur Linux** : [ferrocube-server-linux-x64.tar.gz](https://github.com/kofudev/minecraft-rust/releases/latest/download/ferrocube-server-linux-x64.tar.gz)
+  (Debian 12 ou plus récent), guide : [`docs/HOSTING.md`](docs/HOSTING.md).
+- Toutes les versions : [Releases](https://github.com/kofudev/minecraft-rust/releases) · site : <https://ferrocube.varelia.fr>.
+- **Serveur public** : `play.ferrocube.varelia.fr:57014`. Dans le launcher : page *Serveurs* pour l'ajouter,
+  page *Compte* pour créer son compte, puis *Rejoindre*.
 
 > État réel, preuves et écarts : voir [`docs/PARITY.md`](docs/PARITY.md) (matrice de parité),
 > [`.project/EVIDENCE.md`](.project/EVIDENCE.md) (tests et captures exécutés) et la section *Limites* ci-dessous.
 > Guide de démonstration en 5 minutes : [`docs/DEMO.md`](docs/DEMO.md).
 
-## Captures (jeu réellement lancé, rendu logiciel sous Xvfb)
+## Captures (jeu réellement lancé, ressources originales)
 
 | | |
 |---|---|
-| ![Titre](docs/screenshots/2026-12-01_title.png) | ![Forêt](docs/screenshots/2026-12-01_ingame_forest_noon.png) |
-| ![Créatif](docs/screenshots/2026-12-01_creative_inventory.png) | ![Entités](docs/screenshots/2026-12-01_render_entities.png) |
+| ![Survie, animaux et monstres](docs/visuel/apres-scene-armures.png) | ![L'End et ses piliers](docs/visuel/end-ile-piliers-cristaux.png) |
+| ![Pack de shaders Brume et rayons](docs/visuel/shader-brume-rayons-coucher.png) | ![Inventaire créatif](docs/visuel/creatif-onglet-inventaire.png) |
+| ![Launcher : création de compte](docs/visuel/launcher-compte.png) | ![Liste multijoueur](docs/visuel/multijoueur-liste.png) |
+| ![Tchat et coordonnées cliquables](docs/visuel/tchat-coordonnees.png) | ![Liste des joueurs (Tab)](docs/visuel/liste-tab.png) |
+
+Autres captures, avant/après : [`docs/visuel/`](docs/visuel/README.md). Premières captures (01/12, rendu logiciel) :
+[`docs/screenshots/`](docs/screenshots/).
 
 ## Prérequis
 
@@ -63,8 +82,10 @@ Par défaut le serveur n'écoute que sur `127.0.0.1:25575`. Pour le LAN, mettre 
 `view-distance`, `max-players`, `motd`). Console : `list`, `say`, `op`, `stop` (sauvegarde puis arrêt).
 En solo, **Pause → Ouvrir au LAN** publie le monde intégré.
 
-**Sécurité** : protocole interne non authentifié (pas de compte Mojang, pas de TLS). Réservé à un réseau local de
-confiance ; ne pas exposer sur Internet. Voir [`.project/SECURITY_REVIEW.md`](.project/SECURITY_REVIEW.md).
+**Sécurité** : pas de compte Mojang ni de TLS. Avec `require-password=true` (défaut du serveur dédié), chaque joueur a
+un compte (mot de passe haché Argon2id dans `accounts.json`), mais le mot de passe circule **en clair** : n'utilisez pas
+un mot de passe servant ailleurs. Voir [`.project/SECURITY_REVIEW.md`](.project/SECURITY_REVIEW.md) et
+[`docs/HOSTING.md`](docs/HOSTING.md).
 
 ## Contrôles (par défaut, modifiables dans Options → Contrôles)
 
@@ -110,6 +131,7 @@ Workspace Cargo (`crates/`) :
 | `voxel-server` | Serveur intégré et dédié, connexions, persistance |
 | `voxel-assets` | Pack original généré, import local, atlas, modèles de blocs cuits |
 | `voxel-client` | Binaire `ferrocube` : fenêtre winit, rendu wgpu, interface, audio |
+| `ferrocube-launcher` | Binaire `ferrocube-launcher` : launcher de bureau (egui), comptes, skin, serveurs |
 
 ```bash
 cargo fmt --all -- --check
@@ -143,12 +165,13 @@ Organisation et décisions : [`.project/DECISIONS.md`](.project/DECISIONS.md) (A
 - Pas de compatibilité avec le protocole réseau vanilla 754 ni avec le format Anvil : protocole et sauvegardes internes.
 - La génération reprend les algorithmes 1.16.5 mais n'a pas été comparée à des mondes vanilla de référence : l'identité
   « même graine = même monde » n'est **pas** prouvée.
-- Absents à ce jour : villages, bastions et autres structures à templates NBT, enchantement à la table, alambic/potions,
-  villageois et commerce, dragon de l'End, avancements, musique (pack original silencieux). Détail : `docs/PARITY.md`.
-- Mesures de performance faites sur rendu logiciel (llvmpipe) : non représentatives d'un vrai GPU.
+- Absents à ce jour : villages, bastions et autres structures à templates NBT, cités de l'End et shulkers, villageois
+  et commerce, avancements, musique (pack original silencieux). Détail : `docs/PARITY.md`.
+- Mods Java (Forge/Fabric) non exécutables : runtime 100 % Rust ; plugins Rhai et mods de recettes à la place.
+- Exécutables Windows non signés (avertissement SmartScreen).
 
 ## Licences et provenance
 
-Code : MIT OR Apache-2.0. Données de registry : PrismarineJS/minecraft-data (MIT), commit épinglé
+Code : MIT OR Apache-2.0 ([`LICENSE-MIT`](LICENSE-MIT)). Données de registry : PrismarineJS/minecraft-data (MIT), commit épinglé
 (`crates/voxel-core/data/mc1165/PROVENANCE.md`, `.project/SOURCES.lock.json`). Aucune ressource Mojang n'est incluse.
 « Minecraft » est une marque de Mojang/Microsoft ; ce projet n'y est pas affilié.

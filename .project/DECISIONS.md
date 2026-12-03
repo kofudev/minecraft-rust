@@ -49,3 +49,9 @@
 - Packs de shaders : format propre (pack.json + post-traitement WGSL validé par naga), non compatible OptiFine/Iris (GLSL différé).
 - Ping de statut : en-tête magique 0xFFFFFFFE + réponse JSON, indépendant de PROTOCOL_VERSION, pour afficher « Version incompatible ».
 - Mods Java (Forge/Fabric, ex. Create) : non exécutables (ils appellent le code Java de Minecraft/Forge, non redistribuable ; runtime 100 % Rust). Alternative : import des ressources/données d'un .jar et portage natif d'un mod choisi.
+
+## ADR-010 Comptes depuis le launcher, site et versions publiées (2026-12-03)
+- Pas de compte central (il faudrait un service d'authentification et une base de mots de passe hébergée) : le launcher parle au serveur choisi par une demande « compte » hors partie (en-tête 0xFFFFFFFD + JSON, indépendante de PROTOCOL_VERSION) : créer, vérifier, changer le mot de passe. Réversible : un service central pourra s'ajouter plus tard.
+- Mot de passe transmis au jeu par la variable d'environnement FERROCUBE_PASSWORD (pas la ligne de commande, lisible par les autres programmes). Retenu sur disque seulement si le joueur coche la case, en clair dans launcher.json (dit à l'écran) ; sinon oublié à la fermeture.
+- Site statique `site/` sans script ni ressource externe, sur le VPS derrière Cloudflare (ferrocube.varelia.fr). Le jeu passe par un nom séparé en « DNS uniquement » (play.ferrocube.varelia.fr) : le proxy Cloudflare ne relaie pas le TCP du jeu.
+- Archives de version sans numéro dans le nom, pour que le site pointe vers releases/latest/download. Exécutables non signés (avertissement SmartScreen documenté).
