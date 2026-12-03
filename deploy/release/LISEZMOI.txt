@@ -17,12 +17,13 @@ Jouer
    (le programme n'est pas signé), cliquez sur « Informations complémentaires » puis
    « Exécuter quand même ».
 2. Choisissez un pseudo (3 à 16 caractères : lettres, chiffres, _).
-3. « Jouer en solo », ou, pour le multijoueur :
+3. « Jouer » ouvre le jeu sur son écran titre (Solo, Multijoueur, Options). Pour un serveur à comptes :
    - page Serveurs : ajoutez l'adresse du serveur (ex. play.ferrocube.varelia.fr:57014) ;
    - page Compte : créez votre compte sur ce serveur ;
-   - page Jouer : « Rejoindre ».
+   - page Serveurs : « Rejoindre ».
 
 Les sauvegardes, réglages, skin et serveurs sont dans %APPDATA%\.ferrocube.
+Journal du jeu (en cas de problème) : %APPDATA%\.ferrocube\logs\latest.log.
 Configuration requise : Windows 10 ou 11, 64 bits, carte graphique DirectX 12 ou Vulkan.
 
 Héberger un serveur

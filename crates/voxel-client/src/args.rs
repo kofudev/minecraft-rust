@@ -29,6 +29,8 @@ pub struct Args {
     pub render_test: bool,
     /// Position/orientation de caméra pour le mode de test du rendu : x,y,z,yaw,pitch.
     pub camera: Option<String>,
+    /// Arguments non reconnus (journalisés une fois le journal ouvert).
+    pub unknown: Vec<String>,
 }
 
 impl Args {
@@ -59,7 +61,7 @@ impl Args {
                     );
                     std::process::exit(0);
                 }
-                other => log::warn!("argument inconnu ignoré : {other}"),
+                other => a.unknown.push(other.to_string()),
             }
         }
         a

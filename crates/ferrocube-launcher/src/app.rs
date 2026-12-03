@@ -1,10 +1,10 @@
 //! Interface du launcher (egui) : pages Jouer, Compte, Serveurs, Skin, Options et Journal.
 use crate::config::{self, Config, ServerEntry};
 use crate::game::{self, GameEvent, LaunchSpec, LogLine, Reach, Running};
-use crate::theme::{self, hex, ACCENT, BORDER, CARD, CARD_HI, ERR, FAINT, FIELD, MUTED, OK, SIDEBAR, TEXT, WARN};
+use crate::theme::{self, hex, ACCENT, ACCENT_HI, BORDER, CARD, CARD_HI, ERR, FAINT, FIELD, MUTED, OK, SIDEBAR, TEXT, WARN};
 use crate::{logo, skin, Cli};
 use eframe::egui::{
-    self, Align, Align2, Color32, ColorImage, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, RichText, Sense, Stroke,
+    self, pos2, Align, Align2, Color32, ColorImage, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Rect, RichText, Sense, Stroke,
     TextureHandle, TextureOptions, Ui, Vec2, ViewportCommand,
 };
 use std::collections::VecDeque;
@@ -120,6 +120,8 @@ struct Textures {
     front: TextureHandle,
     head: TextureHandle,
     raw: TextureHandle,
+    /// Fond de l'accueil : capture originale du jeu (textures générées, aucune ressource Mojang).
+    background: TextureHandle,
 }
 
 struct Launcher {
@@ -152,6 +154,8 @@ struct Launcher {
     close_dialog: bool,
     allow_close: bool,
     started: Instant,
+    /// Survol du bouton « Jouer » à l'image précédente (animation du halo).
+    play_hovered: bool,
     frames: u64,
     screenshot: Option<PathBuf>,
     screenshot_delay: f32,
@@ -171,6 +175,53 @@ fn texture(ctx: &egui::Context, name: &str, w: u32, h: u32, rgba: &[u8]) -> Text
 
 fn image_texture(ctx: &egui::Context, name: &str, img: &image::RgbaImage) -> TextureHandle {
     texture(ctx, name, img.width(), img.height(), img.as_raw())
+}
+
+/// Image d'accueil embarquée (PNG), filtrée en linéaire car agrandie à la taille de la fenêtre.
+fn background_texture(ctx: &egui::Context) -> TextureHandle {
+    let img = image::load_from_memory_with_format(include_bytes!("../assets/fond-accueil.png"), image::ImageFormat::Png)
+        .map(|i| i.to_rgba8())
+        .unwrap_or_else(|_| image::RgbaImage::from_pixel(1, 1, image::Rgba([0x11, 0x13, 0x18, 0xFF])));
+    let ci = ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+    ctx.load_texture("fond-accueil", ci, TextureOptions::LINEAR)
+}
+
+/// Courbe d'animation : départ rapide, arrivée douce.
+fn ease_out(x: f32) -> f32 {
+    1.0 - (1.0 - x).powi(3)
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
+}
+
+fn with_alpha(c: Color32, a: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+/// Dégradé horizontal (couleur de gauche vers couleur de droite) sur un rectangle.
+fn horizontal_gradient(painter: &egui::Painter, rect: Rect, left: Color32, right: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), left);
+    mesh.colored_vertex(rect.right_top(), right);
+    mesh.colored_vertex(rect.left_bottom(), left);
+    mesh.colored_vertex(rect.right_bottom(), right);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Dégradé vertical (couleur du haut vers couleur du bas) sur un rectangle.
+fn vertical_gradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), top);
+    mesh.colored_vertex(rect.right_top(), top);
+    mesh.colored_vertex(rect.left_bottom(), bottom);
+    mesh.colored_vertex(rect.right_bottom(), bottom);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 impl Launcher {
@@ -211,6 +262,7 @@ impl Launcher {
                 front: image_texture(ctx, "skin-front", &skin::front_view(&def)),
                 head: image_texture(ctx, "skin-head", &skin::head(&def)),
                 raw: image_texture(ctx, "skin-raw", &def),
+                background: background_texture(ctx),
             },
             running: None,
             log: VecDeque::new(),
@@ -223,6 +275,7 @@ impl Launcher {
             close_dialog: false,
             allow_close: false,
             started: Instant::now(),
+            play_hovered: false,
             frames: 0,
             screenshot: cli.screenshot,
             screenshot_delay: cli.screenshot_delay,
@@ -587,166 +640,245 @@ impl Launcher {
 
     // ----- Interface -----
 
-    fn sidebar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let k = pixel_scale(ui, 0.75);
-            ui.add(egui::Image::new((self.tex.cube.id(), Vec2::splat(64.0 * k))));
-            ui.vertical(|ui| {
-                ui.add_space(4.0);
-                ui.label(RichText::new("Ferrocube").font(theme::heading(21.0)).color(TEXT));
-                ui.label(RichText::new(format!("Launcher v{}", env!("CARGO_PKG_VERSION"))).color(FAINT));
-            });
-        });
-        ui.add_space(22.0);
+    /// Barre du haut : marque, onglets, carte du joueur. Transparente au-dessus de l'image sur l'accueil.
+    fn topbar(&mut self, ui: &mut Ui) {
         let running = self.running.is_some();
-        for (label, page, badge) in [
-            ("Jouer", Page::Play, false),
-            ("Compte", Page::Account, false),
-            ("Serveurs", Page::Servers, false),
-            ("Skin", Page::Skin, false),
-            ("Options", Page::Options, self.exe.is_none()),
-            ("Journal", Page::Log, running),
-        ] {
-            let badge = badge.then_some(if page == Page::Log { OK } else { ERR });
-            if nav_item(ui, label, self.page == page, badge).clicked() && self.page != page {
-                self.page = page;
-                if page == Page::Servers {
-                    self.reload_servers(ui.ctx());
+        ui.horizontal_centered(|ui| {
+            let k = pixel_scale(ui, 0.5);
+            ui.add(egui::Image::new((self.tex.cube.id(), Vec2::splat(64.0 * k))));
+            ui.add_space(4.0);
+            ui.label(RichText::new("FERROCUBE").font(theme::heading(17.0)).color(TEXT));
+            ui.add_space(34.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (label, page, badge) in [
+                ("Jouer", Page::Play, None),
+                ("Compte", Page::Account, None),
+                ("Serveurs", Page::Servers, None),
+                ("Skin", Page::Skin, None),
+                ("Options", Page::Options, self.exe.is_none().then_some(ERR)),
+                ("Journal", Page::Log, running.then_some(OK)),
+            ] {
+                if nav_tab(ui, label, self.page == page, badge).clicked() && self.page != page {
+                    self.page = page;
+                    if page == Page::Servers {
+                        self.reload_servers(ui.ctx());
+                    }
                 }
             }
-        }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            Frame::new().fill(CARD).corner_radius(8).inner_margin(Margin::same(10)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.add(egui::Image::new((self.tex.head.id(), Vec2::splat(32.0))));
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        if self.username_ok() {
-                            ui.label(RichText::new(&self.cfg.username).strong().color(TEXT));
-                        } else {
-                            ui.label(RichText::new("Pseudo à choisir").color(WARN));
-                        }
-                        let (c, t) = if running {
-                            (OK, "En jeu")
-                        } else if self.exe.is_none() {
-                            (ERR, "Jeu introuvable")
-                        } else {
-                            (FAINT, "Prêt")
-                        };
-                        ui.horizontal(|ui| {
-                            dot(ui, c);
-                            ui.label(RichText::new(t).small().color(MUTED));
-                        });
-                    });
-                });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // Carte du joueur (taille fixe, dessinée à la main) : tête, pseudo, état ; clic = page Skin.
+                let (name, name_color) =
+                    if self.username_ok() { (self.cfg.username.clone(), TEXT) } else { ("Pseudo à choisir".to_string(), WARN) };
+                let (c, status) = if running {
+                    (OK, "En jeu")
+                } else if self.exe.is_none() {
+                    (ERR, "Jeu introuvable")
+                } else {
+                    (OK, "Prêt à jouer")
+                };
+                let name_font = theme::heading(14.0);
+                let small = FontId::new(11.5, FontFamily::Proportional);
+                let wn = ui.painter().layout_no_wrap(name.clone(), name_font.clone(), name_color).size().x;
+                let ws = ui.painter().layout_no_wrap(status.to_string(), small.clone(), MUTED).size().x + 12.0;
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(48.0 + wn.max(ws) + 16.0, 42.0), Sense::click());
+                let hot = ui.ctx().animate_bool_with_time(resp.id.with("survol"), resp.hovered(), 0.12);
+                let p = ui.painter();
+                p.rect(
+                    rect,
+                    CornerRadius::same(21),
+                    Color32::from_rgba_unmultiplied(0x0B, 0x0D, 0x10, (150.0 + 60.0 * hot) as u8),
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, (22.0 + 30.0 * hot) as u8)),
+                    egui::StrokeKind::Inside,
+                );
+                let head = Rect::from_min_size(rect.min + Vec2::new(7.0, 7.0), Vec2::splat(28.0));
+                p.image(self.tex.head.id(), head, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let x = head.right() + 10.0;
+                p.text(pos2(x, rect.top() + 6.0), Align2::LEFT_TOP, name, name_font, name_color);
+                p.circle_filled(pos2(x + 3.5, rect.bottom() - 11.0), 3.5, c);
+                p.text(pos2(x + 12.0, rect.bottom() - 11.0), Align2::LEFT_CENTER, status, small, MUTED);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Changer de skin").clicked() {
+                    self.page = Page::Skin;
+                }
             });
         });
     }
 
-    fn page_play(&mut self, ui: &mut Ui) {
+    /// Fond de l'accueil sur toute la fenêtre (sous la barre du haut) : image qui dérive lentement, voiles, braises.
+    fn paint_home_background(&self, ctx: &egui::Context, t: f32, intro: f32) {
+        let full = ctx.screen_rect();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let ts = self.tex.background.size_vec2();
+        let k = (full.width() / ts.x).max(full.height() / ts.y);
+        let zoom = 1.08 + 0.03 * (t * 0.07).sin();
+        let (uw, uh) = (full.width() / (ts.x * k) / zoom, full.height() / (ts.y * k) / zoom);
+        let (cx, cy) = (0.5 + (1.0 - uw) / 2.0 * 0.8 * (t * 0.045).sin(), 0.5 + (1.0 - uh) / 2.0 * 0.5 * (t * 0.06).cos());
+        painter.image(self.tex.background.id(), full, Rect::from_center_size(pos2(cx, cy), Vec2::new(uw, uh)), Color32::WHITE);
+        let ink = |a: u8| Color32::from_rgba_unmultiplied(0x0A, 0x0B, 0x0E, a);
+        // Gauche sombre (texte lisible), droite libre pour l'image ; bas et barre du haut assombris.
+        horizontal_gradient(
+            &painter,
+            Rect::from_min_max(full.min, pos2(full.left() + full.width() * 0.62, full.bottom())),
+            ink(215),
+            ink(0),
+        );
+        vertical_gradient(&painter, Rect::from_min_max(full.min, pos2(full.right(), full.top() + 150.0)), ink(190), ink(0));
+        vertical_gradient(
+            &painter,
+            Rect::from_min_max(pos2(full.left(), full.bottom() - full.height() * 0.42), full.max),
+            ink(0),
+            ink(230),
+        );
+        // Braises : peu nombreuses, lentes, positions déterministes.
+        for i in 0..26u32 {
+            let h = |n: u32| ((i.wrapping_mul(2_654_435_761).wrapping_add(n.wrapping_mul(40_503))) % 10_000) as f32 / 10_000.0;
+            let y = 1.0 - (h(2) + t * (0.010 + 0.018 * h(1))).fract();
+            let x = 0.35 + 0.65 * h(3) + 0.015 * (t * (0.4 + h(4)) + h(5) * std::f32::consts::TAU).sin();
+            let twinkle = 0.55 + 0.45 * (t * (1.2 + 1.6 * h(6)) + h(7) * std::f32::consts::TAU).sin();
+            let fade = (y * 4.0).min(1.0) * ((1.0 - y) * 5.0).min(1.0);
+            let a = twinkle * fade * intro;
+            let pos = pos2(full.left() + x.fract() * full.width(), full.top() + y * full.height());
+            let r = 0.9 + 1.4 * h(8);
+            painter.circle_filled(pos, r * 3.0, Color32::from_rgba_unmultiplied(0xFF, 0xA8, 0x58, (a * 22.0) as u8));
+            painter.circle_filled(pos, r, Color32::from_rgba_unmultiplied(0xFF, 0xDC, 0xB0, (a * 190.0) as u8));
+        }
+    }
+
+    /// Accueil : logo, accroche, bouton « Jouer » (écran titre du jeu) et pseudo, alignés en bas à gauche.
+    /// Aucun choix de serveur ici : le multijoueur se fait depuis le jeu ou la page Serveurs.
+    fn page_play(&mut self, ui: &mut Ui, t: f32) {
         let ctx = ui.ctx().clone();
-        let k = pixel_scale(ui, 1.5);
-        let size = self.tex.logo.size_vec2() * k;
-        ui.add(egui::Image::new((self.tex.logo.id(), size)));
-        ui.label(RichText::new("Jeu de construction voxel natif, écrit en Rust.").color(MUTED));
-        ui.add_space(8.0);
-
-        card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Image::new((self.tex.head.id(), Vec2::splat(48.0))));
-                ui.add_space(4.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.label(RichText::new("Pseudo").font(theme::heading(15.0)).color(MUTED));
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut self.name_edit)
-                            .char_limit(16)
-                            .hint_text("3 à 16 caractères")
-                            .desired_width(260.0)
-                            .font(FontId::new(17.0, FontFamily::Proportional))
-                            .margin(Margin::symmetric(10, 7)),
-                    );
-                    let trimmed = self.name_edit.trim().to_string();
-                    match config::validate_username(&trimmed) {
-                        Ok(()) => {
-                            if r.changed() || self.cfg.username != trimmed {
-                                if self.cfg.username != trimmed {
-                                    self.cfg.username = trimmed.clone();
-                                    self.save_cfg();
-                                }
-                                self.name_edit = trimmed;
-                            }
-                            ui.label(RichText::new("Pseudo enregistré, utilisé en solo et sur les serveurs.").small().color(OK));
-                        }
-                        Err(e) => {
-                            ui.label(RichText::new(e).small().color(ERR));
-                        }
-                    }
-                });
-            });
-        });
-
+        let full = ui.max_rect();
+        let painter = ui.painter_at(full);
+        let appear = |delay: f32| ease_out(((t - delay) / 0.8).clamp(0.0, 1.0));
+        let left = full.left() + 56.0;
+        let width = (full.width() - 112.0).min(640.0);
         let blocker = self.blocker();
-        card(ui, |ui| {
-            ui.columns(2, |cols| {
-                let ui = &mut cols[0];
-                ui.label(RichText::new("Solo").font(theme::heading(19.0)));
-                ui.label(RichText::new("Ouvre le jeu sur l'écran titre : créez un monde ou reprenez une sauvegarde.").color(MUTED));
-                ui.add_space(4.0);
-                if primary_button(ui, "Jouer en solo", blocker.is_none(), Vec2::new(ui.available_width(), 46.0)).clicked() {
+
+        // Bloc du bas : mesuré de bas en haut pour rester collé au bas de la fenêtre.
+        let base = full.bottom() - 52.0;
+        let row_h = 64.0;
+        let row_top = base - row_h - 26.0;
+        // Logo (pixel art, échelle entière) et accroche au-dessus du bouton.
+        let lk = pixel_scale(ui, if full.height() > 760.0 { 2.0 } else { 1.5 });
+        let logo = self.tex.logo.size_vec2() * lk;
+        let a_logo = appear(0.0);
+        let logo_pos = pos2(left - 6.0 + (1.0 - a_logo) * -24.0, row_top - 86.0 - logo.y);
+        painter.image(
+            self.tex.logo.id(),
+            Rect::from_min_size(logo_pos, logo),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::from_white_alpha((a_logo * 255.0) as u8),
+        );
+        let a_tag = appear(0.15);
+        let tag_pos = pos2(left + (1.0 - a_tag) * -18.0, row_top - 70.0);
+        painter.text(
+            tag_pos,
+            Align2::LEFT_TOP,
+            "Construire, miner, survivre.",
+            FontId::new(24.0, theme::bold()),
+            with_alpha(hex(0xF4F0E8), a_tag),
+        );
+        painter.text(
+            tag_pos + Vec2::new(0.0, 32.0),
+            Align2::LEFT_TOP,
+            "Un monde de blocs natif, écrit en Rust, fidèle à la 1.16.5.",
+            FontId::new(15.5, FontFamily::Proportional),
+            with_alpha(hex(0xB9B4AB), a_tag),
+        );
+
+        let a_row = appear(0.3);
+        let row = Rect::from_min_size(pos2(left + (1.0 - a_row) * -18.0, row_top), Vec2::new(width, full.bottom() - row_top - 8.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(row).layout(Layout::top_down(Align::Min)), |ui| {
+            ui.multiply_opacity(a_row);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                // Bouton Jouer : halo qui respire, plus vif au survol.
+                let enabled = blocker.is_none();
+                let glow_slot = ui.painter().add(egui::Shape::Noop);
+                let hot = ui.ctx().animate_bool_with_time(ui.id().with("jouer-survol"), self.play_hovered && enabled, 0.18);
+                let label = if self.running.is_some() { "EN JEU" } else { "JOUER" };
+                let b = egui::Button::new(RichText::new(label).font(theme::heading(22.0)).color(Color32::WHITE))
+                    .fill(if enabled { lerp_color(ACCENT, ACCENT_HI, hot) } else { Color32::from_rgba_unmultiplied(0x3A, 0x3F, 0x47, 220) })
+                    .stroke(Stroke::NONE)
+                    .min_size(Vec2::new(236.0, row_h))
+                    .corner_radius(8);
+                let r = ui.add_enabled(enabled, b).on_hover_cursor(egui::CursorIcon::PointingHand);
+                self.play_hovered = r.hovered();
+                if enabled {
+                    // Reflet en haut du bouton (relief discret).
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(r.rect.min + Vec2::new(8.0, 1.0), Vec2::new(r.rect.width() - 16.0, 1.0)),
+                        0,
+                        Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 60),
+                    );
+                    let strength = 0.45 + 0.2 * (t * 2.0).sin() + 0.45 * hot;
+                    let glow: Vec<egui::Shape> = (1..=12)
+                        .map(|n| {
+                            let grow = n as f32 * 2.0;
+                            egui::Shape::rect_filled(
+                                r.rect.expand(grow).translate(Vec2::new(0.0, 3.0)),
+                                CornerRadius::same((8.0 + grow) as u8),
+                                Color32::from_rgba_unmultiplied(0xE0, 0x72, 0x30, (strength * 13.0 * (1.0 - n as f32 / 13.0)) as u8),
+                            )
+                        })
+                        .collect();
+                    ui.painter().set(glow_slot, egui::Shape::Vec(glow));
+                }
+                if r.clicked() {
                     self.launch(&ctx, None);
                 }
-                let ui = &mut cols[1];
-                ui.label(RichText::new("Multijoueur").font(theme::heading(19.0)));
-                if self.servers.is_empty() {
-                    ui.label(RichText::new("Aucun serveur enregistré pour l'instant.").color(MUTED));
-                    ui.add_space(4.0);
-                    if ui.button("Ajouter un serveur").clicked() {
-                        self.page = Page::Servers;
-                    }
-                } else {
-                    let i = self.home_server.min(self.servers.len() - 1);
-                    let sel = &self.servers[i];
-                    let addr = sel.address.clone();
-                    egui::ComboBox::from_id_salt("home-server").width(ui.available_width() - 8.0).selected_text(sel.name.clone()).show_ui(
-                        ui,
-                        |ui| {
-                            for (j, s) in self.servers.iter().enumerate() {
-                                ui.selectable_value(&mut self.home_server, j, format!("{} — {}", s.name, s.address));
-                            }
-                        },
-                    );
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(addr.clone()).small().monospace().color(FAINT));
-                        reach_badge(ui, self.reach.get(i));
+                // Pseudo : champ en pilule avec la tête de la skin.
+                Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(0x0B, 0x0D, 0x10, 170))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 28)))
+                    .corner_radius(8)
+                    .inner_margin(Margin { left: 10, right: 12, top: 8, bottom: 8 })
+                    .show(ui, |ui| {
+                        ui.set_min_height(row_h - 16.0);
+                        ui.horizontal_centered(|ui| {
+                            ui.add(egui::Image::new((self.tex.head.id(), Vec2::splat(40.0))).corner_radius(4));
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.label(RichText::new("PSEUDO").size(11.0).color(FAINT));
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(&mut self.name_edit)
+                                        .char_limit(16)
+                                        .hint_text("3 à 16 caractères")
+                                        .desired_width(170.0)
+                                        .frame(false)
+                                        .font(FontId::new(19.0, theme::bold()))
+                                        .text_color(TEXT)
+                                        .margin(Margin::ZERO),
+                                );
+                                let trimmed = self.name_edit.trim().to_string();
+                                if config::validate_username(&trimmed).is_ok() && (r.changed() || self.cfg.username != trimmed) {
+                                    if self.cfg.username != trimmed {
+                                        self.cfg.username = trimmed.clone();
+                                        self.save_cfg();
+                                    }
+                                    self.name_edit = trimmed;
+                                }
+                            });
+                        });
                     });
-                    ui.horizontal(|ui| {
-                        if self.password_for(&addr).is_some() {
-                            dot(ui, OK);
-                            ui.label(RichText::new("Compte prêt pour ce serveur").small().color(MUTED));
-                        } else {
-                            ui.label(RichText::new("Serveur avec comptes ?").small().color(MUTED));
-                            if ui.link("Créer un compte ou se connecter").clicked() {
-                                self.page = Page::Account;
-                            }
-                        }
-                    });
-                    if primary_button(ui, "Rejoindre", blocker.is_none(), Vec2::new(ui.available_width(), 46.0)).clicked() {
-                        let a = self.servers[i].address.clone();
-                        self.launch(&ctx, Some(a));
-                    }
-                }
             });
-            if let Some(why) = blocker {
-                if self.running.is_none() {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(why).color(WARN));
+            ui.add_space(10.0);
+            match config::validate_username(self.name_edit.trim()) {
+                Err(e) => {
+                    ui.label(RichText::new(e).size(13.0).color(ERR));
                 }
+                Ok(()) => match blocker.filter(|_| self.running.is_none()) {
+                    Some(why) => {
+                        ui.label(RichText::new(why).size(13.0).color(WARN));
+                    }
+                    None => {
+                        ui.label(RichText::new("Ouvre le jeu sur l'écran titre : solo, multijoueur, options.").size(13.0).color(FAINT));
+                    }
+                },
             }
+            ui.add_space(6.0);
+            self.game_status(ui);
         });
-
-        self.game_status(ui);
     }
 
     /// Encadré d'état du jeu (en cours, dernière sortie, erreurs, exécutable).
@@ -789,9 +921,7 @@ impl Launcher {
             });
         }
         match &self.exe {
-            Some(p) => {
-                ui.label(RichText::new(format!("Jeu : {}", p.display())).small().color(FAINT));
-            }
+            Some(_) => {}
             None => {
                 banner(ui, ERR, |ui| {
                     ui.label(RichText::new("Jeu introuvable").font(theme::heading(16.0)).color(ERR));
@@ -1448,12 +1578,28 @@ impl eframe::App for Launcher {
         self.poll(ctx);
         self.automation(ctx);
         self.close_guard(ctx);
-        egui::SidePanel::left("nav")
-            .exact_width(236.0)
-            .resizable(false)
-            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(14, 18)))
-            .show(ctx, |ui| self.sidebar(ui));
-        egui::CentralPanel::default().frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(30, 22))).show(ctx, |ui| {
+        // Accueil : image sur toute la fenêtre, panneaux transparents par-dessus. Animations seulement sans
+        // partie en cours (le launcher ne doit pas prendre le GPU au jeu), à 30 images/s au plus.
+        let home = self.page == Page::Play;
+        let t = if self.running.is_none() { self.started.elapsed().as_secs_f32() } else { 60.0 };
+        if home {
+            if self.running.is_none() {
+                ctx.request_repaint_after(Duration::from_millis(33));
+            }
+            self.paint_home_background(ctx, t, ease_out((t / 0.9).min(1.0)));
+        }
+        let bar = if home {
+            Frame::new().inner_margin(Margin::symmetric(28, 0))
+        } else {
+            Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(28, 0)).stroke(Stroke::new(1.0_f32, BORDER))
+        };
+        egui::TopBottomPanel::top("nav").exact_height(64.0).show_separator_line(false).frame(bar).show(ctx, |ui| self.topbar(ui));
+        let page_frame = if home { Frame::new() } else { Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(56, 26)) };
+        egui::CentralPanel::default().frame(page_frame).show(ctx, |ui| {
+            if home {
+                self.page_play(ui, t);
+                return;
+            }
             if self.page == Page::Log {
                 self.page_log(ui);
                 return;
@@ -1461,7 +1607,7 @@ impl eframe::App for Launcher {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(860.0));
                 match self.page {
-                    Page::Play => self.page_play(ui),
+                    Page::Play => {}
                     Page::Account => self.page_account(ui),
                     Page::Servers => self.page_servers(ui),
                     Page::Skin => self.page_skin(ui),
@@ -1542,24 +1688,24 @@ fn reach_badge(ui: &mut Ui, r: Option<&Reach>) {
     });
 }
 
-fn nav_item(ui: &mut Ui, label: &str, active: bool, badge: Option<Color32>) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
+/// Onglet de la barre du haut : soulignement d'accent animé, texte qui s'éclaire au survol.
+fn nav_tab(ui: &mut Ui, label: &str, active: bool, badge: Option<Color32>) -> egui::Response {
+    let font = theme::heading(14.5);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), TEXT);
+    let size = Vec2::new(galley.size().x + 28.0, ui.available_height().max(40.0));
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("survol"), resp.hovered(), 0.12);
+    let on = ui.ctx().animate_bool_with_time(resp.id.with("actif"), active, 0.2);
     let p = ui.painter();
-    let fill = if active {
-        CARD_HI
-    } else if resp.hovered() {
-        CARD
-    } else {
-        Color32::TRANSPARENT
-    };
-    p.rect_filled(rect, CornerRadius::same(7), fill);
-    if active {
-        p.rect_filled(egui::Rect::from_min_size(rect.min + Vec2::new(0.0, 9.0), Vec2::new(3.0, 22.0)), CornerRadius::same(2), ACCENT);
+    let color = lerp_color(lerp_color(MUTED, TEXT, hot), Color32::WHITE, on);
+    p.text(rect.center(), Align2::CENTER_CENTER, label, font, color);
+    let line = (galley.size().x + 8.0) * on.max(hot * 0.35);
+    if line > 0.5 {
+        let c = if on > 0.0 { ACCENT } else { Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 60) };
+        p.rect_filled(Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 3.0), Vec2::new(line, 3.0)), CornerRadius::same(2), c);
     }
-    let font = if active { theme::heading(15.5) } else { FontId::new(15.5, FontFamily::Proportional) };
-    p.text(rect.left_center() + Vec2::new(18.0, 0.0), Align2::LEFT_CENTER, label, font, if active { TEXT } else { MUTED });
     if let Some(c) = badge {
-        p.circle_filled(rect.right_center() - Vec2::new(16.0, 0.0), 4.0, c);
+        p.circle_filled(pos2(rect.right() - 9.0, rect.center().y - 9.0), 3.5, c);
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

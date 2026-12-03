@@ -7,8 +7,12 @@ pub struct GamePaths {
 }
 
 impl GamePaths {
+    /// Dossier du jeu : `--game-dir`, sinon `FERROCUBE_DIR`, sinon le dossier par défaut du système.
+    pub fn root_for(explicit: Option<PathBuf>) -> PathBuf {
+        explicit.or_else(|| std::env::var_os("FERROCUBE_DIR").map(PathBuf::from)).unwrap_or_else(default_root)
+    }
     pub fn new(explicit: Option<PathBuf>) -> GamePaths {
-        let root = explicit.or_else(|| std::env::var_os("FERROCUBE_DIR").map(PathBuf::from)).unwrap_or_else(default_root);
+        let root = Self::root_for(explicit);
         let _ = std::fs::create_dir_all(&root);
         let paths = GamePaths { root };
         // Packs de shaders : exemples copiés au premier lancement, dossier connu du rendu.

@@ -77,6 +77,12 @@ impl Screen for TitleScreen {
             v.pos = [ox + x * cs - y * sn, oy + x * sn + y * cs];
         }
         ui.text("Ferrocube 1.16.5", 2, h - 10, 0xFFFFFF);
+        // Ressources 1.16.5 importées présentes mais non chargées : le dire au lieu de basculer en silence.
+        if ui.assets.import_error.is_some() {
+            let msg = "Ressources 1.16.5 ignorées : voir logs/latest.log";
+            let mw = ui.width(msg);
+            ui.text(msg, w - mw - 2, h - 10, 0xFF5555);
+        }
         self.w.render(ui);
     }
     fn on_widget(&mut self, cx: &mut Cx, ev: Event) -> Action {

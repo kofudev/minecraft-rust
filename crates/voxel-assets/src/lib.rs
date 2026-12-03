@@ -64,16 +64,20 @@ pub struct Assets {
     pub sounds: SoundLibrary,
     /// Traductions du pack importé (`lang/fr_fr.json`), clé vanilla -> texte. Vide avec le pack de secours.
     pub lang: FxHashMap<String, String>,
+    /// Raison pour laquelle le pack importé demandé a été ignoré (None s'il est chargé ou absent).
+    pub import_error: Option<String>,
 }
 
 impl Assets {
     /// Charge le pack importé s'il est valide, sinon le pack original de secours.
     /// Ne panique jamais : toute ressource manquante est remplacée (journalisé).
     pub fn load(opts: &LoadOptions) -> Assets {
+        let mut import_error = None;
         let imported = opts.imported_root.as_deref().and_then(|root| match import::load_pack(root) {
             Ok(p) => Some((root.to_path_buf(), p)),
             Err(e) => {
                 log::warn!("pack importé ignoré ({}) : {e}", root.display());
+                import_error = Some(e.to_string());
                 None
             }
         });
@@ -87,7 +91,7 @@ impl Assets {
         let font = font::FontMetrics::from_image(pack.textures.get("font/ascii"));
         let sounds = std::mem::take(&mut pack.sounds);
         let lang = std::mem::take(&mut pack.lang);
-        Assets { source, atlas, textures: pack.textures, block_models, item_models, font, sounds, lang }
+        Assets { source, atlas, textures: pack.textures, block_models, item_models, font, sounds, lang, import_error }
     }
 
     /// Nom traduit d'un objet ou bloc (`item.minecraft.x` puis `block.minecraft.x`), None sans traduction.

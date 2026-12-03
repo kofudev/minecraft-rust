@@ -26,7 +26,7 @@ le plus fidèlement possible le comportement, la génération et l'interface de 
   (Debian 12 ou plus récent), guide : [`docs/HOSTING.md`](docs/HOSTING.md).
 - Toutes les versions : [Releases](https://github.com/kofudev/minecraft-rust/releases) · site : <https://ferrocube.varelia.fr>.
 - **Serveur public** : `play.ferrocube.varelia.fr:57014`. Dans le launcher : page *Serveurs* pour l'ajouter,
-  page *Compte* pour créer son compte, puis *Rejoindre*.
+  page *Compte* pour créer son compte, puis *Rejoindre* (ou *Jouer* puis *Multijoueur* dans le jeu).
 
 > État réel, preuves et écarts : voir [`docs/PARITY.md`](docs/PARITY.md) (matrice de parité),
 > [`.project/EVIDENCE.md`](.project/EVIDENCE.md) (tests et captures exécutés) et la section *Limites* ci-dessous.

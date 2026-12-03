@@ -16,12 +16,19 @@ Le launcher cherche `ferrocube(.exe)` à côté de lui, puis dans `target/releas
 (dossiers parents du launcher et du dossier courant). Un autre emplacement se choisit dans
 **Options › Exécutable du jeu** (la liste des emplacements examinés y est affichée).
 
+Journal du jeu : en plus de la page **Journal**, le jeu écrit `logs/latest.log` dans son dossier
+(l'ancien devient `logs/previous.log`). Si un dossier `assets-1.16.5` est présent mais ne peut pas être
+chargé, l'écran titre l'affiche en rouge au lieu de passer sans rien dire aux ressources originales.
+
 ## Pages
 
-- **Jouer** : pseudo (3 à 16 caractères `A-Z a-z 0-9 _`, enregistré dès qu'il est valide),
-  « Jouer en solo » (écran titre du jeu) et « Rejoindre » le serveur choisi. Un encadré
-  indique la partie en cours (processus, durée, arrêt forcé), la dernière sortie (code) ou
-  pourquoi le lancement est impossible.
+- **Jouer** (accueil) : image du jeu en plein cadre (capture originale, animée : dérive lente,
+  braises, apparition en fondu ; animations coupées pendant une partie), pseudo (3 à 16 caractères
+  `A-Z a-z 0-9 _`, enregistré dès qu'il est valide) et un seul bouton « Jouer » qui ouvre le jeu sur
+  son écran titre (Solo, Multijoueur, Options). Aucun serveur n'est proposé ici : on rejoint un
+  serveur depuis le menu Multijoueur du jeu ou la page **Serveurs**. Un encadré indique la partie en
+  cours (processus, durée, arrêt forcé), la dernière sortie (code) ou pourquoi le lancement est impossible.
+  Navigation en onglets dans la barre du haut ; la carte du joueur (en haut à droite) mène à la page Skin.
 - **Compte** (![Compte](visuel/launcher-compte.png)) : créer son compte sur le serveur choisi, vérifier son mot de passe (« Se connecter »)
   ou en changer, sans entrer dans le monde. Il n'y a pas de compte central : chaque serveur garde ses
   comptes (`accounts.json`, Argon2id). Le mot de passe validé est transmis au jeu par « Rejoindre »

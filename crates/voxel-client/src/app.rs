@@ -155,8 +155,12 @@ impl App {
         }
         let window = Arc::new(event_loop.create_window(attrs).map_err(|e| format!("fenêtre : {e}"))?);
         let gfx = Gfx::new(window.clone(), settings.vsync)?;
-        let imported =
-            self.args.assets_dir.clone().or_else(|| Some(paths.imported_assets()).filter(|p| p.join("assets/minecraft").is_dir()));
+        // Dossier importé présent (même cassé : lien vers un dossier disparu) : on tente le chargement pour que
+        // l'échec soit journalisé et affiché, au lieu de passer en silence aux ressources originales.
+        let imported = self.args.assets_dir.clone().or_else(|| {
+            let p = paths.imported_assets();
+            std::fs::symlink_metadata(&p).is_ok().then_some(p)
+        });
         let t = Instant::now();
         let assets = Arc::new(Assets::load(&LoadOptions { imported_root: imported.clone() }));
         crate::gui::item::install_lang(assets.lang.clone());
