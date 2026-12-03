@@ -79,3 +79,6 @@
   (2048 textures, 949 sons). Même symptôme qu'à 12 h 57 (aussi juste après une installation). Cause exacte non prouvée.
   Correctif local (non poussé) : nouvel essai pendant ~2 s et raison du système dans le message. Premier chargement après
   installation très lent (100 s, puis 17 s ; analyse antivirus probable, non prouvée).
+- 2026-12-04 : version **v0.1.3 publiée** avec l'accord de Tomy (tag sur 8aecc41) : correctif du pack importé ignoré
+  après une mise à jour (nouvel essai ~2 s, raison du système journalisée). 402 tests OK, clippy 0 ; jeu release lancé
+  avec une jonction vers le dossier de Tomy : pack importé chargé. `releases/latest/download/*` en 200, empreintes conformes.
