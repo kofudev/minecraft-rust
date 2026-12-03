@@ -1,4 +1,4 @@
-# Prépare les archives d'une version publiée de Ferrocube (Windows + serveur Linux).
+﻿# Prépare les archives d'une version publiée de Ferrocube (Windows + serveur Linux).
 # Usage (racine du dépôt, Docker Desktop lancé pour le serveur Linux) :
 #   powershell -NoProfile -ExecutionPolicy Bypass -File deploy/release/build-release.ps1 [-Jobs 2] [-SkipLinux]
 # Produit dans dist/ :
