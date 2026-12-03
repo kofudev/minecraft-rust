@@ -7,7 +7,9 @@ README : prérequis OS, commandes `cargo run -p voxel-client`, `cargo run -p vox
 2. Docker Desktop lancé, puis `powershell -NoProfile -ExecutionPolicy Bypass -File deploy/release/build-release.ps1 -Jobs 2`.
    Le script refuse un dépôt modifié et produit dans `dist/` (ignoré par Git) :
    `Ferrocube-windows-x64.zip` (jeu, launcher, serveur, `LISEZMOI.txt`, `LICENSE-MIT`, `BIBLIOTHEQUES-TIERCES.txt`),
-   `ferrocube-server-linux-x64.tar.gz` (compilé sous Debian 12 par `deploy/docker/Dockerfile`) et `SHA256SUMS.txt`.
+   `ferrocube-server-linux-x64.tar.gz` (compilé sous Debian 12 par `deploy/docker/Dockerfile`), `SHA256SUMS.txt` et,
+   si Inno Setup 6 est installé, `Ferrocube-Setup.exe` (`deploy/release/ferrocube.iss` : installation par utilisateur,
+   raccourci « Ferrocube » vers le launcher, désinstallation qui garde `%APPDATA%\.ferrocube`).
 3. Tester le ZIP depuis un dossier neuf hors dépôt (launcher, solo, multijoueur).
 4. Avec l'accord de Tomy : tag `vX.Y.Z` puis release GitHub avec ces trois fichiers. Les noms ne portent pas
    de numéro de version : le site (`site/`) pointe vers `releases/latest/download/<fichier>`.

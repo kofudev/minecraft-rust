@@ -17,9 +17,11 @@ le plus fidèlement possible le comportement, la génération et l'interface de 
 
 ## Télécharger et jouer
 
-- **Windows** : [Ferrocube-windows-x64.zip](https://github.com/kofudev/minecraft-rust/releases/latest/download/Ferrocube-windows-x64.zip)
-  (jeu, launcher et serveur). Décompressez, lancez `ferrocube-launcher.exe`. Le programme n'est pas signé :
-  si Windows le bloque, « Informations complémentaires » puis « Exécuter quand même ».
+- **Windows** : installateur [Ferrocube-Setup.exe](https://github.com/kofudev/minecraft-rust/releases/latest/download/Ferrocube-Setup.exe),
+  puis **Ferrocube** dans le menu Démarrer (le launcher). Sans installation :
+  [Ferrocube-windows-x64.zip](https://github.com/kofudev/minecraft-rust/releases/latest/download/Ferrocube-windows-x64.zip)
+  (jeu, launcher et serveur), lancez `ferrocube-launcher.exe`. Les programmes ne sont pas signés :
+  si Windows les bloque, « Informations complémentaires » puis « Exécuter quand même ».
 - **Serveur Linux** : [ferrocube-server-linux-x64.tar.gz](https://github.com/kofudev/minecraft-rust/releases/latest/download/ferrocube-server-linux-x64.tar.gz)
   (Debian 12 ou plus récent), guide : [`docs/HOSTING.md`](docs/HOSTING.md).
 - Toutes les versions : [Releases](https://github.com/kofudev/minecraft-rust/releases) · site : <https://ferrocube.varelia.fr>.
