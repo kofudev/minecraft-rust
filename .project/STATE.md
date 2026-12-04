@@ -82,3 +82,8 @@
 - 2026-12-04 : version **v0.1.3 publiée** avec l'accord de Tomy (tag sur 8aecc41) : correctif du pack importé ignoré
   après une mise à jour (nouvel essai ~2 s, raison du système journalisée). 402 tests OK, clippy 0 ; jeu release lancé
   avec une jonction vers le dossier de Tomy : pack importé chargé. `releases/latest/download/*` en 200, empreintes conformes.
+- 2026-12-04 : **cause trouvée** du pack importé ignoré : `logs/latest.log` (0.1.3) donne l'erreur Windows 448 « point de
+  montage non approuvé ». Le launcher relancé par l'installateur hérite de la protection RedirectionGuard, qui interdit de
+  traverser une jonction créée par l'utilisateur (`assets-1.16.5` chez Tomy) ; le jeu qu'il lance aussi. Reproduit avec un
+  programme jetable qui active cette protection : `metadata` échoue (448), le chargement corrigé (cible de la jonction lue
+  sans la traverser) charge 2048 textures. Contournement immédiat : rouvrir le launcher depuis son raccourci.

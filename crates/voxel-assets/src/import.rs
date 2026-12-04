@@ -288,6 +288,44 @@ pub fn decode_png(bytes: &[u8]) -> Option<RgbaImage> {
     reader.decode().ok().map(|i| i.to_rgba8())
 }
 
+/// Remplace un lien (symbolique ou jonction) par sa cible, lue sans traverser le lien. Windows refuse de traverser
+/// une jonction créée par l'utilisateur (erreur 448, « point de montage non approuvé ») dans un processus protégé par
+/// RedirectionGuard, protection héritée des programmes lancés depuis un installateur : le jeu ouvert par le launcher
+/// que l'installateur venait de relancer ne voyait plus `assets-1.16.5`. Lire la cible directe évite la traversée.
+fn resolve_link(root: &Path) -> PathBuf {
+    let mut p = root.to_path_buf();
+    for _ in 0..8 {
+        let is_link = std::fs::symlink_metadata(&p).map(|m| m.file_type().is_symlink() || is_junction(&m)).unwrap_or(false);
+        if !is_link {
+            break;
+        }
+        let Ok(t) = std::fs::read_link(&p) else { break };
+        let t = strip_verbatim(t);
+        p = if t.is_absolute() { t } else { p.parent().map(|d| d.join(&t)).unwrap_or(t) };
+    }
+    p
+}
+
+#[cfg(windows)]
+fn is_junction(m: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_junction(_: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// `\\?\C:\...` (forme renvoyée pour les jonctions) -> `C:\...`.
+fn strip_verbatim(p: PathBuf) -> PathBuf {
+    match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => p,
+    }
+}
+
 /// Vérifie que `base` est un dossier lisible. Sous Windows, juste après l'installation d'une nouvelle version, le
 /// dossier importé (souvent une jonction) a déjà été vu illisible pendant un court instant alors qu'il était intact
 /// quelques secondes plus tard : on réessaie pendant 2 s environ, puis l'erreur garde la raison donnée par le système.
@@ -318,6 +356,8 @@ fn wait_for_dir(base: &Path, root: &Path) -> Result<(), ImportError> {
 /// `sounds.json` + `sounds/**.ogg` (entrées `stream` et références `event` ignorées).
 /// Les fichiers illisibles sont ignorés (journalisés) ; erreur si rien d'exploitable.
 pub fn load_pack(root: &Path) -> Result<RawPack, ImportError> {
+    let resolved = resolve_link(root);
+    let root = resolved.as_path();
     let base = root.join("assets").join("minecraft");
     wait_for_dir(&base, root)?;
     let mut budget = MAX_WALK;
@@ -524,6 +564,30 @@ mod tests {
             z.write_all(d).unwrap();
         }
         z.finish().unwrap().into_inner()
+    }
+
+    /// Jonction Windows (comme `assets-1.16.5` chez Tomy) : la cible est lue sans traverser le lien.
+    #[cfg(windows)]
+    #[test]
+    fn jonction_resolue_vers_sa_cible() {
+        let dir = std::env::temp_dir().join(format!("ferrocube-jonction-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("cible");
+        std::fs::create_dir_all(target.join("assets").join("minecraft")).unwrap();
+        let link = dir.join("assets-1.16.5");
+        let ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        assert!(ok, "mklink /J a échoué");
+        assert_eq!(resolve_link(&link), target);
+        assert_eq!(resolve_link(&target), target);
+        assert!(wait_for_dir(&resolve_link(&link).join("assets").join("minecraft"), &link).is_ok());
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
