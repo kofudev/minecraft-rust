@@ -87,3 +87,6 @@
   traverser une jonction créée par l'utilisateur (`assets-1.16.5` chez Tomy) ; le jeu qu'il lance aussi. Reproduit avec un
   programme jetable qui active cette protection : `metadata` échoue (448), le chargement corrigé (cible de la jonction lue
   sans la traverser) charge 2048 textures. Contournement immédiat : rouvrir le launcher depuis son raccourci.
+- 2026-12-04 : version **v0.1.4 publiée** avec l'accord de Tomy (tag sur 8de46e0) : jonction `assets-1.16.5` lue sans
+  la traverser (erreur 448 RedirectionGuard). 403 tests OK, clippy 0. `releases/latest/download/*` en 200, empreintes
+  conformes (téléchargées de nouveau). Parcours installateur → launcher → jeu non rejoué : à confirmer à la prochaine mise à jour de Tomy.
